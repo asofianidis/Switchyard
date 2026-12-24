@@ -12,7 +12,7 @@ sealed class TestHost : IAsyncDisposable
     public Workspace Workspace { get; private set; }
     public Project Project { get; }
 
-    static string FakeAgent => Path.Combine(AppContext.BaseDirectory, "Switchyard.FakeAgent" + (OperatingSystem.IsWindows() ? ".exe" : ""));
+    public static string FakeAgent => Path.Combine(AppContext.BaseDirectory, "Switchyard.FakeAgent" + (OperatingSystem.IsWindows() ? ".exe" : ""));
 
     public TestHost()
     {

@@ -10,9 +10,12 @@ namespace Switchyard.Core;
 public static class ShellEnvironment
 {
     const string Marker = "__SWITCHYARD_ENV__";
-    static readonly Lazy<Task<IReadOnlyDictionary<string, string>>> Cached = new(LoadAsync);
+    static volatile Lazy<Task<IReadOnlyDictionary<string, string>>> _cached = new(LoadAsync);
 
-    public static Task<IReadOnlyDictionary<string, string>> GetAsync() => Cached.Value;
+    public static Task<IReadOnlyDictionary<string, string>> GetAsync() => _cached.Value;
+
+    /// <summary>Reads the shell again, for a PATH that changed since the app started.</summary>
+    public static void Refresh() => _cached = new(LoadAsync);
 
     static async Task<IReadOnlyDictionary<string, string>> LoadAsync()
     {
@@ -30,26 +33,8 @@ public static class ShellEnvironment
 
         env["PATH"] = string.Join(Path.PathSeparator, env.GetValueOrDefault("PATH", "")
             .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-            .Concat(WellKnownDirectories()).Distinct());
+            .Concat(OperatingSystem.IsWindows() ? [] : ["/opt/homebrew/bin", "/usr/local/bin"]).Distinct());
         return env;
-    }
-
-    static IEnumerable<string> WellKnownDirectories()
-    {
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        yield return Path.Combine(home, ".local", "bin");
-        yield return Path.Combine(home, ".grok", "bin");
-        yield return Path.Combine(home, ".bun", "bin");
-        if (OperatingSystem.IsWindows())
-        {
-            yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm");
-            yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy", "bin");
-        }
-        else
-        {
-            yield return "/opt/homebrew/bin";
-            yield return "/usr/local/bin";
-        }
     }
 
     static async Task<Dictionary<string, string>> ReadLoginShellAsync(IReadOnlyDictionary<string, string> env)
@@ -96,6 +81,6 @@ public static class ShellEnvironment
         return null;
     }
 
-    static bool IsExecutable(string path) => OperatingSystem.IsWindows() ||
+    internal static bool IsExecutable(string path) => OperatingSystem.IsWindows() ||
         (File.GetUnixFileMode(path) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0;
 }
