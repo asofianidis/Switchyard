@@ -1,0 +1,140 @@
+using Switchyard.App.ViewModels;
+using Switchyard.Core;
+using Switchyard.Core.Git;
+using Switchyard.Core.Providers;
+using Switchyard.Core.Threads;
+using static Switchyard.Tests.TestHost;
+
+namespace Switchyard.Tests;
+
+public class WorktreeTests
+{
+    static async Task<ThreadController> StartAsync(TestHost host, string? from = null)
+    {
+        var thread = host.Thread("codex", worktree: true);
+        thread.Record.WorktreeBase = from;
+        thread.Send(new Prompt("hello", []));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Equal(ThreadStatus.Idle, thread.Status);
+        await thread.CloseSessionAsync();
+        return thread;
+    }
+
+    static async Task<string> GitAsync(string path, params string[] args) => (await ProcessRunner.RunAsync("git", args, path)).Output.Trim();
+
+    [Fact]
+    public async Task A_worktree_starts_from_the_chosen_branch_without_tracking_it()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var (git, path) = (host.Workspace.Git, host.Project.Path);
+        await git.CreateBranchAsync(path, "other");
+        await File.WriteAllTextAsync(Path.Combine(path, "other.txt"), "x\n");
+        await host.CommitAllAsync("on other");
+        await git.CheckoutAsync(path, new Branch("main", false, false));
+
+        var view = new ThreadViewModel(host.Workspace, host.Thread("codex"));
+        await view.LoadBasesAsync();
+        Assert.Equal(["From current commit", "From other", "From main"], view.Bases.Select(b => b.Name).OrderBy(n => n switch { "From current commit" => 0, "From other" => 1, _ => 2 }));
+
+        var saved = host.Thread("codex", worktree: true);
+        saved.Record.WorktreeBase = "refs/heads/other";
+        var reopened = new ThreadViewModel(host.Workspace, saved);
+        await WaitAsync(() => reopened.Base?.Name == "From other");
+        Assert.Equal("refs/heads/other", saved.Record.WorktreeBase);
+
+        var thread = await StartAsync(host, "refs/heads/other");
+        Assert.True(File.Exists(Path.Combine(thread.WorkingDirectory, "other.txt")));
+        Assert.Null((await git.GetStatusAsync(thread.WorkingDirectory)).Upstream);
+        Assert.False(File.Exists(Path.Combine((await StartAsync(host)).WorkingDirectory, "other.txt")));
+    }
+
+    [Fact]
+    public async Task Only_listed_ignored_files_are_copied()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var path = host.Project.Path;
+        Directory.CreateDirectory(Path.Combine(path, "app"));
+        await File.WriteAllTextAsync(Path.Combine(path, ".gitignore"), ".env\nsecret.txt\n");
+        await File.WriteAllTextAsync(Path.Combine(path, ".worktreeinclude"), ".env\nloose.txt\n");
+        await host.CommitAllAsync("rules");
+        foreach (var file in (string[])[".env", "app/.env", "secret.txt", "loose.txt"]) await File.WriteAllTextAsync(Path.Combine(path, file), file);
+
+        var folder = (await StartAsync(host)).WorkingDirectory;
+        Assert.Equal("app/.env", await File.ReadAllTextAsync(Path.Combine(folder, "app", ".env")));
+        Assert.True(File.Exists(Path.Combine(folder, ".env")));
+        Assert.False(File.Exists(Path.Combine(folder, "secret.txt"))); // Ignored, but not listed.
+        Assert.False(File.Exists(Path.Combine(folder, "loose.txt"))); // Listed, but not ignored.
+    }
+
+    [Fact]
+    public async Task A_failed_copy_leaves_nothing_behind()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Uses Unix file permissions.");
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var (path, folder) = (host.Project.Path, Path.Combine(host.Root, "new"));
+        await File.WriteAllTextAsync(Path.Combine(path, ".gitignore"), ".env\n");
+        await File.WriteAllTextAsync(Path.Combine(path, ".worktreeinclude"), ".env\n");
+        await host.CommitAllAsync("rules");
+        var env = Path.Combine(path, ".env");
+        await File.WriteAllTextAsync(env, "x");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(env, UnixFileMode.None);
+        await Assert.ThrowsAsync<GitException>(() => host.Workspace.Git.CreateWorktreeAsync(path, folder, "switchyard/new"));
+        Assert.False(Directory.Exists(folder));
+        File.Delete(env);
+        await host.Workspace.Git.CreateWorktreeAsync(path, folder, "switchyard/new");
+        Assert.True(Directory.Exists(folder));
+    }
+
+    [Fact]
+    public async Task Removing_a_worktree_never_loses_work()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var (git, path) = (host.Workspace.Git, host.Project.Path);
+
+        var clean = (await StartAsync(host)).WorkingDirectory;
+        await git.RemoveWorktreeAsync(path, clean);
+        Assert.False(Directory.Exists(clean));
+        Assert.Empty(await GitAsync(path, "branch", "--list", "switchyard/*"));
+
+        var dirty = (await StartAsync(host)).WorkingDirectory;
+        await File.WriteAllTextAsync(Path.Combine(dirty, "new.txt"), "x");
+        await Assert.ThrowsAsync<GitException>(() => git.RemoveWorktreeAsync(path, dirty));
+        Assert.True(File.Exists(Path.Combine(dirty, "new.txt")));
+
+        // Committed but not merged: the folder can go, the branch has to stay.
+        await git.CommitAsync(dirty, (await git.GetStatusAsync(dirty)).Files, "work");
+        var branch = (await git.GetStatusAsync(dirty)).Branch;
+        await git.RemoveWorktreeAsync(path, dirty);
+        Assert.Contains(branch!, await GitAsync(path, "branch", "--list", "switchyard/*"));
+
+        var detached = Path.Combine(host.Root, "detached");
+        await git.CreateDetachedWorktreeAsync(path, detached);
+        await File.WriteAllTextAsync(Path.Combine(detached, "loose.txt"), "x");
+        await git.CommitAsync(detached, (await git.GetStatusAsync(detached)).Files, "on no branch");
+        await Assert.ThrowsAsync<GitException>(() => git.RemoveWorktreeAsync(path, detached));
+        Assert.True(Directory.Exists(detached));
+    }
+
+    [Fact]
+    public async Task Worktrees_of_deleted_threads_are_listed_and_shared_ones_are_kept()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var thread = await StartAsync(host);
+        var folder = thread.WorkingDirectory;
+        Assert.Empty(host.Workspace.GetUnusedWorktrees());
+        Assert.True(host.Workspace.CanRemoveWorktree(thread.Record));
+        var second = host.Workspace.CreateThread(host.Project.Id, "codex", null, null, PermissionMode.Ask, true, folder);
+        Assert.False(host.Workspace.CanRemoveWorktree(thread.Record));
+        await host.Workspace.DeleteThreadAsync(second);
+        await host.Workspace.DeleteThreadAsync(thread);
+        Assert.Equal(Path.GetFileName(folder), Path.GetFileName(Assert.Single(host.Workspace.GetUnusedWorktrees()).Path));
+
+        var outside = host.Workspace.CreateThread(host.Project.Id, "codex", null, null, PermissionMode.Ask, true, Path.Combine(host.Root, "mine"));
+        Assert.False(host.Workspace.CanRemoveWorktree(outside.Record)); // Not made by Switchyard.
+    }
+}

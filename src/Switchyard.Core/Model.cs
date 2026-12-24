@@ -65,6 +65,9 @@ public sealed class ThreadRecord
     public bool UseWorktree { get; set; }
     public string? WorktreePath { get; set; }
 
+    /// <summary>The ref a new worktree starts from; null means the commit that is checked out.</summary>
+    public string? WorktreeBase { get; set; }
+
     /// <summary>The provider's own session id, and the provider that issued it.</summary>
     public string? NativeSessionId { get; set; }
     public string? NativeProviderId { get; set; }

@@ -18,6 +18,11 @@ public sealed partial class ProjectViewModel(Project project) : ObservableObject
     [RelayCommand] void Toggle() => Expanded = !Expanded;
 }
 
+public sealed record WorktreeViewModel(Project Project, string Path)
+{
+    public string Name => $"{Project.Name}: {System.IO.Path.GetFileName(Path)}";
+}
+
 public sealed partial class ProviderViewModel(Workspace workspace, IAgentDriver driver, Action changed) : ObservableObject
 {
     public DriverInfo Info => driver.Info;
@@ -148,6 +153,10 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] public partial string? Message { get; set; }
     [ObservableProperty] public partial string? ConfirmText { get; set; }
     [ObservableProperty] public partial string ConfirmAction { get; set; } = "";
+
+    /// <summary>An extra choice in the dialog, shown when it has text.</summary>
+    [ObservableProperty] public partial string? ConfirmOption { get; set; }
+    [ObservableProperty] public partial bool ConfirmOptionChosen { get; set; }
     [ObservableProperty] public partial string AgentName { get; set; } = "";
     [ObservableProperty] public partial string AgentCommand { get; set; } = "";
     public bool WindowActive { get; set; } = true;
@@ -279,7 +288,7 @@ public sealed partial class MainViewModel : ObservableObject
         Open(project, Workspace.CreateThread(project.Project.Id, DefaultProvider(), null, null, Workspace.Settings.LastMode, true, directory, $"#{pr.Number} {pr.Title}"));
     }
 
-    void Ask(string text, string button, Func<Task> action) { ConfirmAction = button; ConfirmText = text; _confirmed = action; }
+    void Ask(string text, string button, Func<Task> action) { ConfirmOption = null; ConfirmOptionChosen = false; ConfirmAction = button; ConfirmText = text; _confirmed = action; }
 
     bool _quitting;
 
@@ -308,12 +317,38 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand] async Task Confirm() { ConfirmText = null; if (_confirmed is { } action) await action(); }
 
     [RelayCommand]
-    void DeleteThread(ThreadViewModel thread) => Ask(thread.Controller.Record.WorktreePath is { } path
-        ? $"Delete “{thread.Title}”? Its worktree at {path} stays on disk."
-        : $"Delete “{thread.Title}”? Its files are not affected.", "Delete", async () =>
+    void DeleteThread(ThreadViewModel thread)
     {
-        Remove(thread);
-        await Workspace.DeleteThreadAsync(thread.Controller);
+        var record = thread.Controller.Record;
+        var removable = Workspace.CanRemoveWorktree(record);
+        Ask(record.WorktreePath is { } path ? $"Delete “{thread.Title}”? It worked in {path}." : $"Delete “{thread.Title}”? Its files are not affected.", "Delete", async () =>
+        {
+            var worktree = removable && ConfirmOptionChosen ? record.WorktreePath : null;
+            Remove(thread);
+            await Workspace.DeleteThreadAsync(thread.Controller); // Ends the agent, which may still hold files open.
+            if (worktree is not null) await RemoveWorktreeAsync(Workspace.GetProject(record.ProjectId), worktree);
+        });
+        if (removable) ConfirmOption = "Also remove its worktree folder, including ignored files such as .env. It stays if it has uncommitted changes.";
+    }
+
+    async Task<bool> RemoveWorktreeAsync(Project project, string path)
+    {
+        try { await Workspace.Git.RemoveWorktreeAsync(project.Path, path); return true; }
+        catch (GitException e) { Report($"The worktree at {path} was kept. {e.Message}"); return false; }
+    }
+
+    public ObservableCollection<WorktreeViewModel> UnusedWorktrees { get; } = [];
+
+    void LoadWorktrees()
+    {
+        UnusedWorktrees.Clear();
+        foreach (var (project, path) in Workspace.GetUnusedWorktrees()) UnusedWorktrees.Add(new WorktreeViewModel(project, path));
+    }
+
+    [RelayCommand]
+    void RemoveUnusedWorktree(WorktreeViewModel worktree) => Ask($"Remove {worktree.Path}, including ignored files such as .env? It stays if it has uncommitted changes.", "Remove", async () =>
+    {
+        if (await RemoveWorktreeAsync(worktree.Project, worktree.Path)) UnusedWorktrees.Remove(worktree);
     });
 
     [RelayCommand]
@@ -351,6 +386,7 @@ public sealed partial class MainViewModel : ObservableObject
     void ToggleSettings()
     {
         ShowSettings = !ShowSettings;
+        if (ShowSettings) LoadWorktrees();
         Archived.Clear();
         foreach (var thread in Workspace.Threads.Where(t => t.Record.Archived).OrderByDescending(t => t.Record.UpdatedAt)) Archived.Add(new ThreadViewModel(Workspace, thread));
     }

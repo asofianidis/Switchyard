@@ -2,12 +2,14 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Switchyard.Core;
+using Switchyard.Core.Git;
 using Switchyard.Core.Providers;
 using Switchyard.Core.Threads;
 
 namespace Switchyard.App.ViewModels;
 
 public sealed record ProviderChoice(string Id, string Name, string Color);
+public sealed record BaseChoice(string Name, string? Reference);
 public sealed record ModeChoice(PermissionMode Mode, string Name, string Description);
 
 public sealed partial class QuestionViewModel(Question question) : ObservableObject
@@ -151,6 +153,10 @@ public sealed partial class ThreadViewModel : ObservableObject
     [ObservableProperty] public partial ModeChoice Mode { get; set; } = Modes[0];
     [ObservableProperty] public partial bool UseWorktree { get; set; }
     [ObservableProperty] public partial bool CanChooseWorktree { get; set; }
+    [ObservableProperty] public partial bool CanChooseBase { get; set; }
+    [ObservableProperty] public partial IReadOnlyList<BaseChoice> Bases { get; set; } = [CurrentCommit];
+    [ObservableProperty] public partial BaseChoice? Base { get; set; } = CurrentCommit;
+    static readonly BaseChoice CurrentCommit = new("From current commit", null);
 
     /// <summary>Raised when the working folder may have changed on disk.</summary>
     public event Action? Sent;
@@ -209,7 +215,27 @@ public sealed partial class ThreadViewModel : ObservableObject
 
     partial void OnEffortChanged(string? value) { if (!_loading && value is not null) Apply(); }
     partial void OnModeChanged(ModeChoice value) { if (!_loading && value is not null) Apply(); }
-    partial void OnUseWorktreeChanged(bool value) { if (!_loading) Controller.Record.UseWorktree = value; }
+    partial void OnUseWorktreeChanged(bool value)
+    {
+        CanChooseBase = CanChooseWorktree && value;
+        if (value && Controller.Record.WorktreePath is null) _ = LoadBasesAsync(); // Also when loading, to show a saved choice.
+        if (!_loading) Controller.Record.UseWorktree = value;
+    }
+
+    partial void OnCanChooseWorktreeChanged(bool value) => CanChooseBase = value && UseWorktree;
+    partial void OnBaseChanged(BaseChoice? value) { if (value is not null) Controller.Record.WorktreeBase = value.Reference; }
+
+    public async Task LoadBasesAsync()
+    {
+        try
+        {
+            var branches = await _workspace.Git.GetBranchesAsync(_workspace.GetProject(Controller.Record.ProjectId).Path);
+            var chosen = Controller.Record.WorktreeBase;
+            Bases = [CurrentCommit, .. branches.Select(b => new BaseChoice($"From {b.Name}", b.Reference))];
+            Base = Bases.FirstOrDefault(b => b.Reference == chosen) ?? CurrentCommit;
+        }
+        catch (GitException) { } // Not a repository; creating the worktree explains that.
+    }
 
     void Apply()
     {
