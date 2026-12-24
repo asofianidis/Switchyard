@@ -201,7 +201,14 @@ public sealed class GitService
             throw new GitException("A worktree needs at least one commit in the repository.");
         Directory.CreateDirectory(Path.GetDirectoryName(directory)!);
         await RunAsync(repository, ["worktree", "add", "--no-track", "-b", branch, directory, start ?? "HEAD"], TimeSpan.FromMinutes(5));
-        await CopyIncludedAsync(repository, directory);
+        try { await CopyIncludedAsync(repository, directory); }
+        catch (GitException)
+        {
+            // Nothing has worked in it yet, and leaving it would block the next try.
+            await TryAsync(repository, ["worktree", "remove", "--force", directory]);
+            await TryAsync(repository, ["branch", "-D", "--", branch]);
+            throw;
+        }
         return directory;
     });
 

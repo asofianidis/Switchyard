@@ -63,6 +63,26 @@ public class WorktreeTests
     }
 
     [Fact]
+    public async Task A_failed_copy_leaves_nothing_behind()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Uses Unix file permissions.");
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var (path, folder) = (host.Project.Path, Path.Combine(host.Root, "new"));
+        await File.WriteAllTextAsync(Path.Combine(path, ".gitignore"), ".env\n");
+        await File.WriteAllTextAsync(Path.Combine(path, ".worktreeinclude"), ".env\n");
+        await host.CommitAllAsync("rules");
+        var env = Path.Combine(path, ".env");
+        await File.WriteAllTextAsync(env, "x");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(env, UnixFileMode.None);
+        await Assert.ThrowsAsync<GitException>(() => host.Workspace.Git.CreateWorktreeAsync(path, folder, "switchyard/new"));
+        Assert.False(Directory.Exists(folder));
+        File.Delete(env);
+        await host.Workspace.Git.CreateWorktreeAsync(path, folder, "switchyard/new");
+        Assert.True(Directory.Exists(folder));
+    }
+
+    [Fact]
     public async Task Removing_a_worktree_never_loses_work()
     {
         await using var host = new TestHost();
