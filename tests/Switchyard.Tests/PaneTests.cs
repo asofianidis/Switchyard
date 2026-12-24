@@ -78,6 +78,26 @@ public class PaneTests
     }
 
     [Fact]
+    public async Task The_side_panel_shows_the_thread_that_was_picked_last()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var (model, t) = Open(host, 2);
+        var copy = Path.Combine(host.Root, "copy");
+        await host.Workspace.Git.CreateWorktreeAsync(host.Project.Path, copy, "other", null);
+        t[1].Controller.Record.WorktreePath = copy;
+        for (var i = 0; i < 3; i++) // Quicker than git can answer.
+        {
+            model.Select(t[1]);
+            model.Select(t[0]);
+        }
+        await TestHost.WaitAsync(() => model.Repository.BranchName == "main");
+        model.Select(t[0]);
+        model.Select(t[1]);
+        await TestHost.WaitAsync(() => model.Repository.BranchName == "other");
+    }
+
+    [Fact]
     public async Task Splitting_an_empty_thread_starts_another()
     {
         await using var host = new TestHost();
