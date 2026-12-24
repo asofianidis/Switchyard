@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace Switchyard.Core;
 
 /// <summary>Plain JSON files, one per thread. Writes are atomic, and unreadable files are kept aside.</summary>
-public sealed class AppStore
+public sealed class AppStore : IDisposable
 {
     static readonly JsonSerializerOptions Json = new()
     {
@@ -33,6 +33,8 @@ public sealed class AppStore
         }
         catch (IOException) { return false; }
     }
+
+    public void Dispose() => _lock?.Dispose();
 
     string ThreadPath(string id) => Path.Combine(Home, "threads", id + ".json");
 
