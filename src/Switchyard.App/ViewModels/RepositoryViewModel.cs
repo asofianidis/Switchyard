@@ -115,6 +115,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         if (_thread is { } previous)
         {
             previous.CommitDraft = CommitMessage;
+            previous.CommentDraft = NewComment;
             // A suggestion the user did not touch is made again from the latest commits.
             previous.PullRequestDraft = (NewTitle, NewBody) == _suggested ? null : (NewTitle, NewBody, NewDraft);
         }
@@ -127,7 +128,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         SelectedFile = null;
         ConfirmingMerge = false;
         Amend = false;
-        NewComment = "";
+        NewComment = thread?.CommentDraft ?? "";
         NewBase = null;
         Stashes = [];
         _sourcesFor = default;
@@ -401,10 +402,12 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     Task Comment()
     {
         if (NewComment.Trim() is not { Length: > 0 } text) return Task.CompletedTask;
+        var thread = _thread;
         return OnPullRequest(async (path, number) =>
         {
             await workspace.GitHub.CommentAsync(path, number, text);
-            if (path == _path && NewComment.Trim() == text) NewComment = "";
+            if (thread != _thread) { if (thread?.CommentDraft.Trim() == text) thread.CommentDraft = ""; } // The user moved on while it was sent.
+            else if (NewComment.Trim() == text) NewComment = "";
         });
     }
 

@@ -49,10 +49,11 @@
                   <ItemsControl ItemsSource="{Binding Threads}" IsVisible="{Binding Expanded}">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="vm:ThreadViewModel">
-                        <Button Classes="row" Classes.selected="{Binding IsSelected}" Margin="0,1"
+                        <Button Classes="row" Classes.selected="{Binding IsSelected}" Classes.shown="{Binding IsShown}" Margin="0,1"
                                 Command="{Binding #Root.((vm:MainViewModel)DataContext).SelectCommand}" CommandParameter="{Binding}">
                           <Button.ContextMenu>
                             <ContextMenu>
+                              <MenuItem Header="Open beside" Command="{Binding #Root.((vm:MainViewModel)DataContext).OpenBesideCommand}" CommandParameter="{Binding}" />
                               <MenuItem Header="Rename" Command="{Binding #Root.((vm:MainViewModel)DataContext).RenameThreadCommand}" CommandParameter="{Binding}" />
                               <MenuItem Header="Archive" Command="{Binding #Root.((vm:MainViewModel)DataContext).ArchiveThreadCommand}" CommandParameter="{Binding}" />
                               <MenuItem Header="Delete…" Command="{Binding #Root.((vm:MainViewModel)DataContext).DeleteThreadCommand}" CommandParameter="{Binding}" />
@@ -88,7 +89,20 @@
     </Border>
 
     <Panel Grid.Column="1">
-      <v:ThreadView x:Name="Thread" IsVisible="{Binding !ShowSettings}" />
+      <Grid x:Name="Layout" ColumnDefinitions="*,Auto,Auto" IsVisible="{Binding !ShowSettings}">
+        <ItemsControl ItemsSource="{Binding Panes}">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:PaneViewModel">
+              <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0"><v:ThreadView /></Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <GridSplitter Grid.Column="1" Width="5" Margin="-2,0" Background="Transparent" ZIndex="2" IsVisible="{Binding ShowPanel}" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" />
+        <Panel Grid.Column="2" IsVisible="{Binding Selected, Converter={x:Static ObjectConverters.IsNotNull}}">
+          <v:RepositoryView x:Name="Panel" MinWidth="280" DataContext="{Binding Repository}" IsVisible="{Binding #Root.((vm:MainViewModel)DataContext).ShowPanel}" />
+        </Panel>
+      </Grid>
       <v:SettingsView IsVisible="{Binding ShowSettings}" />
       <Border Classes="card" IsVisible="{Binding Message, Converter={x:Static ObjectConverters.IsNotNull}}" VerticalAlignment="Top" HorizontalAlignment="Center" MaxWidth="620" Margin="20,58" Padding="14,10"
               BorderBrush="{DynamicResource Halt}" BoxShadow="0 6 24 0 #40000000">

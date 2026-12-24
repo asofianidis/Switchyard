@@ -21,14 +21,15 @@ public sealed partial class MainWindow : Window
             ExtendClientAreaToDecorationsHint = true;
             Sidebar.Margin = new Thickness(0, 26, 0, 0);
         }
-        // Below this width the side panel would squeeze the conversation, so it steps aside.
         SizeChanged += (_, e) =>
         {
-            if (Model is not { } model) return;
-            if (WindowState == WindowState.Normal) (model.Workspace.Settings.WindowWidth, model.Workspace.Settings.WindowHeight) = (e.NewSize.Width, e.NewSize.Height);
-            var width = e.NewSize.Width / model.Scale.ScaleX;
-            if (width < 1080 && model.ShowPanel) { model.ShowPanel = false; _panelHidden = true; }
-            else if (width >= 1080 && _panelHidden) { model.ShowPanel = true; _panelHidden = false; }
+            if (Model is { } model && WindowState == WindowState.Normal) (model.Workspace.Settings.WindowWidth, model.Workspace.Settings.WindowHeight) = (e.NewSize.Width, e.NewSize.Height);
+            if (e.WidthChanged) FitPanel();
+        };
+        // Dragging the splitter changes this column, so that is what is remembered.
+        Layout.ColumnDefinitions[2].PropertyChanged += (_, e) =>
+        {
+            if (e.Property == ColumnDefinition.WidthProperty && Model is { ShowPanel: true, Selected: not null } model && Layout.ColumnDefinitions[2].Width is { IsAbsolute: true, Value: >= 280 } width) model.Workspace.Settings.PanelWidth = width.Value;
         };
         Activated += (_, _) => SetActive(true);
         Deactivated += (_, _) => SetActive(false);
@@ -36,6 +37,27 @@ public sealed partial class MainWindow : Window
     }
 
     MainViewModel? Model => DataContext as MainViewModel;
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        if (Model is not { } model) return;
+        ShowPanel(model);
+        model.PropertyChanged += (_, change) => { if (change.PropertyName is nameof(MainViewModel.ShowPanel) or nameof(MainViewModel.Selected)) ShowPanel(model); };
+        model.Panes.CollectionChanged += (_, _) => FitPanel();
+    }
+
+    void ShowPanel(MainViewModel model) =>
+        Layout.ColumnDefinitions[2].Width = new GridLength(model is { ShowPanel: true, Selected: not null } ? Math.Max(280, model.Workspace.Settings.PanelWidth) : 0);
+
+    /// <summary>Where the side panel would squeeze the conversations, it steps aside until there is room again.</summary>
+    void FitPanel()
+    {
+        if (Model is not { } model || Bounds.Width == 0) return;
+        var fits = ClientSize.Width / model.Scale.ScaleX >= 1080 + (model.Panes.Count - 1) * 360;
+        if (!fits && model.ShowPanel) { model.ShowPanel = false; _panelHidden = true; }
+        else if (fits && _panelHidden) { model.ShowPanel = true; _panelHidden = false; }
+    }
 
     protected override void OnClosing(WindowClosingEventArgs e)
     {
@@ -58,7 +80,10 @@ public sealed partial class MainWindow : Window
         {
             case Key.N: model.NewThread(null); break;
             case Key.K: SearchBox.Focus(); SearchBox.SelectAll(); break;
-            case Key.F when model is { Selected: { } thread, ShowSettings: false }: thread.IsFinding = true; Thread.FocusFind(); break;
+            case Key.F when !model.ShowSettings: model.ActivePane.Find(); break;
+            case Key.D when !model.ShowSettings: model.Split(); break;
+            case Key.W when model.Panes.Count > 1 && !model.ShowSettings: model.ClosePane(model.ActivePane); break;
+            case >= Key.D1 and <= Key.D4 when !model.ShowSettings && e.Key - Key.D1 < model.Panes.Count: model.Activate(model.Panes[e.Key - Key.D1]); model.ActivePane.Focus(); break;
             case Key.E: model.OpenInEditorCommand.Execute(null); break;
             case Key.OemPlus or Key.Add: model.ZoomInCommand.Execute(null); break;
             case Key.OemMinus or Key.Subtract: model.ZoomOutCommand.Execute(null); break;

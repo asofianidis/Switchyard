@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -28,11 +29,15 @@ public sealed partial class ThreadView : UserControl
             if (e.Property == IsVisibleProperty && TitleBox.IsVisible)
                 Dispatcher.UIThread.Post(() => { TitleBox.Focus(); TitleBox.SelectAll(); }, DispatcherPriority.Background);
         };
-        // Dragging the splitter changes this column, so that is what is remembered.
-        Layout.ColumnDefinitions[2].PropertyChanged += (_, e) =>
+        // Working in a pane makes it the active one, before the click itself is handled.
+        AddHandler(PointerPressedEvent, (_, _) =>
         {
-            if (e.Property == ColumnDefinition.WidthProperty && Model is { ShowPanel: true } model && Layout.ColumnDefinitions[2].Width is { IsAbsolute: true, Value: >= 280 } width) model.Workspace.Settings.PanelWidth = width.Value;
-        };
+            if (Model is not { IsActive: false } pane) return;
+            pane.Activate();
+            // The caret comes along, or typing would still go to the other thread.
+            Dispatcher.UIThread.Post(() => { if (pane.IsActive && !IsKeyboardFocusWithin) Input.Focus(); }, DispatcherPriority.Input);
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(GotFocusEvent, (_, _) => Model?.Activate(), RoutingStrategies.Bubble, handledEventsToo: true);
         // Follow new output only while the reader is already at the end.
         Scroller.ScrollChanged += (_, e) =>
         {
@@ -41,26 +46,39 @@ public sealed partial class ThreadView : UserControl
         };
     }
 
-    MainViewModel? Model => DataContext as MainViewModel;
+    PaneViewModel? Model => DataContext as PaneViewModel;
+    PaneViewModel? _pane;
 
-    protected override void OnDataContextChanged(EventArgs e)
+    protected override void OnDataContextChanged(EventArgs e) { base.OnDataContextChanged(e); Follow(Model); }
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e) { base.OnAttachedToVisualTree(e); Follow(Model); }
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e) { base.OnDetachedFromVisualTree(e); Follow(null); } // Threads outlive a closed pane.
+
+    void Follow(PaneViewModel? pane)
     {
-        base.OnDataContextChanged(e);
-        if (Model is not { } model) return;
-        ShowPanel(model);
-        Watch(model.Selected);
-        model.PropertyChanged += (_, change) =>
+        if (_pane == pane) return;
+        if (_pane is not null)
         {
-            if (change.PropertyName == nameof(MainViewModel.ShowPanel)) ShowPanel(model);
-            if (change.PropertyName != nameof(MainViewModel.Selected)) return;
-            Watch(model.Selected);
-            _follow = true;
-            Scroller.ScrollToEnd();
-            Input.Focus();
-        };
+            _pane.PropertyChanged -= OnPaneChanged;
+            _pane.FocusRequested -= FocusInput;
+            _pane.FindRequested -= FocusFind;
+        }
+        _pane = pane;
+        Watch(pane?.Selected);
+        if (pane is null) return;
+        pane.PropertyChanged += OnPaneChanged;
+        pane.FocusRequested += FocusInput;
+        pane.FindRequested += FocusFind;
     }
 
-    void ShowPanel(MainViewModel model) => Layout.ColumnDefinitions[2].Width = model.ShowPanel ? new GridLength(Math.Max(280, model.Workspace.Settings.PanelWidth)) : new GridLength(0);
+    void FocusInput() => Input.Focus();
+
+    void OnPaneChanged(object? sender, PropertyChangedEventArgs change)
+    {
+        if (change.PropertyName != nameof(PaneViewModel.Selected)) return;
+        Watch(_pane?.Selected);
+        _follow = true;
+        Scroller.ScrollToEnd();
+    }
 
     ThreadViewModel? _watched;
     Control? _marked;
@@ -89,7 +107,7 @@ public sealed partial class ThreadView : UserControl
         }, DispatcherPriority.Background);
     }
 
-    public void FocusFind() => Dispatcher.UIThread.Post(() => { FindBox.Focus(); FindBox.SelectAll(); }, DispatcherPriority.Background);
+    void FocusFind() => Dispatcher.UIThread.Post(() => { FindBox.Focus(); FindBox.SelectAll(); }, DispatcherPriority.Background);
 
     void Find_KeyDown(object? sender, KeyEventArgs e)
     {
@@ -103,7 +121,7 @@ public sealed partial class ThreadView : UserControl
     void Input_KeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter || e.KeyModifiers.HasFlag(KeyModifiers.Shift)) return;
-        if (Model?.SendWithModifier == true && !e.KeyModifiers.HasFlag(OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)) return;
+        if (Model?.Main.SendWithModifier == true && !e.KeyModifiers.HasFlag(OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)) return;
         e.Handled = true;
         if (Model?.Selected is { } thread && thread.SendCommand.CanExecute(null)) { _follow = true; thread.SendCommand.Execute(null); }
     }
@@ -156,7 +174,7 @@ public sealed partial class ThreadView : UserControl
                 return;
             }
         }
-        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { Model?.Report($"The image could not be saved: {x.Message}"); return; }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { Model?.Main.Report($"The image could not be saved: {x.Message}"); return; }
         _pastingText = true;
         try { Input.Paste(); }
         finally { _pastingText = false; }
