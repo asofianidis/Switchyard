@@ -96,7 +96,7 @@
     </Border>
 
     <Panel Grid.Column="1">
-      <Grid x:Name="Layout" ColumnDefinitions="*,Auto,Auto" IsVisible="{Binding !ShowSettings}">
+      <Grid x:Name="Layout" ColumnDefinitions="*,Auto,Auto" RowDefinitions="*,Auto,Auto" IsVisible="{Binding !ShowSettings}">
         <ItemsControl ItemsSource="{Binding Panes}">
           <ItemsControl.ItemsPanel><ItemsPanelTemplate><c:PaneGrid /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
@@ -111,8 +111,18 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
-        <GridSplitter Grid.Column="1" Width="5" Margin="-2,0" Background="Transparent" ZIndex="2" IsVisible="{Binding ShowPanel}" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" />
-        <Panel Grid.Column="2" IsVisible="{Binding Selected, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <GridSplitter Grid.Row="1" Height="5" Margin="0,-2" Background="Transparent" ZIndex="2" IsVisible="{Binding Terminal, Converter={x:Static ObjectConverters.IsNotNull}}" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" />
+        <Border Grid.Row="2" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Background="{DynamicResource Sunken}" IsVisible="{Binding Terminal, Converter={x:Static ObjectConverters.IsNotNull}}">
+          <DockPanel>
+            <DockPanel DockPanel.Dock="Top" Margin="10,4,6,0">
+              <Button DockPanel.Dock="Right" Classes="quiet small" Content="×" Command="{Binding ToggleTerminalCommand}" AutomationProperties.Name="Hide the terminal" ToolTip.Tip="Hide the terminal. What runs in it goes on" />
+              <TextBlock Text="{Binding Terminal.Folder, FallbackValue=''}" Classes="faint" FontSize="11" TextTrimming="PrefixCharacterEllipsis" VerticalAlignment="Center" />
+            </DockPanel>
+            <c:TerminalView x:Name="Shell" Session="{Binding Terminal}" FontFamily="{StaticResource Mono}" />
+          </DockPanel>
+        </Border>
+        <GridSplitter Grid.Column="1" Grid.RowSpan="3" Width="5" Margin="-2,0" Background="Transparent" ZIndex="2" IsVisible="{Binding ShowPanel}" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" />
+        <Panel Grid.Column="2" Grid.RowSpan="3" IsVisible="{Binding Selected, Converter={x:Static ObjectConverters.IsNotNull}}">
           <v:RepositoryView x:Name="Panel" MinWidth="280" DataContext="{Binding Repository}" IsVisible="{Binding #Root.((vm:MainViewModel)DataContext).ShowPanel}" />
         </Panel>
       </Grid>

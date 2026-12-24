@@ -170,6 +170,7 @@
               <Button Classes="quiet small" Content="Open in editor" IsVisible="{Binding !IsSplit}" Command="{Binding Main.OpenInEditorCommand}" />
               <Button Classes="quiet small" Content="Open folder" IsVisible="{Binding !IsSplit}" Command="{Binding Main.OpenFolderCommand}" />
               <Button Classes="quiet small" Content="Split" Command="{Binding Main.SplitCommand}" IsVisible="{Binding !IsSplit}" ToolTip.Tip="Start another thread beside this one" />
+              <Button Classes="quiet small" Content="Terminal" Command="{Binding Main.ToggleTerminalCommand}" ToolTip.Tip="Show or hide a terminal in this thread's folder" />
               <Button Classes="quiet small" Content="Panel" Command="{Binding Main.TogglePanelCommand}" ToolTip.Tip="Show or hide changes and pull requests" />
              </StackPanel>
               <Button Classes="quiet small" Content="⋯" IsVisible="{Binding IsSplit}" ToolTip.Tip="More" AutomationProperties.Name="More">

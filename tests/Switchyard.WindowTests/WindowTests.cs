@@ -237,6 +237,38 @@ public class WindowTests
     });
 
     [Fact]
+    public Task A_terminal_opens_in_the_threads_folder() => WindowHost.RunAsync(async w =>
+    {
+        await w.ClickAsync(w.Button("Terminal"));
+        var shell = w.Named<TerminalView>("Shell");
+        string Text() { lock (shell.Session!.Screen.Gate) return shell.Session.Screen.ToString(); }
+        await w.UntilAsync(() => shell.Session is { IsRunning: true } && Text().Length > 0, "a prompt");
+        Assert.InRange(shell.Session!.Screen.Columns, 60, 200);
+        await w.ClickAsync(shell);
+        await w.TypeAsync(OperatingSystem.IsWindows() ? "Get-ChildItem -Name; \"sum $(40+2)\"" : "ls; printf '\\033[32msum %d\\033[0m\\n' $((40+2))");
+        await w.PressAsync(PhysicalKey.Enter);
+        await w.UntilAsync(() => Text().Contains("sum 42") && Text().Contains("a.txt"), "the answer");
+        w.Shot("terminal");
+
+        // Drag over the first line, and what is selected can be copied.
+        var top = shell.TranslatePoint(new Point(11, 10), w.Window)!.Value;
+        w.Window.MouseDown(top, MouseButton.Left);
+        w.Window.MouseMove(top + new Point(400, 0));
+        w.Window.MouseUp(top + new Point(400, 0), MouseButton.Left);
+        await w.PumpAsync();
+        Assert.False(string.IsNullOrWhiteSpace(shell.SelectedText));
+
+        var session = shell.Session;
+        w.Model.ToggleTerminalCommand.Execute(null);
+        await w.PumpAsync();
+        Assert.False(shell.IsEffectivelyVisible);
+        Assert.True(session.IsRunning);
+        w.Window.KeyPressQwerty(PhysicalKey.Backquote, RawInputModifiers.Control);
+        await w.UntilAsync(() => shell.IsEffectivelyVisible && shell.IsFocused, "the terminal again");
+        Assert.Same(session, shell.Session);
+    });
+
+    [Fact]
     public Task An_unexpected_error_is_shown_and_the_app_goes_on() => WindowHost.RunAsync(async w =>
     {
         var log = Path.Combine(Log.Start(w.Workspace.Store.Home), "switchyard.log");

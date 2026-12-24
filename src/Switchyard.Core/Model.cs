@@ -150,6 +150,9 @@ public sealed class AppSettings
     /// <summary>The threads shown side by side, from left to right.</summary>
     public List<string> OpenThreadIds { get; set; } = [];
 
+    public double TerminalHeight { get; set; } = 260;
+    public bool ShowTerminal { get; set; }
+
     /// <summary>How wide each of them is, relative to the others.</summary>
     public List<double> PaneWeights { get; set; } = [];
 

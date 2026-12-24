@@ -55,8 +55,8 @@
                     <TextBlock Grid.Column="3" Text="{Binding Folder}" Classes="faint" FontSize="11" Margin="8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                     <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                       <Button Classes="small" Padding="6,0" FontSize="11" Content="{Binding PartLabel}" Command="{Binding WholeFileCommand}" IsVisible="{Binding PartLabel, Converter={x:Static ObjectConverters.IsNotNull}}" ToolTip.Tip="Only these lines will be committed. Click to commit the whole file" />
-                      <TextBlock Classes="mono" FontSize="11" Foreground="{DynamicResource Go}" Text="{Binding Change.Added, StringFormat='+{0}'}" />
-                      <TextBlock Classes="mono" FontSize="11" Foreground="{DynamicResource Halt}" Text="{Binding Change.Removed, StringFormat='−{0}'}" />
+                      <TextBlock Classes="mono" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource Go}" Text="{Binding Change.Added, StringFormat='+{0}'}" />
+                      <TextBlock Classes="mono" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource Halt}" Text="{Binding Change.Removed, StringFormat='−{0}'}" />
                     </StackPanel>
                   </Grid>
                 </DataTemplate>
