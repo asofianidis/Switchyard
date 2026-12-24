@@ -30,7 +30,7 @@
                     <Button Classes="quiet" Content="Docs" Command="{Binding OpenDocsCommand}" IsVisible="{Binding Info.DocsUrl, Converter={x:Static ObjectConverters.IsNotNull}}" />
                   </StackPanel>
                 </Grid>
-                <CheckBox Margin="20,0,0,0" FontSize="12" IsChecked="{Binding UseKeys}" Content="Use API keys from my shell (may bill the key instead of your plan)" />
+                <CheckBox Margin="20,0,0,0" FontSize="12" IsChecked="{Binding UseKeys}" Content="Use API keys and cloud accounts from my shell (may bill them instead of your plan)" />
               </StackPanel>
             </Border>
           </DataTemplate>

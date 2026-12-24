@@ -16,11 +16,13 @@ public sealed class ThreadController : IAsyncDisposable
     readonly object _gate = new();
     readonly SemaphoreSlim _sessionLock = new(1, 1);
     readonly object _saveGate = new();
-    readonly Queue<Prompt> _queue = new();
+    readonly SemaphoreSlim _modeLock = new(1, 1);
     readonly List<InputRequest> _requests = [];
     readonly Dictionary<string, ThreadEntry> _byId;
     IAgentSession? _session;
-    string? _sessionKey;
+    /// <summary>What the live session was opened with, kept up to date when its mode changes.</summary>
+    (string Provider, SessionOptions Options)? _opened;
+    ThreadEntry? _modeNotice;
     Prompt? _prompt;
     int _epoch;
     int _attempt;
@@ -39,6 +41,7 @@ public sealed class ThreadController : IAsyncDisposable
             if (entry.Tool is { Status: ToolStatus.Running } tool) entry.Tool = tool with { Status = ToolStatus.Cancelled };
         }
         _byId = record.Entries.ToDictionary(e => e.Id);
+        ReturnQueue();
     }
 
     public ThreadRecord Record { get; }
@@ -54,7 +57,7 @@ public sealed class ThreadController : IAsyncDisposable
 
     public (IReadOnlyList<ThreadEntry> Entries, IReadOnlyList<InputRequest> Requests, IReadOnlyList<string> Queued) Snapshot()
     {
-        lock (_gate) return ([.. Record.Entries], [.. _requests], [.. _queue.Select(p => p.Text)]);
+        lock (_gate) return ([.. Record.Entries], [.. _requests], [.. Record.Queue.Select(p => p.Text)]);
     }
 
     public void Configure(string providerId, string? model, string? effort, PermissionMode mode)
@@ -67,6 +70,88 @@ public sealed class ThreadController : IAsyncDisposable
             Record.Mode = mode;
         }
         Touch();
+        _ = SyncModeAsync();
+    }
+
+    /// <summary>
+    /// Brings a running turn to the chosen mode. When the agent cannot change it before the next
+    /// message, the transcript says so, because the picker alone would claim otherwise.
+    /// </summary>
+    async Task SyncModeAsync()
+    {
+        await _modeLock.WaitAsync();
+        try
+        {
+            IAgentSession session;
+            PermissionMode mode;
+            lock (_gate)
+            {
+                // While starting, RunAsync compares the mode again before it sends the message.
+                if (!_busy || _disposed || Status == ThreadStatus.Starting || _session is not { } live || _opened is not { } opened) return;
+                if (Record.Mode == opened.Options.Mode)
+                {
+                    if (_modeNotice is not null) _modeNotice.Text = $"This turn stays in {NameOf(Record.Mode)}.";
+                    _modeNotice = null;
+                    return;
+                }
+                (session, mode) = (live, Record.Mode);
+            }
+            bool applied;
+            try { applied = await session.SetModeAsync(mode); }
+            catch (AgentException) { applied = false; }
+            lock (_gate)
+            {
+                if (_session != session || _opened is not { } opened) return;
+                if (applied) { SetOpenedMode(mode); _modeNotice = null; }
+                else if (_busy && Record.Mode == mode && opened.Options.Mode != mode)
+                {
+                    if (_modeNotice is null) Add(_modeNotice = new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Notice });
+                    _modeNotice.Text = $"{NameOf(mode)} starts with your next message. This turn is still running in {NameOf(opened.Options.Mode)}; stop it if that is not what you want.";
+                }
+            }
+        }
+        finally { _modeLock.Release(); }
+        Touch();
+    }
+
+    void SetOpenedMode(PermissionMode mode) { if (_opened is { } o) _opened = (o.Provider, o.Options with { Mode = mode }); }
+
+    static string NameOf(PermissionMode mode) => mode switch
+    {
+        PermissionMode.AutoEdit => "Auto-edit",
+        PermissionMode.Plan => "Plan",
+        PermissionMode.FullAccess => "Full access",
+        _ => "Ask first",
+    };
+
+    /// <summary>Remembers the unsent message. Not activity, so the thread's age stays as it is.</summary>
+    public void SetDraft(string text, IEnumerable<string> images)
+    {
+        lock (_gate)
+        {
+            Record.Draft = text;
+            Record.DraftImages = [.. images];
+            ScheduleSave();
+        }
+    }
+
+    /// <summary>Hands over messages that were queued when a turn failed, was stopped or the app closed.</summary>
+    public IReadOnlyList<Prompt> TakeReturned()
+    {
+        lock (_gate)
+        {
+            if (Record.Returned.Count == 0) return [];
+            var returned = Record.Returned;
+            Record.Returned = [];
+            ScheduleSave();
+            return returned;
+        }
+    }
+
+    void ReturnQueue()
+    {
+        Record.Returned.AddRange(Record.Queue);
+        Record.Queue.Clear();
     }
 
     public void Rename(string title)
@@ -87,15 +172,9 @@ public sealed class ThreadController : IAsyncDisposable
     {
         lock (_gate)
         {
-            if (_busy) _queue.Enqueue(prompt);
+            if (_busy) Record.Queue.Add(prompt);
             else { _busy = true; Status = ThreadStatus.Starting; _ = RunAsync(prompt); }
         }
-        Touch();
-    }
-
-    public void ClearQueue()
-    {
-        lock (_gate) _queue.Clear();
         Touch();
     }
 
@@ -110,6 +189,7 @@ public sealed class ThreadController : IAsyncDisposable
             lock (_gate)
             {
                 _prompt = prompt;
+                _modeNotice = null;
                 if (!retry) _stopping = false;
                 if (retry || Record.NativeProviderId != Record.ProviderId)
                 {
@@ -128,14 +208,22 @@ public sealed class ThreadController : IAsyncDisposable
                 var path = await _workspace.CreateWorktreeAsync(Record);
                 lock (_gate) Record.WorktreePath = path;
             }
-            var (session, lostHistory) = await EnsureSessionAsync(handoff is not null);
-            if (Superseded()) return;
-            handoff ??= lostHistory;
+            var fresh = handoff is not null || Record.NativeSessionId is null;
+            IAgentSession session;
             bool stopped;
-            lock (_gate)
+            while (true)
             {
-                stopped = _stopping;
-                if (!stopped && Status == ThreadStatus.Starting) Status = ThreadStatus.Running;
+                (session, var lostHistory) = await EnsureSessionAsync(fresh);
+                if (Superseded()) return;
+                handoff ??= lostHistory;
+                lock (_gate)
+                {
+                    stopped = _stopping;
+                    // The user may have picked another mode while the agent was starting.
+                    if (!stopped && _opened is { } opened && opened.Options.Mode != Record.Mode && opened.Provider == Record.ProviderId) continue;
+                    if (!stopped && Status == ThreadStatus.Starting) Status = ThreadStatus.Running;
+                    break;
+                }
             }
             if (stopped) { Finish(new TurnCompleted(TurnOutcome.Interrupted)); return; }
             Touch();
@@ -158,15 +246,13 @@ public sealed class ThreadController : IAsyncDisposable
         try
         {
             SessionOptions options;
-            string key;
             string providerId;
             lock (_gate)
             {
                 providerId = Record.ProviderId;
                 options = new SessionOptions(WorkingDirectory, Record.Model, Record.Effort, Record.Mode, freshStart ? null : Record.NativeSessionId);
-                key = $"{providerId}|{options.WorkingDirectory}|{options.Model}|{options.Effort}|{options.Mode}";
+                if (_session is { } live && _opened == (providerId, options with { ResumeId = null })) return (live, null);
             }
-            if (_session is { } live && key == _sessionKey) return (live, null);
 
             // Changed settings apply by reopening the same provider session.
             if (_session is not null) { await _session.DisposeAsync(); _session = null; }
@@ -209,8 +295,11 @@ public sealed class ThreadController : IAsyncDisposable
                 }
             }
             Volatile.Write(ref opening, false);
-            _sessionKey = key;
-            lock (_gate) Record.NativeProviderId = providerId;
+            lock (_gate)
+            {
+                _opened = (providerId, options with { ResumeId = null });
+                Record.NativeProviderId = providerId;
+            }
             return (_session, lost);
         }
         finally { _sessionLock.Release(); }
@@ -251,7 +340,7 @@ public sealed class ThreadController : IAsyncDisposable
         {
             if (!_busy) return;
             _stopping = true;
-            _queue.Clear();
+            ReturnQueue();
             session = Status == ThreadStatus.Starting ? null : _session;
         }
         Touch();
@@ -272,13 +361,22 @@ public sealed class ThreadController : IAsyncDisposable
         IAgentSession? session;
         lock (_gate)
         {
-            if (_requests.RemoveAll(r => r.Id == requestId) == 0) return;
+            if (_requests.Find(r => r.Id == requestId) is not { } request) return;
+            _requests.Remove(request);
+            KeepPlan(request, answer.ChoiceId is not null && request.Choices.FirstOrDefault(c => c.Id == answer.ChoiceId)?.Kind is ChoiceKind.Allow or ChoiceKind.AllowAlways);
             session = _session;
             if (_requests.Count == 0 && _busy) Status = ThreadStatus.Running;
         }
         Touch();
         try { if (session is not null) await session.AnswerAsync(requestId, answer); }
         catch (AgentException e) { Apply(new SessionExited(e.Message)); }
+    }
+
+    /// <summary>The card goes away with its request, but the plan is part of the conversation.</summary>
+    void KeepPlan(InputRequest request, bool approved)
+    {
+        if (request is not { IsPlan: true, Detail: { Length: > 0 } plan }) return;
+        Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Assistant, Text = $"**{(approved ? "Approved plan" : "Plan, not approved")}**\n\n{plan}" });
     }
 
     void Add(ThreadEntry entry)
@@ -330,16 +428,24 @@ public sealed class ThreadController : IAsyncDisposable
                     break;
                 case InputRequested r: _requests.Add(r.Request); Status = ThreadStatus.NeedsInput; break;
                 case InputWithdrawn w:
-                    if (_requests.RemoveAll(r => r.Id == w.RequestId) > 0 && _requests.Count == 0 && _busy) Status = ThreadStatus.Running;
+                    if (_requests.Find(r => r.Id == w.RequestId) is not { } withdrawn) break;
+                    _requests.Remove(withdrawn);
+                    KeepPlan(withdrawn, false);
+                    if (_requests.Count == 0 && _busy) Status = ThreadStatus.Running;
                     break;
                 case UsageUpdated u: Record.Usage = u.Usage with { ContextWindow = u.Usage.ContextWindow ?? Record.Usage?.ContextWindow, CostUsd = u.Usage.CostUsd ?? Record.Usage?.CostUsd }; break;
                 case LimitsUpdated l: _workspace.ReportLimits(Record.ProviderId, l.Windows); break;
                 case ModelsUpdated m: _workspace.ReportModels(Record.ProviderId, m.Models); break;
+                case ModeChanged m when _opened is { } opened:
+                    // A choice the user made in the meantime wins; SyncModeAsync or the next message applies it.
+                    if (Record.Mode == opened.Options.Mode) Record.Mode = m.Mode;
+                    SetOpenedMode(m.Mode);
+                    break;
                 case Notice n: Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Notice, Text = n.Text }); break;
                 case TurnCompleted done: ended = done; break;
                 case SessionExited exit:
                     _session = null;
-                    _sessionKey = null;
+                    _opened = null;
                     if (_busy) ended = new TurnCompleted(_stopping ? TurnOutcome.Interrupted : TurnOutcome.Failed, exit.Error);
                     break;
             }
@@ -386,13 +492,16 @@ public sealed class ThreadController : IAsyncDisposable
                 if (entry.Tool is { Status: ToolStatus.Running } tool)
                     entry.Tool = tool with { Status = result.Outcome == TurnOutcome.Completed ? ToolStatus.Completed : ToolStatus.Cancelled };
             }
+            foreach (var request in _requests) KeepPlan(request, false);
             _requests.Clear();
+            _modeNotice = null;
             if (result.Outcome == TurnOutcome.Failed)
                 Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Error, Text = result.Error is { Length: > 0 } error ? error : "The turn failed." });
             else if (result.Outcome == TurnOutcome.Interrupted)
                 Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Notice, Text = "Stopped." });
-            if (result.Outcome == TurnOutcome.Failed) _queue.Clear(); // Do not repeat a failure for each queued message.
-            _queue.TryDequeue(out next);
+            if (result.Outcome == TurnOutcome.Failed) ReturnQueue(); // Do not repeat a failure for each queued message.
+            next = Record.Queue.FirstOrDefault();
+            if (next is not null) Record.Queue.RemoveAt(0);
             _busy = next is not null;
             Status = next is not null ? ThreadStatus.Starting : result.Outcome == TurnOutcome.Failed ? ThreadStatus.Failed : ThreadStatus.Idle;
         }
@@ -407,13 +516,16 @@ public sealed class ThreadController : IAsyncDisposable
         lock (_gate)
         {
             Record.UpdatedAt = LastActivity;
-            if (!_saveScheduled && !_disposed)
-            {
-                _saveScheduled = true;
-                _ = SaveSoonAsync();
-            }
+            ScheduleSave();
         }
         Changed?.Invoke(this);
+    }
+
+    void ScheduleSave()
+    {
+        if (_saveScheduled || _disposed) return;
+        _saveScheduled = true;
+        _ = SaveSoonAsync();
     }
 
     async Task SaveSoonAsync()
@@ -446,7 +558,7 @@ public sealed class ThreadController : IAsyncDisposable
             Interlocked.Increment(ref _epoch); // Late events from the old session no longer apply.
             if (_session is { } session) await session.DisposeAsync();
             _session = null;
-            _sessionKey = null;
+            _opened = null;
         }
         finally { _sessionLock.Release(); }
     }
@@ -456,6 +568,7 @@ public sealed class ThreadController : IAsyncDisposable
         if (_disposed) return;
         _disposed = true;
         await CloseSessionAsync();
+        lock (_gate) foreach (var request in _requests) KeepPlan(request, false);
         Save();
     }
 

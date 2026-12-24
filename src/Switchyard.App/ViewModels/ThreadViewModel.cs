@@ -35,7 +35,7 @@ public sealed partial class RequestViewModel(ThreadController controller, InputR
 {
     public InputRequest Request { get; } = request;
     public string Heading => Request.Questions.Count > 0 ? Request.Title : "Needs your approval";
-    public bool IsPlan => Request.Diff is null && Request.Title.StartsWith("Plan", StringComparison.Ordinal);
+    public bool IsPlan => Request.IsPlan;
     public bool ShowCode => Request.Diff is null && Request.Detail is not null && !IsPlan;
     public IReadOnlyList<ChoiceViewModel> Choices { get; } = request.Choices.Select(c => new ChoiceViewModel(c)).ToList();
     public IReadOnlyList<QuestionViewModel> Questions { get; } = request.Questions.Select(q => new QuestionViewModel(q)).ToList();
@@ -87,8 +87,23 @@ public sealed partial class ThreadViewModel : ObservableObject
         _workspace = workspace;
         Controller = controller;
         LoadChoices();
+        Draft = controller.Record.Draft;
+        foreach (var image in controller.Record.DraftImages.Where(File.Exists).ToList()) Attach(image);
+        Attachments.CollectionChanged += (_, _) => SaveDraft();
+        _ready = true;
         Sync(full: false);
     }
+
+    readonly bool _ready;
+    void SaveDraft() { if (_ready) Controller.SetDraft(Draft, Attachments.Select(a => a.Path)); }
+    partial void OnDraftChanged(string value) => SaveDraft();
+
+    /// <summary>Adds below whatever the user has already typed, never over it.</summary>
+    public void AddToDraft(string text) => Draft = string.IsNullOrWhiteSpace(Draft) ? text : $"{Draft.TrimEnd()}\n\n{text}";
+
+    /// <summary>Unsent text of the side panel, kept while another thread is shown.</summary>
+    public string CommitDraft { get; set; } = "";
+    public (string Title, string Body, bool Draft)? PullRequestDraft { get; set; }
 
     public ThreadController Controller { get; }
     public ObservableCollection<EntryViewModel> Entries { get; } = [];
@@ -109,6 +124,7 @@ public sealed partial class ThreadViewModel : ObservableObject
     [ObservableProperty] public partial string? LimitsLabel { get; set; }
     [ObservableProperty] public partial string? PullRequestLabel { get; set; }
     [ObservableProperty] public partial bool IsRenaming { get; set; }
+    [ObservableProperty] public partial string RenameText { get; set; } = "";
 
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(SendCommand))] public partial string Draft { get; set; } = "";
     [ObservableProperty] public partial IReadOnlyList<ProviderChoice> Providers { get; set; } = [];
@@ -186,8 +202,19 @@ public sealed partial class ThreadViewModel : ObservableObject
     /// <summary>Copies the controller's state here. Runs on the UI thread, at most once per frame batch.</summary>
     public void Sync(bool full)
     {
+        foreach (var returned in Controller.TakeReturned())
+        {
+            AddToDraft(returned.Text);
+            foreach (var image in returned.ImagePaths) Attach(image);
+        }
         var (entries, requests, queued) = Controller.Snapshot();
         Title = Controller.Record.Title;
+        if (Mode.Mode != Controller.Record.Mode) // The agent changed it, for example after a plan was approved.
+        {
+            _loading = true;
+            Mode = Modes.First(m => m.Mode == Controller.Record.Mode);
+            _loading = false;
+        }
         var status = Controller.Status;
         if (Status != status && !IsSelected && status is ThreadStatus.Idle or ThreadStatus.Failed && IsBusy) Unread = true;
         Status = status;
@@ -239,6 +266,13 @@ public sealed partial class ThreadViewModel : ObservableObject
 
     [RelayCommand(CanExecute = nameof(IsBusy))] Task Stop() => Controller.StopAsync();
     [RelayCommand] void ShowEarlier() { _limit += Page; Sync(true); }
-    [RelayCommand] void BeginRename() => IsRenaming = true;
-    [RelayCommand] void EndRename() { IsRenaming = false; Controller.Rename(Title); }
+    [RelayCommand] void BeginRename() { RenameText = Title; IsRenaming = true; }
+    [RelayCommand] void CancelRename() => IsRenaming = false;
+    [RelayCommand]
+    void EndRename()
+    {
+        if (!IsRenaming) return;
+        IsRenaming = false;
+        if (RenameText.Trim() is { Length: > 0 } title && title != Title) { Controller.Rename(title); Title = title; }
+    }
 }

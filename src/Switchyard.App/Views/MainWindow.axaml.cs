@@ -34,6 +34,12 @@ public sealed partial class MainWindow : Window
 
     MainViewModel? Model => DataContext as MainViewModel;
 
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        if (Model is { } model && !model.MayQuit(Close)) e.Cancel = true;
+        base.OnClosing(e);
+    }
+
     void SetActive(bool active) { if (Model is { } m) m.WindowActive = active; }
 
     void OnKey(object? sender, KeyEventArgs e)

@@ -10,7 +10,7 @@ Needs the .NET 10 SDK or later, `git`, and [`gh`](https://cli.github.com) for pu
 
 ## Providers
 
-Switchyard starts each vendor's own command-line tool and talks to it over stdio. Sign-in happens in that tool; Switchyard never handles a password or token. API keys in your shell are hidden from the agents by default, so usage goes to your plan.
+Switchyard starts each vendor's own command-line tool and talks to it over stdio. Sign-in happens in that tool; Switchyard never handles a password or token. API keys and cloud accounts (such as Bedrock) set in your shell are hidden from the agents by default, so usage goes to your plan.
 
 | Provider | Command | Protocol | Tested against |
 | --- | --- | --- | --- |
@@ -36,6 +36,6 @@ To add a provider that speaks ACP, add its launch line to `ProviderCatalog`. For
 dotnet run --project tests/Switchyard.Tests
 ```
 
-Set `SWITCHYARD_LIVE_CLAUDE` to a signed-in `claude` executable to include the live test, which uses a little of your plan.
+Set `SWITCHYARD_LIVE_CLAUDE` to a signed-in `claude` executable to include the live tests, which use a little of your plan.
 
 Data is kept in the user's application data folder under `Switchyard`; set `SWITCHYARD_HOME` to move it.

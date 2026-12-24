@@ -20,18 +20,27 @@ public static class ShellEnvironment
         foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
             env[(string)entry.Key] = (string?)entry.Value ?? "";
 
+        // Removed before the shell runs, so whatever the user's own profile sets still comes through.
+        RemoveParentAgent(env);
         if (!OperatingSystem.IsWindows())
             foreach (var (key, value) in await ReadLoginShellAsync(env))
                 env[key] = value;
-
-        // A nested agent must not believe that it is running inside another agent session.
-        foreach (var key in env.Keys.Where(k => k == "CLAUDECODE" || k.StartsWith("CLAUDE_CODE_", StringComparison.Ordinal) || k == "CLAUDE_AGENT_SDK_VERSION").ToList())
-            env.Remove(key);
 
         env["PATH"] = string.Join(Path.PathSeparator, env.GetValueOrDefault("PATH", "")
             .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
             .Concat(WellKnownDirectories()).Distinct());
         return env;
+    }
+
+    /// <summary>
+    /// An agent must not believe that it runs inside another agent's session. CLAUDECODE marks that case;
+    /// without it, CLAUDE_CODE_ variables are the user's own settings and stay.
+    /// </summary>
+    public static void RemoveParentAgent(IDictionary<string, string> env)
+    {
+        if (!env.ContainsKey("CLAUDECODE") && !env.ContainsKey("CLAUDE_CODE_CHILD_SESSION") && !env.ContainsKey("CLAUDE_AGENT_SDK_VERSION")) return;
+        foreach (var key in env.Keys.Where(k => k is "CLAUDECODE" or "CLAUDE_AGENT_SDK_VERSION" || k.StartsWith("CLAUDE_CODE_", StringComparison.Ordinal)).ToList())
+            env.Remove(key);
     }
 
     static IEnumerable<string> WellKnownDirectories()

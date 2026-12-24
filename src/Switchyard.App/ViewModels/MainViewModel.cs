@@ -62,7 +62,7 @@ public sealed partial class ProviderViewModel(Workspace workspace, IAgentDriver 
     void SignIn()
     {
         if (Info.LoginCommand is not { } command || workspace.GetStatus(Info.Id)?.ExecutablePath is not { } file) return;
-        Platform.RunInTerminal(file, command.Split(' ').Skip(1));
+        if (!Platform.RunInTerminal(file, command.Split(' ').Skip(1))) Problem = $"No terminal could be opened. Run this in one yourself: {command}";
     }
 
     [RelayCommand] void OpenDocs() => Platform.OpenLink(Info.DocsUrl);
@@ -110,6 +110,7 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] public partial bool ShowPanel { get; set; } = true;
     [ObservableProperty] public partial string? Message { get; set; }
     [ObservableProperty] public partial string? ConfirmText { get; set; }
+    [ObservableProperty] public partial string ConfirmAction { get; set; } = "";
     [ObservableProperty] public partial string AgentName { get; set; } = "";
     [ObservableProperty] public partial string AgentCommand { get; set; } = "";
     public bool WindowActive { get; set; } = true;
@@ -164,6 +165,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         ShowSettings = false;
         if (Selected == thread) return;
+        Selected?.EndRenameCommand.Execute(null);
         if (Selected is not null) Selected.IsSelected = false;
         thread.IsSelected = true;
         thread.Unread = false;
@@ -214,14 +216,38 @@ public sealed partial class MainViewModel : ObservableObject
         Open(project, Workspace.CreateThread(project.Project.Id, DefaultProvider(), null, null, Workspace.Settings.LastMode, true, directory, $"#{pr.Number} {pr.Title}"));
     }
 
-    void Ask(string text, Func<Task> action) { ConfirmText = text; _confirmed = action; }
+    void Ask(string text, string button, Func<Task> action) { ConfirmAction = button; ConfirmText = text; _confirmed = action; }
+
+    bool _quitting;
+
+    /// <summary>True when the app may close now. Otherwise asks first, and calls quit once the user agrees.</summary>
+    public bool MayQuit(Action quit)
+    {
+        var working = Workspace.Threads.Count(t => t.IsBusy);
+        if (_quitting || working == 0) return _quitting = true;
+        Ask($"{(working == 1 ? "An agent is" : $"{working} agents are")} still working. Quitting stops the work. Queued messages are kept as drafts.", "Quit", () =>
+        {
+            _quitting = true;
+            quit();
+            return Task.CompletedTask;
+        });
+        return false;
+    }
+
+    [RelayCommand]
+    void RenameThread(ThreadViewModel thread)
+    {
+        Select(thread);
+        thread.BeginRenameCommand.Execute(null);
+    }
+
     [RelayCommand] void CancelConfirm() => ConfirmText = null;
     [RelayCommand] async Task Confirm() { ConfirmText = null; if (_confirmed is { } action) await action(); }
 
     [RelayCommand]
     void DeleteThread(ThreadViewModel thread) => Ask(thread.Controller.Record.WorktreePath is { } path
         ? $"Delete “{thread.Title}”? Its worktree at {path} stays on disk."
-        : $"Delete “{thread.Title}”? Its files are not affected.", async () =>
+        : $"Delete “{thread.Title}”? Its files are not affected.", "Delete", async () =>
     {
         Remove(thread);
         await Workspace.DeleteThreadAsync(thread.Controller);
@@ -246,7 +272,7 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    void RemoveProject(ProjectViewModel project) => Ask($"Remove {project.Project.Name} and its threads from Switchyard? The folder itself is not touched.", async () =>
+    void RemoveProject(ProjectViewModel project) => Ask($"Remove {project.Project.Name} and its threads from Switchyard? The folder itself is not touched.", "Remove", async () =>
     {
         foreach (var thread in project.Threads.ToList()) Remove(thread);
         Projects.Remove(project);

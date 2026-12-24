@@ -20,6 +20,8 @@ public sealed record InputWithdrawn(string RequestId) : AgentEvent;
 public sealed record UsageUpdated(TokenUsage Usage) : AgentEvent;
 public sealed record LimitsUpdated(IReadOnlyList<UsageWindow> Windows) : AgentEvent;
 public sealed record ModelsUpdated(IReadOnlyList<ModelOption> Models) : AgentEvent;
+/// <summary>The agent itself moved to another mode, for example after a plan was approved.</summary>
+public sealed record ModeChanged(PermissionMode Mode) : AgentEvent;
 public sealed record Notice(string Text) : AgentEvent;
 public sealed record TurnCompleted(TurnOutcome Outcome, string? Error = null) : AgentEvent;
 public sealed record SessionExited(string? Error) : AgentEvent;
@@ -36,7 +38,11 @@ public sealed record Question(string Id, string Header, string Text, IReadOnlyLi
 
 /// <summary>The agent is waiting on the user: either an approval (Choices) or questions (Questions).</summary>
 public sealed record InputRequest(string Id, string Title, string? Detail, string? Diff,
-    IReadOnlyList<InputChoice> Choices, IReadOnlyList<Question> Questions);
+    IReadOnlyList<InputChoice> Choices, IReadOnlyList<Question> Questions)
+{
+    /// <summary>Detail is a plan to approve. It stays in the transcript after the answer.</summary>
+    public bool IsPlan { get; init; }
+}
 
 /// <summary>ChoiceId answers an approval; Answers (question id to text) answers questions; neither declines.</summary>
 public sealed record InputAnswer(string? ChoiceId = null, IReadOnlyDictionary<string, string>? Answers = null);
@@ -51,6 +57,9 @@ public interface IAgentSession : IAsyncDisposable
     Task SendAsync(Prompt prompt);
     Task InterruptAsync();
     Task AnswerAsync(string requestId, InputAnswer answer);
+
+    /// <summary>Changes the mode of the running turn. False when that has to wait for a new session.</summary>
+    Task<bool> SetModeAsync(PermissionMode mode) => Task.FromResult(false);
 }
 
 public enum AuthState { Unknown, SignedIn, SignedOut }

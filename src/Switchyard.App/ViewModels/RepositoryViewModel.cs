@@ -58,6 +58,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     DateTimeOffset _pullRequestAt;
     bool _refreshing;
     IReadOnlyList<Branch> _allBranches = [];
+    (string Title, string Body) _suggested = ("", "");
 
     public ObservableCollection<FileViewModel> Files { get; } = [];
 
@@ -92,6 +93,12 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
 
     public async Task ShowAsync(ThreadViewModel? thread)
     {
+        if (_thread is { } previous)
+        {
+            previous.CommitDraft = CommitMessage;
+            // A suggestion the user did not touch is made again from the latest commits.
+            previous.PullRequestDraft = (NewTitle, NewBody) == _suggested ? null : (NewTitle, NewBody, NewDraft);
+        }
         _thread = thread;
         _path = thread?.Controller.WorkingDirectory;
         HasFolder = _path is not null;
@@ -100,7 +107,9 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         OpenPullRequests = [];
         SelectedFile = null;
         ConfirmingMerge = false;
-        CommitMessage = NewTitle = NewBody = "";
+        CommitMessage = thread?.CommitDraft ?? "";
+        _suggested = ("", "");
+        (NewTitle, NewBody, NewDraft) = thread?.PullRequestDraft ?? ("", "", false);
         Files.Clear();
         await RefreshAsync();
     }
@@ -172,12 +181,13 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
             GitHubProblem = null;
             if (_thread is not null) _thread.PullRequestLabel = found is null ? null : $"#{found.Number}";
             CanCreatePullRequest = found is not { IsOpen: true } && branch != status.DefaultBranch;
-            if (CanCreatePullRequest && NewTitle.Length == 0 && status.DefaultBranch is { } target)
+            if (CanCreatePullRequest && NewTitle.Length == 0 && NewBody.Length == 0 && status.DefaultBranch is { } target)
             {
                 var commits = await workspace.Git.GetBranchCommitsAsync(path, target);
-                if (path != _path || NewTitle.Length > 0) return;
+                if (path != _path || NewTitle.Length > 0 || NewBody.Length > 0) return;
                 NewTitle = commits.Count == 1 ? commits[0] : commits.Count > 1 ? _thread?.Title ?? "" : "";
                 NewBody = commits.Count > 1 ? string.Join('\n', commits.Select(c => $"- {c}")) : "";
+                _suggested = (NewTitle, NewBody);
             }
         }
         catch (GitHubException e)
@@ -215,8 +225,10 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     async Task CommitCoreAsync(string path)
     {
         if (string.IsNullOrWhiteSpace(CommitMessage)) throw new GitException("Write a commit message first.");
+        var thread = _thread;
         await workspace.Git.CommitAsync(path, Files.Where(f => f.Included).Select(f => f.Change).ToList(), CommitMessage.Trim());
-        CommitMessage = "";
+        if (thread == _thread) CommitMessage = "";
+        else if (thread is not null) thread.CommitDraft = ""; // The user moved on while the commit ran.
     }
 
     [RelayCommand] Task Commit() => RunAsync(CommitCoreAsync);
@@ -249,9 +261,11 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     Task CreatePullRequest() => RunAsync(async path =>
     {
         if (string.IsNullOrWhiteSpace(NewTitle)) throw new GitHubException("Give the pull request a title.");
+        var (thread, title, body, target, draft) = (_thread, NewTitle.Trim(), NewBody, Status?.DefaultBranch, NewDraft);
         if (CanPush) await workspace.Git.PushAsync(path);
-        await workspace.GitHub.CreateAsync(path, NewTitle.Trim(), NewBody, Status?.DefaultBranch, NewDraft);
-        NewTitle = NewBody = "";
+        await workspace.GitHub.CreateAsync(path, title, body, target, draft);
+        if (thread == _thread) NewTitle = NewBody = "";
+        else if (thread is not null) thread.PullRequestDraft = null;
     }, true);
 
     [RelayCommand] void OpenPullRequest(PullRequestViewModel? pr) => Platform.OpenLink((pr ?? PullRequest)?.Pr.Url);
@@ -278,13 +292,13 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     {
         if (_thread is null || PullRequest is not { } pr) return;
         var failed = pr.Pr.Checks.Where(c => c.State == CheckState.Failed).Select(c => $"- {c.Name}{(c.Url is null ? "" : $" ({c.Url})")}");
-        _thread.Draft = $"These checks failed on pull request #{pr.Pr.Number}:\n{string.Join('\n', failed)}\n\nRead the logs with `gh`, find the cause and fix it.";
+        _thread.AddToDraft($"These checks failed on pull request #{pr.Pr.Number}:\n{string.Join('\n', failed)}\n\nRead the logs with `gh`, find the cause and fix it.");
     }
 
     [RelayCommand]
     void AddressReview()
     {
         if (_thread is null || PullRequest is not { } pr) return;
-        _thread.Draft = $"Read the review comments on pull request #{pr.Pr.Number} with `gh`, including the line comments. Make the changes you agree with, and tell me about any you don't.";
+        _thread.AddToDraft($"Read the review comments on pull request #{pr.Pr.Number} with `gh`, including the line comments. Make the changes you agree with, and tell me about any you don't.");
     }
 }

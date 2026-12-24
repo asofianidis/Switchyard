@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Switchyard.App.ViewModels;
 
@@ -18,6 +19,12 @@ public sealed partial class ThreadView : UserControl
         InitializeComponent();
         Input.AddHandler(KeyDownEvent, Input_KeyDown, RoutingStrategies.Tunnel);
         Composer.AddHandler(DragDrop.DropEvent, Composer_Drop);
+        // Renaming can start here or from the sidebar's menu, which gives focus back as it closes.
+        TitleBox.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsVisibleProperty && TitleBox.IsVisible)
+                Dispatcher.UIThread.Post(() => { TitleBox.Focus(); TitleBox.SelectAll(); }, DispatcherPriority.Background);
+        };
         // Follow new output only while the reader is already at the end.
         Scroller.ScrollChanged += (_, e) =>
         {
@@ -54,15 +61,17 @@ public sealed partial class ThreadView : UserControl
         if (OperatingSystem.IsMacOS() && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed && e.ClickCount == 1) (TopLevel.GetTopLevel(this) as Window)?.BeginMoveDrag(e);
     }
 
-    void Title_DoubleTapped(object? sender, TappedEventArgs e)
-    {
-        Model?.Selected?.BeginRenameCommand.Execute(null);
-        TitleBox.Focus();
-        TitleBox.SelectAll();
-    }
+    void Title_DoubleTapped(object? sender, TappedEventArgs e) => Model?.Selected?.BeginRenameCommand.Execute(null);
 
     void Title_LostFocus(object? sender, RoutedEventArgs e) { if (Model?.Selected is { IsRenaming: true } thread) thread.EndRenameCommand.Execute(null); }
-    void Title_KeyDown(object? sender, KeyEventArgs e) { if (e.Key is Key.Enter or Key.Escape) Input.Focus(); }
+    void Title_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key is not (Key.Enter or Key.Escape)) return;
+        if (e.Key == Key.Escape) Model?.Selected?.CancelRenameCommand.Execute(null);
+        else Model?.Selected?.EndRenameCommand.Execute(null);
+        e.Handled = true;
+        Input.Focus();
+    }
     void Branch_Click(object? sender, RoutedEventArgs e) => (sender as Control)?.FindAncestorOfType<FlyoutPresenter>()?.FindLogicalPopup()?.Close();
     void AddProject_Click(object? sender, RoutedEventArgs e) => (TopLevel.GetTopLevel(this) as MainWindow)?.AddProject_Click(sender, e);
 

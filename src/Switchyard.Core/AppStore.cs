@@ -21,6 +21,19 @@ public sealed class AppStore
     }
 
     public string Home { get; }
+    FileStream? _lock;
+
+    /// <summary>Claims the data folder until this process ends. False when another copy of the app has it.</summary>
+    public bool TryLock()
+    {
+        try
+        {
+            _lock ??= new FileStream(Path.Combine(Home, "lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            return true;
+        }
+        catch (IOException) { return false; }
+    }
+
     string ThreadPath(string id) => Path.Combine(Home, "threads", id + ".json");
 
     public AppSettings LoadSettings() => Load<AppSettings>(Path.Combine(Home, "settings.json")) ?? new();
