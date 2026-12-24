@@ -37,13 +37,14 @@ static class FakeClaude
                     var answer = m["response"]!["response"]!;
                     if (answer["updatedPermissions"]?[0]?["mode"] is { } next) mode = next.GetValue<string>();
                     Done("c1", "answered");
+                    if (answer["message"] is { } told) Say(told.GetValue<string>());
                     Result();
                     break;
                 case "user":
                     Out(new JsonObject { ["type"] = "system", ["subtype"] = "init", ["session_id"] = "s1", ["permissionMode"] = mode });
                     var plan = new JsonObject { ["plan"] = "1. Do the thing" };
                     var questions = new JsonObject { ["questions"] = new JsonArray(new JsonObject { ["question"] = "Which?", ["options"] = new JsonArray(new JsonObject { ["label"] = "A" }) }) };
-                    switch (m["message"]!["content"]!.AsArray()[^1]!["text"]!.GetValue<string>())
+                    switch (m["message"]!["content"]!.AsArray()[^1]!["text"]?.GetValue<string>() ?? "image only")
                     {
                         case "plan": Use("c1", "ExitPlanMode", plan); Ask("ExitPlanMode", (JsonObject)plan.DeepClone()); break;
                         case "question": Use("c1", "AskUserQuestion", questions); Ask("AskUserQuestion", (JsonObject)questions.DeepClone()); break;

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Switchyard.Core;
@@ -17,7 +18,19 @@ public sealed partial class QuestionViewModel(Question question) : ObservableObj
     public Question Question { get; } = question;
     public IReadOnlyList<OptionViewModel> Options { get; } = question.Options.Select(o => new OptionViewModel(o)).ToList();
     [ObservableProperty] public partial string Other { get; set; } = "";
-    public string Answer => string.IsNullOrWhiteSpace(Other) ? string.Join(", ", Options.Where(o => o.Selected).Select(o => o.Option.Label)) : Other.Trim();
+    public string Answer => string.IsNullOrWhiteSpace(Other) ? string.Join(Question.Separator, Options.Where(o => o.Selected).Select(o => o.Option.Label)) : Other.Trim();
+
+    public string Title => Question.Optional ? $"{Question.Text} (optional)" : Question.Text;
+    public string Hint => Question.Number != NumberKind.None ? "Enter a number" : Options.Count > 0 ? "Or write your own answer" : "Your answer";
+
+    public string? Problem => Answer.Length == 0
+        ? Question.Optional ? null : "Answer every question, or skip them."
+        : Question.Number switch
+        {
+            NumberKind.Whole when !long.TryParse(Answer, NumberStyles.Integer, CultureInfo.CurrentCulture, out _) => $"{Question.Header} needs a whole number.",
+            NumberKind.Any when !double.TryParse(Answer, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.CurrentCulture, out _) => $"{Question.Header} needs a number.",
+            _ => null,
+        };
 
     [RelayCommand]
     void Pick(OptionViewModel option)
@@ -44,12 +57,24 @@ public sealed partial class RequestViewModel(ThreadController controller, InputR
     public bool HasQuestions => Questions.Count > 0;
     [ObservableProperty] public partial string? Problem { get; set; }
 
-    [RelayCommand] Task Choose(ChoiceViewModel choice) => controller.AnswerAsync(Request.Id, new InputAnswer(choice.Choice.Id));
+    /// <summary>Goes along with an approval or a denial.</summary>
+    [ObservableProperty] public partial string Note { get; set; } = "";
+    public bool HasChoices => Choices.Count > 0;
+
+    /// <summary>The note, once: it is either sent or kept, never both.</summary>
+    public string? TakeNote()
+    {
+        var note = Note.Trim();
+        Note = "";
+        return note.Length > 0 ? note : null;
+    }
+
+    [RelayCommand] Task Choose(ChoiceViewModel choice) => controller.AnswerAsync(Request.Id, new InputAnswer(choice.Choice.Id, Note: TakeNote()));
 
     [RelayCommand]
     async Task Submit()
     {
-        if (Questions.Any(q => q.Answer.Length == 0)) { Problem = "Answer every question, or skip them."; return; }
+        if (Questions.Select(q => q.Problem).FirstOrDefault(p => p is not null) is { } problem) { Problem = problem; return; }
         await controller.AnswerAsync(Request.Id, new InputAnswer(Answers: Questions.ToDictionary(q => q.Question.Id, q => q.Answer)));
     }
 
@@ -61,17 +86,15 @@ public sealed record ChoiceViewModel(InputChoice Choice)
     public bool IsPrimary => Choice.Kind == ChoiceKind.Allow;
 }
 
-public sealed partial class AttachmentViewModel(string path, Action<AttachmentViewModel> remove) : ObservableObject
+public sealed partial class AttachmentViewModel(string path, Action<AttachmentViewModel> remove) : ImageViewModel(path)
 {
-    public string Path { get; } = path;
-    public string Name => System.IO.Path.GetFileName(Path);
     [RelayCommand] void Remove() => remove(this);
 }
 
 public sealed partial class QueuedViewModel(Prompt prompt, Action<QueuedViewModel> edit, Action<QueuedViewModel> remove) : ObservableObject
 {
     public Prompt Prompt { get; } = prompt;
-    public string Text { get; } = prompt.ImagePaths.Count switch { 0 => prompt.Text, 1 => $"{prompt.Text}  (1 image)", var n => $"{prompt.Text}  ({n} images)" };
+    public string Text { get; } = (prompt.ImagePaths.Count switch { 0 => prompt.Text, 1 => $"{prompt.Text}  (1 image)", var n => $"{prompt.Text}  ({n} images)" }).Trim();
     [RelayCommand] void Edit() => edit(this);
     [RelayCommand] void Remove() => remove(this);
 }
@@ -99,7 +122,7 @@ public sealed partial class ThreadViewModel : ObservableObject
         LoadChoices();
         Draft = controller.Record.Draft;
         foreach (var image in controller.Record.DraftImages.Where(File.Exists).ToList()) Attach(image);
-        Attachments.CollectionChanged += (_, _) => SaveDraft();
+        Attachments.CollectionChanged += (_, _) => { SaveDraft(); SendCommand.NotifyCanExecuteChanged(); };
         _ready = true;
         Sync(full: false);
     }
@@ -113,7 +136,7 @@ public sealed partial class ThreadViewModel : ObservableObject
 
     void AddToDraft(Prompt prompt)
     {
-        AddToDraft(prompt.Text);
+        if (prompt.Text.Length > 0) AddToDraft(prompt.Text);
         foreach (var image in prompt.ImagePaths) Attach(image);
     }
 
@@ -138,6 +161,7 @@ public sealed partial class ThreadViewModel : ObservableObject
     [ObservableProperty] public partial bool HasEarlier { get; set; }
     [ObservableProperty] public partial string? QueueLabel { get; set; }
     [ObservableProperty] public partial string? UsageLabel { get; set; }
+    [ObservableProperty] public partial string? CostLabel { get; set; }
     [ObservableProperty] public partial string? LimitsLabel { get; set; }
     [ObservableProperty] public partial string? PullRequestLabel { get; set; }
     [ObservableProperty] public partial bool IsRenaming { get; set; }
@@ -186,7 +210,15 @@ public sealed partial class ThreadViewModel : ObservableObject
         Models = Provider is null ? [] : _workspace.GetModels(Provider.Id);
         Model = Models.FirstOrDefault(m => m.Id == record.Model) ?? Models.FirstOrDefault(m => m.Id == "default") ?? Models.FirstOrDefault();
         LoadEfforts();
-        LimitsLabel = Provider is null ? null : string.Join("   ", _workspace.GetLimits(Provider.Id).Select(w => $"{w.Name} limit {w.UsedFraction:P0} used")) is { Length: > 0 } l ? l : null;
+        SyncLimits();
+    }
+
+    void SyncLimits()
+    {
+        static string Resets(DateTimeOffset at) => at - DateTimeOffset.Now < TimeSpan.FromHours(20) ? $", resets {at.LocalDateTime:t}" : $", resets {at.LocalDateTime:ddd} {at.LocalDateTime:t}";
+        // Once a limit has reset, the last known figure says nothing about the new period.
+        var windows = Provider is null ? [] : _workspace.GetLimits(Provider.Id).Where(w => w.ResetsAt is not { } at || at > DateTimeOffset.Now);
+        LimitsLabel = string.Join("   ", windows.Select(w => $"{w.Name} limit {w.UsedFraction:P0} used{(w.ResetsAt is { } at ? Resets(at) : "")}")) is { Length: > 0 } l ? l : null;
     }
 
     void LoadEfforts()
@@ -274,6 +306,8 @@ public sealed partial class ThreadViewModel : ObservableObject
         }
         if (Controller.Record.Usage is { ContextTokens: > 0 } usage)
             UsageLabel = usage.ContextWindow is > 0 and var window ? $"{(double)usage.ContextTokens / window:P0} of context" : $"{usage.ContextTokens / 1000.0:0.#}k tokens";
+        CostLabel = Controller.Record.Usage?.CostUsd is > 0 and var cost ? $"about ${cost.ToString(cost < 1 ? "0.000" : "0.00", CultureInfo.InvariantCulture)} at API prices" : null;
+        SyncLimits();
         if (!full) return;
 
         var shown = entries.Skip(Math.Max(0, entries.Count - _limit)).ToList();
@@ -287,7 +321,11 @@ public sealed partial class ThreadViewModel : ObservableObject
             else Entries.Add(EntryViewModel.Create(shown[i]));
         }
 
-        foreach (var gone in Requests.Where(r => requests.All(q => q.Id != r.Request.Id)).ToList()) Requests.Remove(gone);
+        foreach (var gone in Requests.Where(r => requests.All(q => q.Id != r.Request.Id)).ToList())
+        {
+            if (gone.TakeNote() is { } note) AddToDraft(note); // Withdrawn while the user was typing.
+            Requests.Remove(gone);
+        }
         foreach (var added in requests.Where(q => Requests.All(r => r.Request.Id != q.Id))) Requests.Add(new RequestViewModel(Controller, added));
     }
 
@@ -301,7 +339,15 @@ public sealed partial class ThreadViewModel : ObservableObject
 
     public void Attach(string path) { if (Attachments.All(a => a.Path != path)) Attachments.Add(new AttachmentViewModel(path, a => Attachments.Remove(a))); }
 
-    bool CanSend => !string.IsNullOrWhiteSpace(Draft);
+    bool CanSend => !string.IsNullOrWhiteSpace(Draft) || Attachments.Count > 0;
+
+    /// <summary>Attaches an image that is not a file yet, such as one from the clipboard.</summary>
+    public void AttachNew(Action<string> save)
+    {
+        var path = _workspace.Store.NewImagePath(Controller.Record.Id);
+        save(path);
+        Attach(path);
+    }
 
     [RelayCommand(CanExecute = nameof(CanSend))]
     void Send()

@@ -28,7 +28,10 @@ public abstract partial class TextEntry(ThreadEntry entry) : EntryViewModel(entr
     public override void Sync() { Text = Entry.Text; Streaming = Entry.Streaming; }
 }
 
-public sealed class UserEntry(ThreadEntry entry) : TextEntry(entry);
+public sealed class UserEntry(ThreadEntry entry) : TextEntry(entry)
+{
+    public IReadOnlyList<ImageViewModel> Images { get; } = entry.Images?.Select(p => new ImageViewModel(p)).ToList() ?? [];
+}
 public sealed class AssistantEntry(ThreadEntry entry) : TextEntry(entry);
 public sealed class NoticeEntry(ThreadEntry entry) : TextEntry(entry);
 public sealed class ErrorEntry(ThreadEntry entry) : TextEntry(entry);

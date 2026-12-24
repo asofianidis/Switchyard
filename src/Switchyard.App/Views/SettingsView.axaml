@@ -24,6 +24,8 @@
                 </Grid>
                 <StackPanel Orientation="Horizontal" Spacing="6" Margin="20,0,0,0">
                   <Button Content="Sign in" Classes="primary small" Command="{Binding SignInCommand}" IsVisible="{Binding CanSignIn}" ToolTip.Tip="Opens the provider's own sign-in in your terminal" />
+                  <Button Classes="small" Content="Edit" IsVisible="{Binding IsCustom}" Command="{Binding #Root.((vm:MainViewModel)DataContext).EditAgentCommand}" CommandParameter="{Binding}" />
+                  <Button Classes="small" Content="Remove…" IsVisible="{Binding IsCustom}" Command="{Binding #Root.((vm:MainViewModel)DataContext).RemoveAgentCommand}" CommandParameter="{Binding}" />
                   <Button Classes="quiet small" Content="Advanced" Command="{Binding ToggleAdvancedCommand}" Padding="0,2" />
                 </StackPanel>
                 <StackPanel Margin="20,0,0,0" Spacing="8" IsVisible="{Binding ShowAdvanced}">
@@ -49,19 +51,28 @@
               <Grid ColumnDefinitions="110,*,Auto" Margin="0,4">
                 <TextBlock Text="{Binding Info.Name}" VerticalAlignment="Center" />
                 <SelectableTextBlock Grid.Column="1" Text="{Binding Info.InstallHint}" TextWrapping="Wrap" Foreground="{DynamicResource InkFaint}" FontSize="12" VerticalAlignment="Center" />
-                <Button Grid.Column="2" Classes="small" Content="How to install" Command="{Binding OpenDocsCommand}" IsVisible="{Binding Info.DocsUrl, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+                  <Button Classes="small" Content="How to install" Command="{Binding OpenDocsCommand}" IsVisible="{Binding Info.DocsUrl, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                  <Button Classes="small" Content="Edit" IsVisible="{Binding IsCustom}" Command="{Binding #Root.((vm:MainViewModel)DataContext).EditAgentCommand}" CommandParameter="{Binding}" />
+                  <Button Classes="small" Content="Remove…" IsVisible="{Binding IsCustom}" Command="{Binding #Root.((vm:MainViewModel)DataContext).RemoveAgentCommand}" CommandParameter="{Binding}" />
+                </StackPanel>
               </Grid>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
       </StackPanel>
 
-      <TextBlock Text="Add another agent" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
-      <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="21" Text="Any agent that speaks the Agent Client Protocol works. Enter the command that starts it over stdio." />
+      <TextBlock Text="Add another agent" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" IsVisible="{Binding !IsEditingAgent}" />
+      <TextBlock Text="Edit agent" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" IsVisible="{Binding IsEditingAgent}" />
+      <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="21" Text="Any agent that speaks the Agent Client Protocol works. Enter the command that starts it over stdio, with quotes around anything that contains spaces." />
       <Grid ColumnDefinitions="180,*,Auto">
         <TextBox Text="{Binding AgentName}" PlaceholderText="Name" />
         <TextBox Grid.Column="1" Text="{Binding AgentCommand}" Classes="mono" PlaceholderText="opencode acp" Margin="8,0" />
-        <Button Grid.Column="2" Content="Add agent" Command="{Binding AddAgentCommand}" />
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+          <Button Content="Add agent" Command="{Binding AddAgentCommand}" IsVisible="{Binding !IsEditingAgent}" />
+          <Button Classes="primary" Content="Save" Command="{Binding AddAgentCommand}" IsVisible="{Binding IsEditingAgent}" />
+          <Button Content="Cancel" Command="{Binding CancelEditAgentCommand}" IsVisible="{Binding IsEditingAgent}" />
+        </StackPanel>
       </Grid>
 
       <TextBlock Text="Notifications" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
@@ -89,7 +100,10 @@
             <DataTemplate x:DataType="vm:ThreadViewModel">
               <Grid ColumnDefinitions="*,Auto" Margin="0,2">
                 <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                <Button Grid.Column="1" Classes="small" Content="Restore" Command="{Binding #Root.((vm:MainViewModel)DataContext).RestoreThreadCommand}" CommandParameter="{Binding}" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                  <Button Classes="small" Content="Restore" Command="{Binding #Root.((vm:MainViewModel)DataContext).RestoreThreadCommand}" CommandParameter="{Binding}" />
+                  <Button Classes="small" Content="Delete…" Command="{Binding #Root.((vm:MainViewModel)DataContext).DeleteThreadCommand}" CommandParameter="{Binding}" />
+                </StackPanel>
               </Grid>
             </DataTemplate>
           </ItemsControl.ItemTemplate>

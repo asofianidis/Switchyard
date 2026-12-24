@@ -30,8 +30,32 @@ void Say(string text)
     else Update(new JsonObject { ["sessionUpdate"] = "agent_message_chunk", ["content"] = new JsonObject { ["type"] = "text", ["text"] = text } });
 }
 
+static string TextOf(JsonNode content) => content.AsArray().FirstOrDefault(c => c!["type"]!.GetValue<string>() == "text")?["text"]!.GetValue<string>() ?? $"{content.AsArray().Count} image";
+
 async Task<string> Turn(string text)
 {
+    if (text.EndsWith("form"))
+    {
+        JsonObject Field(string type, string? key = null, JsonNode? value = null) { var f = new JsonObject { ["type"] = type }; if (key is not null) f[key] = value; return f; }
+        var r = await Ask("mcpServer/elicitation/request", new JsonObject { ["threadId"] = "t1", ["serverName"] = "tracker", ["mode"] = "form", ["message"] = "Details", ["requestedSchema"] = new JsonObject
+        {
+            ["type"] = "object", ["required"] = new JsonArray("count", "size"),
+            ["properties"] = new JsonObject
+            {
+                ["count"] = Field("integer"), ["name"] = Field("string"), ["urgent"] = Field("boolean"),
+                ["size"] = Field("string", "oneOf", new JsonArray(new JsonObject { ["const"] = "s", ["title"] = "Small" }, new JsonObject { ["const"] = "l", ["title"] = "Large" })),
+                ["tags"] = Field("array", "items", Field("string", "enum", new JsonArray("a", "b", "c"))),
+            },
+        } });
+        Say(r!.ToJsonString());
+        return "end_turn";
+    }
+    if (text.EndsWith("link"))
+    {
+        var r = await Ask("mcpServer/elicitation/request", new JsonObject { ["threadId"] = "t1", ["serverName"] = "tracker", ["mode"] = "url", ["message"] = "Sign in", ["url"] = "https://example.com/x" });
+        Say(r!["action"]!.GetValue<string>());
+        return "end_turn";
+    }
     if (text.EndsWith("crash")) { Console.Error.WriteLine("boom from stderr"); Environment.Exit(3); }
     if (text.EndsWith("which mode")) { Say(Mode()); return "end_turn"; }
     if (text.EndsWith("slow")) { Say("working"); await cancel.Task; return "cancelled"; }
@@ -81,7 +105,7 @@ while (Console.In.ReadLine() is { } line)
         case "session/set_mode": File.WriteAllText(modeFile, p!["modeId"]!.GetValue<string>()); Reply(new JsonObject()); break;
         case "session/cancel": cancel.TrySetResult(); break;
         case "session/prompt":
-            _ = Task.Run(async () => Reply(new JsonObject { ["stopReason"] = await Turn(p!["prompt"]![0]!["text"]!.GetValue<string>()) }));
+            _ = Task.Run(async () => Reply(new JsonObject { ["stopReason"] = await Turn(TextOf(p!["prompt"]!)) }));
             break;
         case "thread/start" or "thread/resume": Reply(new JsonObject { ["thread"] = new JsonObject { ["id"] = "t1" } }); break;
         case "model/list": Reply(new JsonObject { ["data"] = new JsonArray(new JsonObject { ["id"] = "g", ["model"] = "g", ["displayName"] = "G", ["supportedReasoningEfforts"] = new JsonArray(new JsonObject { ["reasoningEffort"] = "low" }) }) }); break;
@@ -91,7 +115,7 @@ while (Console.In.ReadLine() is { } line)
             Notify("turn/started", new JsonObject { ["threadId"] = "t1", ["turn"] = new JsonObject { ["id"] = "u1" } });
             _ = Task.Run(async () =>
             {
-                var stop = await Turn(p!["input"]![0]!["text"]!.GetValue<string>());
+                var stop = await Turn(TextOf(p!["input"]!));
                 Notify("turn/completed", new JsonObject { ["threadId"] = "t1", ["turn"] = new JsonObject { ["id"] = "u1", ["status"] = stop == "cancelled" ? "interrupted" : "completed" } });
             });
             break;

@@ -34,6 +34,7 @@ public sealed partial class ProviderViewModel(Workspace workspace, IAgentDriver 
     [ObservableProperty] public partial bool IsMissing { get; set; }
     [ObservableProperty] public partial bool ShowAdvanced { get; set; }
     [ObservableProperty] public partial string? Location { get; set; }
+    public bool IsCustom { get; } = workspace.Settings.CustomAgents.Any(a => a.Id == driver.Info.Id);
     [RelayCommand] void ToggleAdvanced() => ShowAdvanced = !ShowAdvanced;
     [ObservableProperty] public partial bool Enabled { get; set; } = workspace.Settings.For(driver.Info.Id).Enabled;
     [ObservableProperty] public partial bool UseKeys { get; set; } = workspace.Settings.For(driver.Info.Id).UseEnvironmentApiKeys;
@@ -229,7 +230,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (WindowActive && ShowPanel) _ = Repository.RefreshAsync();
     }
 
-    void Report(string message) => Message = message;
+    public void Report(string message) => Message = message;
     [RelayCommand] void DismissMessage() => Message = null;
 
     [RelayCommand]
@@ -325,6 +326,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             var worktree = removable && ConfirmOptionChosen ? record.WorktreePath : null;
             Remove(thread);
+            Archived.Remove(thread);
             await Workspace.DeleteThreadAsync(thread.Controller); // Ends the agent, which may still hold files open.
             if (worktree is not null) await RemoveWorktreeAsync(Workspace.GetProject(record.ProjectId), worktree);
         });
@@ -403,12 +405,45 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand] void OpenPullRequestTab() { ShowPanel = true; Repository.Tab = 1; }
 
     [RelayCommand]
-    void AddAgent()
+    async Task AddAgent()
     {
-        var words = AgentCommand.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (words.Length == 0 || string.IsNullOrWhiteSpace(AgentName)) { Report("Enter a name and a command."); return; }
-        Workspace.AddCustomAgent(AgentName.Trim(), words[0], words[1..]);
+        var words = CommandLine.Split(AgentCommand);
+        if (words is null) { Report("The command has a quote that is never closed."); return; }
+        if (words.Count == 0 || string.IsNullOrWhiteSpace(AgentName)) { Report("Enter a name and a command."); return; }
+        if (_editing is { } id) await Workspace.UpdateCustomAgentAsync(id, AgentName.Trim(), words[0], words.Skip(1));
+        else Workspace.AddCustomAgent(AgentName.Trim(), words[0], words.Skip(1));
+        CancelEditAgent();
+        ReloadProviders();
+    }
+
+    string? _editing;
+    [ObservableProperty] public partial bool IsEditingAgent { get; set; }
+
+    [RelayCommand]
+    void EditAgent(ProviderViewModel provider)
+    {
+        if (Workspace.Settings.CustomAgents.Find(a => a.Id == provider.Info.Id) is not { } agent) return;
+        (_editing, IsEditingAgent) = (agent.Id, true);
+        (AgentName, AgentCommand) = (agent.Name, CommandLine.Join([agent.Command, .. agent.Arguments]));
+    }
+
+    [RelayCommand]
+    void CancelEditAgent()
+    {
+        (_editing, IsEditingAgent) = (null, false);
         AgentName = AgentCommand = "";
+    }
+
+    [RelayCommand]
+    void RemoveAgent(ProviderViewModel provider) => Ask($"Remove {provider.Info.Name} from Switchyard? Its threads stay, and you can go on with another agent in them. The program itself is not uninstalled.", "Remove", async () =>
+    {
+        if (_editing == provider.Info.Id) CancelEditAgent();
+        await Workspace.RemoveCustomAgentAsync(provider.Info.Id);
+        ReloadProviders();
+    });
+
+    void ReloadProviders()
+    {
         LoadProviders();
         foreach (var thread in AllThreads) thread.LoadChoices();
         _ = Workspace.ProbeAllAsync();

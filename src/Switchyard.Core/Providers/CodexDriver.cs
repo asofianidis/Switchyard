@@ -87,6 +87,7 @@ sealed class CodexSession : IAgentSession
     readonly SessionOptions _options;
     readonly Action<AgentEvent> _emit;
     readonly ConcurrentDictionary<string, (JsonNode Id, string Method)> _requests = new();
+    readonly ConcurrentDictionary<string, JsonNode> _forms = new();
     string _threadId = "";
     volatile string? _turnId;
     volatile bool _stopRequested;
@@ -130,7 +131,8 @@ sealed class CodexSession : IAgentSession
 
     public async Task SendAsync(Prompt prompt)
     {
-        var input = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = prompt.Text } };
+        var input = new JsonArray();
+        if (prompt.Text.Length > 0) input.Add(new JsonObject { ["type"] = "text", ["text"] = prompt.Text });
         foreach (var image in prompt.ImagePaths) input.Add(new JsonObject { ["type"] = "localImage", ["path"] = image });
         var parameters = new JsonObject { ["threadId"] = _threadId, ["input"] = input };
         if (Model is { } model) parameters["model"] = model;
@@ -256,8 +258,16 @@ sealed class CodexSession : IAgentSession
                         q.Items("options").Select(o => new QuestionOption(o.Str("label") ?? "", o.Str("description"))).ToList(), false)).ToList())));
                 break;
             case "mcpServer/elicitation/request":
-                _ = _peer.ReplyAsync(id, new JsonObject { ["action"] = "decline", ["content"] = null });
-                _emit(new Notice("Declined a form request from an MCP server. Switchyard does not support those yet."));
+                var server = p.Str("serverName") ?? "An MCP server";
+                if (McpForm.Questions(p["requestedSchema"]) is not { } questions)
+                {
+                    _ = _peer.ReplyAsync(id, new JsonObject { ["action"] = "decline", ["content"] = null });
+                    _emit(new Notice($"{server} asked for something Switchyard cannot show, so it was declined. {p.Str("message")} {p.Str("url")}".TrimEnd()));
+                    break;
+                }
+                _requests[key] = (id, method);
+                _forms[key] = p["requestedSchema"]!.DeepClone();
+                _emit(new InputRequested(new InputRequest(key, $"{server}: {p.Str("message") ?? "needs some details"}", null, null, [], questions)));
                 break;
             default:
                 _ = _peer.ReplyErrorAsync(id, -32601, $"Switchyard does not support {method}.");
@@ -268,6 +278,10 @@ sealed class CodexSession : IAgentSession
     public Task AnswerAsync(string requestId, InputAnswer answer)
     {
         if (!_requests.TryRemove(requestId, out var request)) return Task.CompletedTask;
+        if (_forms.TryRemove(requestId, out var form))
+            return _peer.ReplyAsync(request.Id, answer.Answers is { } filled
+                ? new JsonObject { ["action"] = "accept", ["content"] = McpForm.Content(form, filled) }
+                : new JsonObject { ["action"] = "decline", ["content"] = null });
         if (request.Method.EndsWith("requestUserInput", StringComparison.Ordinal))
             return _peer.ReplyAsync(request.Id, new JsonObject
             {
