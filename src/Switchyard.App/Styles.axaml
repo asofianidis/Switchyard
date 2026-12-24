@@ -1,0 +1,68 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Style Selector="Window">
+    <Setter Property="Background" Value="{DynamicResource Ground}" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+    <Setter Property="FontSize" Value="13" />
+  </Style>
+  <Style Selector="SelectableTextBlock"><Setter Property="SelectionBrush" Value="#553D8BD4" /></Style>
+  <Style Selector="TextBlock.soft"><Setter Property="Foreground" Value="{DynamicResource InkSoft}" /></Style>
+  <Style Selector="TextBlock.faint"><Setter Property="Foreground" Value="{DynamicResource InkFaint}" /><Setter Property="FontSize" Value="12" /></Style>
+  <Style Selector="TextBlock.title"><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="TextBlock.mono"><Setter Property="FontFamily" Value="{StaticResource Mono}" /><Setter Property="FontSize" Value="12" /></Style>
+  <Style Selector="SelectableTextBlock.mono"><Setter Property="FontFamily" Value="{StaticResource Mono}" /><Setter Property="FontSize" Value="12" /></Style>
+  <Style Selector="TextBox.mono"><Setter Property="FontFamily" Value="{StaticResource Mono}" /><Setter Property="FontSize" Value="12" /></Style>
+
+  <!-- Buttons: outlined by default, "primary" for the one main action, "quiet" for toolbars, "row" for lists. -->
+  <Style Selector="Button">
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Padding" Value="12,6" />
+    <Setter Property="MinHeight" Value="30" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrong}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Hover}" /><Setter Property="BorderBrush" Value="{DynamicResource LineStrong}" /><Setter Property="Foreground" Value="{DynamicResource Ink}" />
+  </Style>
+  <Style Selector="Button:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Active}" /><Setter Property="BorderBrush" Value="{DynamicResource LineStrong}" /><Setter Property="Foreground" Value="{DynamicResource Ink}" />
+  </Style>
+  <Style Selector="Button:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="{DynamicResource Line}" /><Setter Property="Foreground" Value="{DynamicResource InkFaint}" />
+  </Style>
+  <Style Selector="Button.primary"><Setter Property="Background" Value="{DynamicResource Primary}" /><Setter Property="Foreground" Value="{DynamicResource OnPrimary}" /><Setter Property="BorderThickness" Value="0" /><Setter Property="FontWeight" Value="Medium" /></Style>
+  <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Primary}" /><Setter Property="Foreground" Value="{DynamicResource OnPrimary}" /><Setter Property="Opacity" Value="0.88" />
+  </Style>
+  <Style Selector="Button.primary:disabled /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Active}" /><Setter Property="Foreground" Value="{DynamicResource InkFaint}" /></Style>
+  <Style Selector="Button.quiet"><Setter Property="BorderThickness" Value="0" /><Setter Property="Foreground" Value="{DynamicResource InkSoft}" /><Setter Property="Padding" Value="8,4" /></Style>
+  <Style Selector="Button.small"><Setter Property="FontSize" Value="12" /><Setter Property="MinHeight" Value="24" /><Setter Property="Padding" Value="8,2" /></Style>
+  <Style Selector="Button.row"><Setter Property="BorderThickness" Value="0" /><Setter Property="Padding" Value="10,6" /><Setter Property="HorizontalAlignment" Value="Stretch" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /></Style>
+  <Style Selector="Button.row.selected"><Setter Property="Background" Value="{DynamicResource Active}" /></Style>
+  <Style Selector="Button:focus-visible /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="BorderBrush" Value="{DynamicResource Link}" /></Style>
+
+  <Style Selector="TextBox"><Setter Property="CornerRadius" Value="7" /><Setter Property="MinHeight" Value="32" /><Setter Property="Padding" Value="10,7" /><Setter Property="Background" Value="{DynamicResource Sunken}" /><Setter Property="BorderBrush" Value="{DynamicResource Line}" /></Style>
+  <Style Selector="TextBox.bare"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /></Style>
+  <Style Selector="TextBox.bare /template/ Border#PART_BorderElement"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /></Style>
+
+  <Style Selector="ComboBox.pick"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /><Setter Property="CornerRadius" Value="7" /><Setter Property="MinHeight" Value="28" /><Setter Property="Padding" Value="8,3" /><Setter Property="FontSize" Value="12" /><Setter Property="Foreground" Value="{DynamicResource InkSoft}" /></Style>
+
+  <!-- Signal lamps -->
+  <Style Selector="Ellipse.lamp"><Setter Property="Width" Value="8" /><Setter Property="Height" Value="8" /><Setter Property="Fill" Value="{DynamicResource LineStrong}" /><Setter Property="VerticalAlignment" Value="Center" /></Style>
+  <Style Selector="Ellipse.lamp.go"><Setter Property="Fill" Value="{DynamicResource Go}" /></Style>
+  <Style Selector="Ellipse.lamp.caution"><Setter Property="Fill" Value="{DynamicResource Caution}" /></Style>
+  <Style Selector="Ellipse.lamp.halt"><Setter Property="Fill" Value="{DynamicResource Halt}" /></Style>
+  <Style Selector="Ellipse.lamp.merged"><Setter Property="Fill" Value="{DynamicResource Merged}" /></Style>
+  <Style Selector="Ellipse.lamp.unread"><Setter Property="Fill" Value="{DynamicResource Link}" /></Style>
+
+  <Style Selector="Border.card"><Setter Property="Background" Value="{DynamicResource Raised}" /><Setter Property="BorderBrush" Value="{DynamicResource Line}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="10" /></Style>
+  <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter, ListBoxItem:selected:focus /template/ ContentPresenter#PART_ContentPresenter, ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Active}" /><Setter Property="Foreground" Value="{DynamicResource Ink}" />
+  </Style>
+  <Style Selector="TabControl"><Setter Property="Padding" Value="0" /></Style>
+  <Style Selector="TabItem"><Setter Property="FontSize" Value="13" /><Setter Property="MinHeight" Value="38" /><Setter Property="Padding" Value="12,0" /><Setter Property="FontWeight" Value="Medium" /></Style>
+  <Style Selector="TabItem:selected /template/ Border#PART_SelectedPipe"><Setter Property="Background" Value="{DynamicResource Ink}" /></Style>
+</Styles>

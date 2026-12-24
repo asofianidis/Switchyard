@@ -1,0 +1,69 @@
+<Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Switchyard.App.App" Name="Switchyard" RequestedThemeVariant="Default">
+  <Application.Resources>
+    <ResourceDictionary>
+      <FontFamily x:Key="Mono">Menlo, Cascadia Mono, Consolas, DejaVu Sans Mono, monospace</FontFamily>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="Ground" Color="#16181C" />
+          <SolidColorBrush x:Key="Rail" Color="#101215" />
+          <SolidColorBrush x:Key="Raised" Color="#1E2126" />
+          <SolidColorBrush x:Key="Sunken" Color="#121417" />
+          <SolidColorBrush x:Key="Hover" Color="#0DFFFFFF" />
+          <SolidColorBrush x:Key="Active" Color="#17FFFFFF" />
+          <SolidColorBrush x:Key="Line" Color="#272B31" />
+          <SolidColorBrush x:Key="LineStrong" Color="#3A4048" />
+          <SolidColorBrush x:Key="Ink" Color="#E4E6E9" />
+          <SolidColorBrush x:Key="InkSoft" Color="#A3A9B2" />
+          <SolidColorBrush x:Key="InkFaint" Color="#7C838D" />
+          <SolidColorBrush x:Key="Link" Color="#7FB4E8" />
+          <SolidColorBrush x:Key="CodeInline" Color="#262A30" />
+          <SolidColorBrush x:Key="Go" Color="#4CC38A" />
+          <SolidColorBrush x:Key="Caution" Color="#F0B13B" />
+          <SolidColorBrush x:Key="Halt" Color="#F0716A" />
+          <SolidColorBrush x:Key="Merged" Color="#B08CF0" />
+          <SolidColorBrush x:Key="CautionWash" Color="#1CF0B13B" />
+          <SolidColorBrush x:Key="HaltWash" Color="#1CF0716A" />
+          <SolidColorBrush x:Key="AddedWash" Color="#264CC38A" />
+          <SolidColorBrush x:Key="RemovedWash" Color="#26F0716A" />
+          <SolidColorBrush x:Key="Primary" Color="#E4E6E9" />
+          <SolidColorBrush x:Key="OnPrimary" Color="#16181C" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="Ground" Color="#FCFCFD" />
+          <SolidColorBrush x:Key="Rail" Color="#F1F2F4" />
+          <SolidColorBrush x:Key="Raised" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="Sunken" Color="#F5F6F8" />
+          <SolidColorBrush x:Key="Hover" Color="#0A101215" />
+          <SolidColorBrush x:Key="Active" Color="#14101215" />
+          <SolidColorBrush x:Key="Line" Color="#E2E4E8" />
+          <SolidColorBrush x:Key="LineStrong" Color="#C6CAD1" />
+          <SolidColorBrush x:Key="Ink" Color="#1C1F24" />
+          <SolidColorBrush x:Key="InkSoft" Color="#565D67" />
+          <SolidColorBrush x:Key="InkFaint" Color="#6E7580" />
+          <SolidColorBrush x:Key="Link" Color="#1F6DB5" />
+          <SolidColorBrush x:Key="CodeInline" Color="#EBEDF0" />
+          <SolidColorBrush x:Key="Go" Color="#1C8A56" />
+          <SolidColorBrush x:Key="Caution" Color="#A86C00" />
+          <SolidColorBrush x:Key="Halt" Color="#C93A32" />
+          <SolidColorBrush x:Key="Merged" Color="#7A4FCB" />
+          <SolidColorBrush x:Key="CautionWash" Color="#1AE09A10" />
+          <SolidColorBrush x:Key="HaltWash" Color="#14C93A32" />
+          <SolidColorBrush x:Key="AddedWash" Color="#221C8A56" />
+          <SolidColorBrush x:Key="RemovedWash" Color="#1CC93A32" />
+          <SolidColorBrush x:Key="Primary" Color="#1C1F24" />
+          <SolidColorBrush x:Key="OnPrimary" Color="#FFFFFF" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme DensityStyle="Compact">
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Dark" Accent="#4A90C8" RegionColor="#16181C" />
+        <ColorPaletteResources x:Key="Light" Accent="#2F77B0" RegionColor="#FCFCFD" />
+      </FluentTheme.Palettes>
+    </FluentTheme>
+    <StyleInclude Source="avares://Switchyard/Styles.axaml" />
+  </Application.Styles>
+</Application>

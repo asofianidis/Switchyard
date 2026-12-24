@@ -1,0 +1,244 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Switchyard.Core;
+using Switchyard.Core.Providers;
+using Switchyard.Core.Threads;
+
+namespace Switchyard.App.ViewModels;
+
+public sealed record ProviderChoice(string Id, string Name, string Color);
+public sealed record ModeChoice(PermissionMode Mode, string Name, string Description);
+
+public sealed partial class QuestionViewModel(Question question) : ObservableObject
+{
+    public Question Question { get; } = question;
+    public IReadOnlyList<OptionViewModel> Options { get; } = question.Options.Select(o => new OptionViewModel(o)).ToList();
+    [ObservableProperty] public partial string Other { get; set; } = "";
+    public string Answer => string.IsNullOrWhiteSpace(Other) ? string.Join(", ", Options.Where(o => o.Selected).Select(o => o.Option.Label)) : Other.Trim();
+
+    [RelayCommand]
+    void Pick(OptionViewModel option)
+    {
+        if (!Question.MultiSelect) foreach (var other in Options.Where(o => o != option)) other.Selected = false;
+        option.Selected = !option.Selected;
+    }
+}
+
+public sealed partial class OptionViewModel(QuestionOption option) : ObservableObject
+{
+    public QuestionOption Option { get; } = option;
+    [ObservableProperty] public partial bool Selected { get; set; }
+}
+
+public sealed partial class RequestViewModel(ThreadController controller, InputRequest request) : ObservableObject
+{
+    public InputRequest Request { get; } = request;
+    public string Heading => Request.Questions.Count > 0 ? Request.Title : "Needs your approval";
+    public bool IsPlan => Request.Diff is null && Request.Title.StartsWith("Plan", StringComparison.Ordinal);
+    public bool ShowCode => Request.Diff is null && Request.Detail is not null && !IsPlan;
+    public IReadOnlyList<ChoiceViewModel> Choices { get; } = request.Choices.Select(c => new ChoiceViewModel(c)).ToList();
+    public IReadOnlyList<QuestionViewModel> Questions { get; } = request.Questions.Select(q => new QuestionViewModel(q)).ToList();
+    public bool HasQuestions => Questions.Count > 0;
+    [ObservableProperty] public partial string? Problem { get; set; }
+
+    [RelayCommand] Task Choose(ChoiceViewModel choice) => controller.AnswerAsync(Request.Id, new InputAnswer(choice.Choice.Id));
+
+    [RelayCommand]
+    async Task Submit()
+    {
+        if (Questions.Any(q => q.Answer.Length == 0)) { Problem = "Answer every question, or skip them."; return; }
+        await controller.AnswerAsync(Request.Id, new InputAnswer(Answers: Questions.ToDictionary(q => q.Question.Id, q => q.Answer)));
+    }
+
+    [RelayCommand] Task Skip() => controller.AnswerAsync(Request.Id, new InputAnswer());
+}
+
+public sealed record ChoiceViewModel(InputChoice Choice)
+{
+    public bool IsPrimary => Choice.Kind == ChoiceKind.Allow;
+}
+
+public sealed partial class AttachmentViewModel(string path, Action<AttachmentViewModel> remove) : ObservableObject
+{
+    public string Path { get; } = path;
+    public string Name => System.IO.Path.GetFileName(Path);
+    [RelayCommand] void Remove() => remove(this);
+}
+
+public sealed partial class ThreadViewModel : ObservableObject
+{
+    const int Page = 150;
+
+    public static IReadOnlyList<ModeChoice> Modes { get; } =
+    [
+        new(PermissionMode.Ask, "Ask first", "Asks before edits and commands"),
+        new(PermissionMode.AutoEdit, "Auto-edit", "Edits files freely, asks before riskier commands"),
+        new(PermissionMode.Plan, "Plan", "Reads and plans, changes nothing"),
+        new(PermissionMode.FullAccess, "Full access", "Never asks. Use only in folders you can restore"),
+    ];
+
+    readonly Workspace _workspace;
+    int _limit = Page;
+    bool _loading;
+
+    public ThreadViewModel(Workspace workspace, ThreadController controller)
+    {
+        _workspace = workspace;
+        Controller = controller;
+        LoadChoices();
+        Sync(full: false);
+    }
+
+    public ThreadController Controller { get; }
+    public ObservableCollection<EntryViewModel> Entries { get; } = [];
+    public ObservableCollection<RequestViewModel> Requests { get; } = [];
+    public ObservableCollection<AttachmentViewModel> Attachments { get; } = [];
+
+    [ObservableProperty] public partial string Title { get; set; } = "";
+    [ObservableProperty] public partial ThreadStatus Status { get; set; }
+    [ObservableProperty] public partial string StatusLabel { get; set; } = "";
+    [ObservableProperty] public partial string Age { get; set; } = "";
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StopCommand))] public partial bool IsBusy { get; set; }
+    [ObservableProperty] public partial bool IsEmpty { get; set; } = true;
+    [ObservableProperty] public partial bool IsSelected { get; set; }
+    [ObservableProperty] public partial bool Unread { get; set; }
+    [ObservableProperty] public partial bool HasEarlier { get; set; }
+    [ObservableProperty] public partial string? QueueLabel { get; set; }
+    [ObservableProperty] public partial string? UsageLabel { get; set; }
+    [ObservableProperty] public partial string? LimitsLabel { get; set; }
+    [ObservableProperty] public partial string? PullRequestLabel { get; set; }
+    [ObservableProperty] public partial bool IsRenaming { get; set; }
+
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(SendCommand))] public partial string Draft { get; set; } = "";
+    [ObservableProperty] public partial IReadOnlyList<ProviderChoice> Providers { get; set; } = [];
+    [ObservableProperty] public partial IReadOnlyList<ModelOption> Models { get; set; } = [];
+    [ObservableProperty] public partial IReadOnlyList<string> Efforts { get; set; } = [];
+    [ObservableProperty] public partial ProviderChoice? Provider { get; set; }
+    [ObservableProperty] public partial ModelOption? Model { get; set; }
+    [ObservableProperty] public partial string? Effort { get; set; }
+    [ObservableProperty] public partial ModeChoice Mode { get; set; } = Modes[0];
+    [ObservableProperty] public partial bool UseWorktree { get; set; }
+    [ObservableProperty] public partial bool CanChooseWorktree { get; set; }
+
+    /// <summary>Raised when the working folder may have changed on disk.</summary>
+    public event Action? Sent;
+
+    public void LoadChoices()
+    {
+        _loading = true;
+        var record = Controller.Record;
+        Providers = _workspace.Catalog.Drivers.Where(d => _workspace.Settings.For(d.Info.Id).Enabled || d.Info.Id == record.ProviderId)
+            .Select(d => new ProviderChoice(d.Info.Id, d.Info.Name, d.Info.Color)).ToList();
+        Provider = Providers.FirstOrDefault(p => p.Id == record.ProviderId);
+        Mode = Modes.First(m => m.Mode == record.Mode);
+        UseWorktree = record.UseWorktree;
+        LoadModels();
+        _loading = false;
+    }
+
+    void LoadModels()
+    {
+        var record = Controller.Record;
+        Models = Provider is null ? [] : _workspace.GetModels(Provider.Id);
+        Model = Models.FirstOrDefault(m => m.Id == record.Model) ?? Models.FirstOrDefault(m => m.Id == "default") ?? Models.FirstOrDefault();
+        LoadEfforts();
+        LimitsLabel = Provider is null ? null : string.Join("   ", _workspace.GetLimits(Provider.Id).Select(w => $"{w.Name} limit {w.UsedFraction:P0} used")) is { Length: > 0 } l ? l : null;
+    }
+
+    void LoadEfforts()
+    {
+        Efforts = Model is { Efforts.Count: > 0 } m ? ["Default effort", .. m.Efforts] : [];
+        Effort = Efforts.FirstOrDefault(e => e == Controller.Record.Effort) ?? Efforts.FirstOrDefault();
+    }
+
+    partial void OnProviderChanged(ProviderChoice? value)
+    {
+        if (_loading || value is null) return;
+        _loading = true;
+        LoadModels();
+        _loading = false;
+        Apply();
+    }
+
+    partial void OnModelChanged(ModelOption? value)
+    {
+        if (_loading || value is null) return;
+        _loading = true;
+        LoadEfforts();
+        _loading = false;
+        Apply();
+    }
+
+    partial void OnEffortChanged(string? value) { if (!_loading && value is not null) Apply(); }
+    partial void OnModeChanged(ModeChoice value) { if (!_loading && value is not null) Apply(); }
+    partial void OnUseWorktreeChanged(bool value) { if (!_loading) Controller.Record.UseWorktree = value; }
+
+    void Apply()
+    {
+        if (Provider is null) return;
+        Controller.Configure(Provider.Id, Model?.Id, Effort is null || Effort == Efforts.FirstOrDefault() ? null : Effort, Mode.Mode);
+        _workspace.Settings.LastProviderId = Provider.Id;
+        // Full access is a choice for one thread; it never becomes the default for new ones.
+        if (Mode.Mode != PermissionMode.FullAccess) _workspace.Settings.LastMode = Mode.Mode;
+    }
+
+    /// <summary>Copies the controller's state here. Runs on the UI thread, at most once per frame batch.</summary>
+    public void Sync(bool full)
+    {
+        var (entries, requests, queued) = Controller.Snapshot();
+        Title = Controller.Record.Title;
+        var status = Controller.Status;
+        if (Status != status && !IsSelected && status is ThreadStatus.Idle or ThreadStatus.Failed && IsBusy) Unread = true;
+        Status = status;
+        StatusLabel = status switch { ThreadStatus.Starting => "Starting", ThreadStatus.Running => "Working", ThreadStatus.NeedsInput => "Needs you", ThreadStatus.Failed => "Failed", _ => "" };
+        Age = AgeOf(Controller.Record.UpdatedAt);
+        IsBusy = Controller.IsBusy;
+        IsEmpty = entries.Count == 0;
+        CanChooseWorktree = IsEmpty && Controller.Record.WorktreePath is null;
+        QueueLabel = queued.Count == 0 ? null : queued.Count == 1 ? $"Queued: {queued[0]}" : $"{queued.Count} messages queued";
+        if (Controller.Record.Usage is { ContextTokens: > 0 } usage)
+            UsageLabel = usage.ContextWindow is > 0 and var window ? $"{(double)usage.ContextTokens / window:P0} of context" : $"{usage.ContextTokens / 1000.0:0.#}k tokens";
+        if (!full) return;
+
+        var shown = entries.Skip(Math.Max(0, entries.Count - _limit)).ToList();
+        HasEarlier = shown.Count < entries.Count;
+        while (Entries.Count > 0 && (shown.Count == 0 || Entries[0].Entry != shown[0]) && shown.IndexOf(Entries[0].Entry) < 0) Entries.RemoveAt(0);
+        var offset = Entries.Count == 0 ? 0 : shown.IndexOf(Entries[0].Entry);
+        for (var i = 0; i < offset; i++) Entries.Insert(i, EntryViewModel.Create(shown[i]));
+        for (var i = 0; i < shown.Count; i++)
+        {
+            if (i < Entries.Count) Entries[i].Sync();
+            else Entries.Add(EntryViewModel.Create(shown[i]));
+        }
+
+        foreach (var gone in Requests.Where(r => requests.All(q => q.Id != r.Request.Id)).ToList()) Requests.Remove(gone);
+        foreach (var added in requests.Where(q => Requests.All(r => r.Request.Id != q.Id))) Requests.Add(new RequestViewModel(Controller, added));
+    }
+
+    static string AgeOf(DateTimeOffset at) => (DateTimeOffset.Now - at) switch
+    {
+        { TotalMinutes: < 1 } => "now",
+        { TotalHours: < 1 } t => $"{t.TotalMinutes:0}m",
+        { TotalDays: < 1 } t => $"{t.TotalHours:0}h",
+        var t => $"{t.TotalDays:0}d",
+    };
+
+    public void Attach(string path) { if (Attachments.All(a => a.Path != path)) Attachments.Add(new AttachmentViewModel(path, a => Attachments.Remove(a))); }
+
+    bool CanSend => !string.IsNullOrWhiteSpace(Draft);
+
+    [RelayCommand(CanExecute = nameof(CanSend))]
+    void Send()
+    {
+        Controller.Send(new Prompt(Draft.Trim(), Attachments.Select(a => a.Path).ToList()));
+        Draft = "";
+        Attachments.Clear();
+        Sent?.Invoke();
+    }
+
+    [RelayCommand(CanExecute = nameof(IsBusy))] Task Stop() => Controller.StopAsync();
+    [RelayCommand] void ShowEarlier() { _limit += Page; Sync(true); }
+    [RelayCommand] void BeginRename() => IsRenaming = true;
+    [RelayCommand] void EndRename() { IsRenaming = false; Controller.Rename(Title); }
+}

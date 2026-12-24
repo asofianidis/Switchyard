@@ -1,0 +1,274 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Switchyard.App.ViewModels" xmlns:v="using:Switchyard.App.Views" xmlns:c="using:Switchyard.App.Controls" xmlns:core="using:Switchyard.Core"
+             x:Class="Switchyard.App.Views.ThreadView" x:DataType="vm:MainViewModel" x:Name="Root">
+  <UserControl.DataTemplates>
+    <DataTemplate DataType="vm:UserEntry">
+      <Border Background="{DynamicResource Raised}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12,12,3,12" Padding="14,10" HorizontalAlignment="Right" MaxWidth="600" Margin="60,14,0,6">
+        <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" LineHeight="21" />
+      </Border>
+    </DataTemplate>
+    <DataTemplate DataType="vm:AssistantEntry">
+      <c:MarkdownView Text="{Binding Text}" Margin="0,6" />
+    </DataTemplate>
+    <DataTemplate DataType="vm:ReasoningEntry">
+      <StackPanel Margin="0,2">
+        <Button Classes="quiet small" Command="{Binding ToggleCommand}" HorizontalAlignment="Left" Padding="0,2">
+          <TextBlock Classes="faint">
+            <Run Text="{Binding Streaming, Converter={x:Static v:Labels.Thinking}, Mode=OneWay}" />
+          </TextBlock>
+        </Button>
+        <Border IsVisible="{Binding Expanded}" BorderBrush="{DynamicResource LineStrong}" BorderThickness="2,0,0,0" Padding="12,2">
+          <SelectableTextBlock Text="{Binding Text}" Classes="soft" TextWrapping="Wrap" LineHeight="20" />
+        </Border>
+      </StackPanel>
+    </DataTemplate>
+    <DataTemplate DataType="vm:ToolEntry">
+      <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Margin="0,2" ClipToBounds="True">
+        <StackPanel>
+          <Button Classes="row" CornerRadius="7" Command="{Binding ToggleCommand}">
+            <Grid ColumnDefinitions="24,Auto,*,Auto,Auto">
+              <TextBlock Text="{Binding Icon}" Classes="mono faint" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1" Text="{Binding Title}" MaxWidth="380" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="2" Text="{Binding Detail, Converter={x:Static v:Labels.OneLine}}" Classes="mono faint" TextTrimming="CharacterEllipsis" Margin="12,0" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="3" Text="{Binding Counts}" Classes="mono faint" Margin="0,0,10,0" VerticalAlignment="Center" IsVisible="{Binding Counts, Converter={x:Static ObjectConverters.IsNotNull}}" />
+              <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="{Binding StatusText}" Classes="faint" VerticalAlignment="Center" />
+                <Ellipse Classes="lamp" Classes.go="{Binding IsRunning}" Classes.halt="{Binding IsFailed}" IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              </StackPanel>
+            </Grid>
+          </Button>
+          <Border IsVisible="{Binding Expanded}" Background="{DynamicResource Sunken}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0">
+            <StackPanel>
+              <SelectableTextBlock Text="{Binding Detail}" Classes="mono" TextWrapping="Wrap" Margin="12,10" IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              <ScrollViewer MaxHeight="360" HorizontalScrollBarVisibility="Auto" IsVisible="{Binding Diff, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Margin="0,0,0,8">
+                <c:DiffView Text="{Binding Diff}" FontFamily="{StaticResource Mono}" Added="{DynamicResource AddedWash}" Removed="{DynamicResource RemovedWash}" Muted="{DynamicResource InkFaint}" />
+              </ScrollViewer>
+              <ScrollViewer MaxHeight="280" HorizontalScrollBarVisibility="Auto" IsVisible="{Binding Output, Converter={x:Static ObjectConverters.IsNotNull}}">
+                <SelectableTextBlock Text="{Binding Output}" Classes="mono" Foreground="{DynamicResource InkSoft}" Margin="12,4,12,12" LineHeight="17" />
+              </ScrollViewer>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+    <DataTemplate DataType="vm:PlanEntry">
+      <Border Classes="card" Padding="14,12" Margin="0,8">
+        <StackPanel Spacing="8">
+          <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Summary}" Classes="faint" /><TextBlock Text="Plan" Classes="title" /></DockPanel>
+          <ItemsControl ItemsSource="{Binding Steps}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:StepViewModel">
+                <Grid ColumnDefinitions="22,*" Margin="0,3">
+                  <TextBlock Text="{Binding Mark}" Classes="soft" />
+                  <TextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap" Classes.faint="{Binding Done}" FontSize="13" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+    <DataTemplate DataType="vm:NoticeEntry">
+      <SelectableTextBlock Text="{Binding Text}" Classes="faint" Foreground="{DynamicResource InkFaint}" FontSize="12" TextWrapping="Wrap" Margin="0,6" />
+    </DataTemplate>
+    <DataTemplate DataType="vm:ErrorEntry">
+      <Border Background="{DynamicResource HaltWash}" BorderBrush="{DynamicResource Halt}" BorderThickness="1" CornerRadius="8" Padding="12,9" Margin="0,6">
+        <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" LineHeight="20" />
+      </Border>
+    </DataTemplate>
+  </UserControl.DataTemplates>
+
+  <Panel>
+    <StackPanel IsVisible="{Binding !HasProjects}" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="14" MaxWidth="440">
+      <TextBlock Text="Open a project to begin" FontSize="20" FontWeight="SemiBold" />
+      <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="21" Text="Switchyard runs the coding agents you already have, signed in with the plans you already pay for. Choose a folder, pick an agent and start as many threads as you like." />
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button Classes="primary" Content="Add project" Click="AddProject_Click" />
+        <Button Content="Check my providers" Command="{Binding ToggleSettingsCommand}" />
+      </StackPanel>
+    </StackPanel>
+
+    <Grid x:Name="Layout" ColumnDefinitions="*,Auto,Auto" IsVisible="{Binding Selected, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <Grid RowDefinitions="48,*,Auto">
+        <!-- Header -->
+        <Border x:Name="Header" Background="Transparent" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" PointerPressed="Header_Pressed">
+          <Grid ColumnDefinitions="*,Auto" Margin="20,0,12,0">
+            <Panel VerticalAlignment="Center">
+              <TextBlock Text="{Binding Selected.Title}" Classes="title" FontSize="14" TextTrimming="CharacterEllipsis" IsVisible="{Binding !Selected.IsRenaming, FallbackValue=False}" DoubleTapped="Title_DoubleTapped" ToolTip.Tip="Double-click to rename" />
+              <TextBox x:Name="TitleBox" Text="{Binding Selected.Title}" IsVisible="{Binding Selected.IsRenaming, FallbackValue=False}" LostFocus="Title_LostFocus" KeyDown="Title_KeyDown" MaxWidth="420" HorizontalAlignment="Left" MinWidth="280" />
+            </Panel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+              <Button Classes="quiet small" Command="{Binding OpenPullRequestTabCommand}" IsVisible="{Binding Repository.PullRequest, Converter={x:Static ObjectConverters.IsNotNull}}" ToolTip.Tip="{Binding Repository.PullRequest.ChecksLabel, FallbackValue={x:Null}}">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                  <Ellipse Classes="lamp" Classes.go="{Binding Repository.PullRequest.ChecksPassed, FallbackValue=False}" Classes.caution="{Binding Repository.PullRequest.ChecksPending, FallbackValue=False}"
+                           Classes.halt="{Binding Repository.PullRequest.ChecksFailed, FallbackValue=False}" Classes.merged="{Binding Repository.PullRequest.IsMerged, FallbackValue=False}" />
+                  <TextBlock><Run Text="{Binding Repository.PullRequest.Number, Mode=OneWay, FallbackValue=''}" /><Run Text=" " /><Run Text="{Binding Repository.PullRequest.State, Mode=OneWay, FallbackValue=''}" /></TextBlock>
+                </StackPanel>
+              </Button>
+              <Button Classes="quiet small" IsVisible="{Binding Repository.IsRepository}" ToolTip.Tip="Switch or create a branch" Command="{Binding Repository.LoadBranchesCommand}">
+                <Button.Flyout>
+                  <Flyout Placement="BottomEdgeAlignedRight">
+                    <StackPanel Width="300" Spacing="8" DataContext="{Binding Repository}">
+                      <TextBox Text="{Binding BranchFilter}" PlaceholderText="Find a branch, or name a new one" />
+                      <Button Classes="row" Command="{Binding CreateBranchCommand}" IsVisible="{Binding BranchFilter, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                        <TextBlock TextTrimming="CharacterEllipsis"><Run Text="Create branch " /><Run Text="{Binding BranchFilter, Mode=OneWay}" FontWeight="SemiBold" /></TextBlock>
+                      </Button>
+                      <ScrollViewer MaxHeight="320">
+                        <ItemsControl ItemsSource="{Binding Branches}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                              <Button Classes="row" Command="{Binding #Root.((vm:MainViewModel)DataContext).Repository.CheckoutCommand}" CommandParameter="{Binding}" Click="Branch_Click">
+                                <TextBlock Text="{ReflectionBinding Name}" TextTrimming="CharacterEllipsis" />
+                              </Button>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </ScrollViewer>
+                    </StackPanel>
+                  </Flyout>
+                </Button.Flyout>
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <TextBlock Text="⎇" Classes="faint" />
+                  <TextBlock Text="{Binding Repository.BranchName}" MaxWidth="240" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding Repository.SyncLabel}" Classes="faint" IsVisible="{Binding Repository.SyncLabel, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                </StackPanel>
+              </Button>
+              <Button Classes="quiet small" Content="Open folder" Command="{Binding OpenFolderCommand}" />
+              <Button Classes="quiet small" Content="Panel" Command="{Binding TogglePanelCommand}" ToolTip.Tip="Show or hide changes and pull requests" />
+            </StackPanel>
+          </Grid>
+        </Border>
+
+        <!-- Transcript -->
+        <ScrollViewer Grid.Row="1" x:Name="Scroller" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel MaxWidth="780" Margin="28,14,28,24">
+            <Button Classes="quiet small" Content="Show earlier messages" HorizontalAlignment="Center" Command="{Binding Selected.ShowEarlierCommand}" IsVisible="{Binding Selected.HasEarlier, FallbackValue=False}" />
+            <StackPanel IsVisible="{Binding Selected.IsEmpty, FallbackValue=False}" Margin="0,120,0,0" Spacing="8">
+              <TextBlock Text="What should we work on?" FontSize="20" FontWeight="SemiBold" />
+              <TextBlock Text="{Binding Selected.Controller.WorkingDirectory, FallbackValue=''}" Classes="mono faint" TextWrapping="Wrap" />
+            </StackPanel>
+            <ItemsControl ItemsSource="{Binding Selected.Entries}" />
+            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8" IsVisible="{Binding Selected.Status, Converter={x:Static v:Is.Working}, FallbackValue=False}">
+              <Ellipse Classes="lamp go pulse">
+                <Ellipse.Styles>
+                  <Style Selector="Ellipse.pulse"><Style.Animations><Animation Duration="0:0:1.4" IterationCount="Infinite" PlaybackDirection="Alternate"><KeyFrame Cue="0%"><Setter Property="Opacity" Value="1" /></KeyFrame><KeyFrame Cue="100%"><Setter Property="Opacity" Value="0.35" /></KeyFrame></Animation></Style.Animations></Style>
+                </Ellipse.Styles>
+              </Ellipse>
+              <TextBlock Text="{Binding Selected.StatusLabel, FallbackValue=''}" Classes="faint" />
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+
+        <!-- Requests and composer -->
+        <StackPanel Grid.Row="2" MaxWidth="780" Margin="28,0,28,16" Spacing="8">
+          <ScrollViewer MaxHeight="420">
+            <ItemsControl ItemsSource="{Binding Selected.Requests}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:RequestViewModel">
+                  <Border Background="{DynamicResource CautionWash}" BorderBrush="{DynamicResource Caution}" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,6">
+                    <StackPanel Spacing="10">
+                      <StackPanel Spacing="3">
+                        <TextBlock Text="{Binding Heading}" Classes="title" />
+                        <TextBlock Text="{Binding Request.Title}" TextWrapping="Wrap" Classes="soft" IsVisible="{Binding !HasQuestions}" />
+                      </StackPanel>
+                      <Border Background="{DynamicResource Sunken}" CornerRadius="7" IsVisible="{Binding ShowCode}">
+                        <SelectableTextBlock Text="{Binding Request.Detail}" Classes="mono" TextWrapping="Wrap" Margin="12,9" />
+                      </Border>
+                      <c:MarkdownView Text="{Binding Request.Detail}" IsVisible="{Binding IsPlan}" />
+                      <Border Background="{DynamicResource Sunken}" CornerRadius="7" IsVisible="{Binding Request.Diff, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Padding="0,6">
+                        <ScrollViewer MaxHeight="220" HorizontalScrollBarVisibility="Auto">
+                          <c:DiffView Text="{Binding Request.Diff}" FontFamily="{StaticResource Mono}" Added="{DynamicResource AddedWash}" Removed="{DynamicResource RemovedWash}" Muted="{DynamicResource InkFaint}" />
+                        </ScrollViewer>
+                      </Border>
+                      <ItemsControl ItemsSource="{Binding Questions}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:QuestionViewModel">
+                            <StackPanel Spacing="6" Margin="0,0,0,10" x:Name="QuestionPanel">
+                              <TextBlock Text="{Binding Question.Text}" TextWrapping="Wrap" />
+                              <ItemsControl ItemsSource="{Binding Options}">
+                                <ItemsControl.ItemTemplate>
+                                  <DataTemplate x:DataType="vm:OptionViewModel">
+                                    <Button Classes="row" Classes.selected="{Binding Selected}" Margin="0,2" BorderThickness="1"
+                                            Command="{Binding #QuestionPanel.((vm:QuestionViewModel)DataContext).PickCommand}" CommandParameter="{Binding}">
+                                      <StackPanel><TextBlock Text="{Binding Option.Label}" FontWeight="Medium" /><TextBlock Text="{Binding Option.Description}" Classes="faint" TextWrapping="Wrap" IsVisible="{Binding Option.Description, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" /></StackPanel>
+                                    </Button>
+                                  </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                              </ItemsControl>
+                              <TextBox Text="{Binding Other}" PlaceholderText="Or write your own answer" />
+                            </StackPanel>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <ItemsControl ItemsSource="{Binding Choices}" x:Name="ChoiceList">
+                          <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="8" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ChoiceViewModel">
+                              <Button Content="{Binding Choice.Label}" Classes.primary="{Binding IsPrimary}" Command="{Binding #ChoiceList.((vm:RequestViewModel)DataContext).ChooseCommand}" CommandParameter="{Binding}" />
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Button Classes="primary" Content="Send answers" Command="{Binding SubmitCommand}" IsVisible="{Binding HasQuestions}" />
+                        <Button Content="Skip" Command="{Binding SkipCommand}" IsVisible="{Binding HasQuestions}" />
+                        <TextBlock Text="{Binding Problem}" Foreground="{DynamicResource Halt}" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+
+          <TextBlock Text="{Binding Selected.QueueLabel}" Classes="faint" TextTrimming="CharacterEllipsis" IsVisible="{Binding Selected.QueueLabel, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+          <Border x:Name="Composer" Classes="card" CornerRadius="12" DataContext="{Binding Selected}" x:DataType="vm:ThreadViewModel" DragDrop.AllowDrop="True">
+            <StackPanel>
+              <ItemsControl ItemsSource="{Binding Attachments}" Margin="10,8,10,0" IsVisible="{Binding Attachments.Count}">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:AttachmentViewModel">
+                    <Button Classes="small" Command="{Binding RemoveCommand}" ToolTip.Tip="Remove this image" Margin="0,0,6,4"><TextBlock><Run Text="{Binding Name, Mode=OneWay}" /><Run Text="  ×" /></TextBlock></Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBox x:Name="Input" Classes="bare" Text="{Binding Draft}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="58" MaxHeight="260" Padding="14,12" FontSize="13.5"
+                       PlaceholderText="Describe a task. Enter sends, Shift+Enter adds a line" />
+              <Grid ColumnDefinitions="*,Auto" Margin="6,0,8,8">
+                <WrapPanel>
+                  <ComboBox Classes="pick" ItemsSource="{Binding Providers}" SelectedItem="{Binding Provider}" ToolTip.Tip="Agent">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="vm:ProviderChoice">
+                        <StackPanel Orientation="Horizontal" Spacing="7"><Border Width="8" Height="8" CornerRadius="2" Background="{Binding Color}" VerticalAlignment="Center" /><TextBlock Text="{Binding Name}" /></StackPanel>
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                  <ComboBox Classes="pick" ItemsSource="{Binding Models}" SelectedItem="{Binding Model}" ToolTip.Tip="Model">
+                    <ComboBox.ItemTemplate><DataTemplate x:DataType="core:ModelOption"><TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Description}" /></DataTemplate></ComboBox.ItemTemplate>
+                  </ComboBox>
+                  <ComboBox Classes="pick" ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}" ToolTip.Tip="Reasoning effort" IsVisible="{Binding Efforts.Count}" />
+                  <ComboBox Classes="pick" ItemsSource="{x:Static vm:ThreadViewModel.Modes}" SelectedItem="{Binding Mode}" ToolTip.Tip="{Binding Mode.Description, FallbackValue=''}">
+                    <ComboBox.ItemTemplate><DataTemplate x:DataType="vm:ModeChoice"><TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Description}" /></DataTemplate></ComboBox.ItemTemplate>
+                  </ComboBox>
+                  <CheckBox Content="New worktree" FontSize="12" IsChecked="{Binding UseWorktree}" IsVisible="{Binding CanChooseWorktree}" Margin="8,0,0,0" ToolTip.Tip="Work on a separate branch and folder, so threads don't touch each other's files" />
+                </WrapPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Bottom">
+                  <Button Classes="quiet small" Content="Image" Click="Attach_Click" ToolTip.Tip="Attach an image" />
+                  <Button Content="Stop" Command="{Binding StopCommand}" IsVisible="{Binding IsBusy}" />
+                  <Button Classes="primary" Content="{Binding IsBusy, Converter={x:Static v:Labels.Send}}" Command="{Binding SendCommand}" />
+                </StackPanel>
+              </Grid>
+            </StackPanel>
+          </Border>
+          <DockPanel Margin="4,0">
+            <TextBlock DockPanel.Dock="Right" Text="{Binding Selected.UsageLabel, FallbackValue=''}" Classes="faint" FontSize="11" />
+            <TextBlock Text="{Binding Selected.LimitsLabel, FallbackValue=''}" Classes="faint" FontSize="11" />
+          </DockPanel>
+        </StackPanel>
+      </Grid>
+
+      <GridSplitter Grid.Column="1" Width="5" Margin="-2,0" Background="Transparent" ZIndex="2" IsVisible="{Binding ShowPanel}" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" />
+      <v:RepositoryView x:Name="Panel" Grid.Column="2" Width="380" DataContext="{Binding Repository}" IsVisible="{Binding #Root.((vm:MainViewModel)DataContext).ShowPanel}" />
+    </Grid>
+  </Panel>
+</UserControl>

@@ -1,0 +1,291 @@
+using System.Collections.Concurrent;
+using System.Collections.ObjectModel;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Switchyard.Core;
+using Switchyard.Core.Git;
+using Switchyard.Core.Providers;
+using Switchyard.Core.Threads;
+
+namespace Switchyard.App.ViewModels;
+
+public sealed partial class ProjectViewModel(Project project) : ObservableObject
+{
+    public Project Project { get; } = project;
+    public ObservableCollection<ThreadViewModel> Threads { get; } = [];
+    [ObservableProperty] public partial bool Expanded { get; set; } = true;
+    [RelayCommand] void Toggle() => Expanded = !Expanded;
+}
+
+public sealed partial class ProviderViewModel(Workspace workspace, IAgentDriver driver, Action changed) : ObservableObject
+{
+    public DriverInfo Info => driver.Info;
+    [ObservableProperty] public partial string Summary { get; set; } = "Checking…";
+    [ObservableProperty] public partial string? Problem { get; set; }
+    [ObservableProperty] public partial bool IsReady { get; set; }
+    [ObservableProperty] public partial bool NeedsAttention { get; set; }
+    [ObservableProperty] public partial bool CanSignIn { get; set; }
+    [ObservableProperty] public partial bool IsMissing { get; set; }
+    [ObservableProperty] public partial bool Enabled { get; set; } = workspace.Settings.For(driver.Info.Id).Enabled;
+    [ObservableProperty] public partial bool UseKeys { get; set; } = workspace.Settings.For(driver.Info.Id).UseEnvironmentApiKeys;
+    [ObservableProperty] public partial string ExecutablePath { get; set; } = workspace.Settings.For(driver.Info.Id).ExecutablePath ?? "";
+
+    public void Sync()
+    {
+        if (workspace.GetStatus(Info.Id) is not { } s) return;
+        IsMissing = !s.Installed;
+        IsReady = s is { Installed: true, Auth: not AuthState.SignedOut, Problem: null };
+        NeedsAttention = s.Installed && !IsReady;
+        CanSignIn = s is { Installed: true, Auth: not AuthState.SignedIn } && Info.LoginCommand is not null;
+        Problem = s.Problem;
+        Summary = !s.Installed ? "Not installed" : string.Join(" · ", new[]
+        {
+            s.Auth switch { AuthState.SignedIn => "Signed in", AuthState.SignedOut => "Signed out", _ => "Installed. Sign-in is checked when a thread starts" }, s.Account, s.Version,
+        }.Where(x => !string.IsNullOrEmpty(x)));
+    }
+
+    partial void OnEnabledChanged(bool value) { workspace.Settings.For(Info.Id).Enabled = value; workspace.SaveSettings(); changed(); }
+    partial void OnUseKeysChanged(bool value) { workspace.Settings.For(Info.Id).UseEnvironmentApiKeys = value; workspace.SaveSettings(); }
+
+    [RelayCommand]
+    async Task Check()
+    {
+        workspace.Settings.For(Info.Id).ExecutablePath = string.IsNullOrWhiteSpace(ExecutablePath) ? null : ExecutablePath.Trim();
+        workspace.SaveSettings();
+        Summary = "Checking…";
+        await workspace.ProbeAsync(Info.Id);
+        Sync();
+    }
+
+    [RelayCommand]
+    void SignIn()
+    {
+        if (Info.LoginCommand is not { } command || workspace.GetStatus(Info.Id)?.ExecutablePath is not { } file) return;
+        Platform.RunInTerminal(file, command.Split(' ').Skip(1));
+    }
+
+    [RelayCommand] void OpenDocs() => Platform.OpenLink(Info.DocsUrl);
+}
+
+public sealed partial class MainViewModel : ObservableObject
+{
+    readonly ConcurrentDictionary<ThreadController, bool> _dirty = new();
+    readonly ConcurrentDictionary<string, bool> _dirtyProviders = new();
+    int _ticks;
+
+    public MainViewModel(Workspace workspace)
+    {
+        Workspace = workspace;
+        Repository = new RepositoryViewModel(workspace, Report);
+        Repository.StartOnPullRequest += StartOnPullRequestAsync;
+        workspace.ProviderChanged += id => _dirtyProviders[id] = true;
+        foreach (var project in workspace.Projects)
+        {
+            var view = new ProjectViewModel(project);
+            Projects.Add(view);
+            foreach (var thread in workspace.Threads.Where(t => t.Record.ProjectId == project.Id && !t.Record.Archived).OrderByDescending(t => t.Record.UpdatedAt))
+                view.Threads.Add(Track(thread));
+        }
+        LoadProviders();
+        HasProjects = Projects.Count > 0;
+        var last = Projects.SelectMany(p => p.Threads).FirstOrDefault(t => t.Controller.Record.Id == workspace.Settings.LastThreadId) ?? Projects.SelectMany(p => p.Threads).FirstOrDefault();
+        if (last is not null) Select(last);
+        else if (Projects.Count > 0) NewThread(Projects[0]);
+
+        // Agents can produce hundreds of events a second; the screen takes them in batches.
+        new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_, _) => Flush()).Start();
+        new DispatcherTimer(TimeSpan.FromSeconds(4), DispatcherPriority.Background, (_, _) => Tick()).Start();
+        _ = workspace.ProbeAllAsync();
+    }
+
+    public Workspace Workspace { get; }
+    public RepositoryViewModel Repository { get; }
+    public ObservableCollection<ProjectViewModel> Projects { get; } = [];
+    public ObservableCollection<ProviderViewModel> Providers { get; } = [];
+
+    [ObservableProperty] public partial ThreadViewModel? Selected { get; set; }
+    [ObservableProperty] public partial bool HasProjects { get; set; }
+    [ObservableProperty] public partial bool ShowSettings { get; set; }
+    [ObservableProperty] public partial bool ShowPanel { get; set; } = true;
+    [ObservableProperty] public partial string? Message { get; set; }
+    [ObservableProperty] public partial string? ConfirmText { get; set; }
+    [ObservableProperty] public partial string AgentName { get; set; } = "";
+    [ObservableProperty] public partial string AgentCommand { get; set; } = "";
+    public bool WindowActive { get; set; } = true;
+    Func<Task>? _confirmed;
+
+    void LoadProviders()
+    {
+        Providers.Clear();
+        foreach (var driver in Workspace.Catalog.Drivers)
+        {
+            var view = new ProviderViewModel(Workspace, driver, () => { foreach (var t in AllThreads) t.LoadChoices(); });
+            view.Sync();
+            Providers.Add(view);
+        }
+    }
+
+    IEnumerable<ThreadViewModel> AllThreads => Projects.SelectMany(p => p.Threads);
+
+    ThreadViewModel Track(ThreadController controller)
+    {
+        controller.Changed += c => _dirty[c] = true;
+        controller.TurnEnded += (c, outcome) => Dispatcher.UIThread.Post(() => { if (Selected?.Controller == c) _ = Repository.RefreshAsync(forceGitHub: true); });
+        return new ThreadViewModel(Workspace, controller);
+    }
+
+    public void Flush()
+    {
+        foreach (var controller in _dirty.Keys)
+        {
+            _dirty.TryRemove(controller, out _); // Cleared first, so a change made during the sync is seen next time.
+            AllThreads.FirstOrDefault(t => t.Controller == controller)?.Sync(Selected?.Controller == controller);
+        }
+        foreach (var id in _dirtyProviders.Keys)
+        {
+            _dirtyProviders.TryRemove(id, out _);
+            Providers.FirstOrDefault(p => p.Info.Id == id)?.Sync();
+            foreach (var thread in AllThreads.Where(t => t.Provider?.Id == id)) thread.LoadChoices();
+        }
+    }
+
+    void Tick()
+    {
+        if (++_ticks % 15 == 0) foreach (var thread in AllThreads) thread.Sync(false);
+        if (WindowActive && ShowPanel) _ = Repository.RefreshAsync();
+    }
+
+    void Report(string message) => Message = message;
+    [RelayCommand] void DismissMessage() => Message = null;
+
+    [RelayCommand]
+    public void Select(ThreadViewModel thread)
+    {
+        ShowSettings = false;
+        if (Selected == thread) return;
+        if (Selected is not null) Selected.IsSelected = false;
+        thread.IsSelected = true;
+        thread.Unread = false;
+        thread.Sync(true);
+        Selected = thread;
+        Workspace.Settings.LastThreadId = thread.Controller.Record.Id;
+        _ = Repository.ShowAsync(thread);
+    }
+
+    public void AddProject(string path)
+    {
+        var project = Workspace.AddProject(path);
+        var view = Projects.FirstOrDefault(p => p.Project.Id == project.Id);
+        if (view is null) Projects.Add(view = new ProjectViewModel(project));
+        HasProjects = true;
+        NewThread(view);
+    }
+
+    [RelayCommand]
+    public void NewThread(ProjectViewModel? project)
+    {
+        project ??= Projects.FirstOrDefault(p => Selected is not null && p.Threads.Contains(Selected)) ?? Projects.FirstOrDefault();
+        if (project is null) return;
+        if (project.Threads.FirstOrDefault(t => t.IsEmpty && !t.IsBusy) is { } unused) { Select(unused); return; }
+        Open(project, Workspace.CreateThread(project.Project.Id, DefaultProvider(), null, null, Workspace.Settings.LastMode, false));
+    }
+
+    string DefaultProvider()
+    {
+        bool Enabled(string id) => Workspace.Settings.For(id).Enabled;
+        if (Workspace.Settings.LastProviderId is { } last && Workspace.Catalog.Drivers.Any(d => d.Info.Id == last) && Enabled(last)) return last;
+        return Workspace.Catalog.Drivers.FirstOrDefault(d => Enabled(d.Info.Id) && Workspace.GetStatus(d.Info.Id) is { Installed: true, Auth: not AuthState.SignedOut })?.Info.Id
+            ?? Workspace.Catalog.Drivers[0].Info.Id;
+    }
+
+    void Open(ProjectViewModel project, ThreadController controller)
+    {
+        var view = Track(controller);
+        project.Expanded = true;
+        project.Threads.Insert(0, view);
+        Select(view);
+    }
+
+    async Task StartOnPullRequestAsync(PullRequest pr)
+    {
+        if (Projects.FirstOrDefault(p => Selected is not null && p.Threads.Contains(Selected)) is not { } project) return;
+        var directory = await Workspace.CheckoutPullRequestAsync(project.Project, pr);
+        Open(project, Workspace.CreateThread(project.Project.Id, DefaultProvider(), null, null, Workspace.Settings.LastMode, true, directory, $"#{pr.Number} {pr.Title}"));
+    }
+
+    void Ask(string text, Func<Task> action) { ConfirmText = text; _confirmed = action; }
+    [RelayCommand] void CancelConfirm() => ConfirmText = null;
+    [RelayCommand] async Task Confirm() { ConfirmText = null; if (_confirmed is { } action) await action(); }
+
+    [RelayCommand]
+    void DeleteThread(ThreadViewModel thread) => Ask(thread.Controller.Record.WorktreePath is { } path
+        ? $"Delete “{thread.Title}”? Its worktree at {path} stays on disk."
+        : $"Delete “{thread.Title}”? Its files are not affected.", async () =>
+    {
+        Remove(thread);
+        await Workspace.DeleteThreadAsync(thread.Controller);
+    });
+
+    [RelayCommand]
+    void ArchiveThread(ThreadViewModel thread)
+    {
+        thread.Controller.SetArchived(true);
+        Remove(thread);
+        _ = thread.Controller.StopAsync().ContinueWith(_ => thread.Controller.CloseSessionAsync(), TaskScheduler.Default);
+    }
+
+    void Remove(ThreadViewModel thread)
+    {
+        var project = Projects.FirstOrDefault(p => p.Threads.Contains(thread));
+        project?.Threads.Remove(thread);
+        if (Selected != thread) return;
+        Selected = null;
+        if (AllThreads.FirstOrDefault() is { } next) Select(next);
+        else _ = Repository.ShowAsync(null);
+    }
+
+    [RelayCommand]
+    void RemoveProject(ProjectViewModel project) => Ask($"Remove {project.Project.Name} and its threads from Switchyard? The folder itself is not touched.", async () =>
+    {
+        foreach (var thread in project.Threads.ToList()) Remove(thread);
+        Projects.Remove(project);
+        HasProjects = Projects.Count > 0;
+        await Workspace.RemoveProjectAsync(project.Project.Id);
+    });
+
+    [RelayCommand] void OpenFolder() { if (Selected is not null) Platform.OpenFolder(Selected.Controller.WorkingDirectory); }
+
+    public ObservableCollection<ThreadViewModel> Archived { get; } = [];
+
+    [RelayCommand]
+    void ToggleSettings()
+    {
+        ShowSettings = !ShowSettings;
+        Archived.Clear();
+        foreach (var thread in Workspace.Threads.Where(t => t.Record.Archived).OrderByDescending(t => t.Record.UpdatedAt)) Archived.Add(new ThreadViewModel(Workspace, thread));
+    }
+
+    [RelayCommand]
+    void RestoreThread(ThreadViewModel thread)
+    {
+        if (Projects.FirstOrDefault(p => p.Project.Id == thread.Controller.Record.ProjectId) is not { } project) return;
+        thread.Controller.SetArchived(false);
+        Archived.Remove(thread);
+        Open(project, thread.Controller);
+    }
+    [RelayCommand] void TogglePanel() => ShowPanel = !ShowPanel;
+    [RelayCommand] void OpenPullRequestTab() { ShowPanel = true; Repository.Tab = 1; }
+
+    [RelayCommand]
+    void AddAgent()
+    {
+        var words = AgentCommand.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length == 0 || string.IsNullOrWhiteSpace(AgentName)) { Report("Enter a name and a command."); return; }
+        Workspace.AddCustomAgent(AgentName.Trim(), words[0], words[1..]);
+        AgentName = AgentCommand = "";
+        LoadProviders();
+        foreach (var thread in AllThreads) thread.LoadChoices();
+        _ = Workspace.ProbeAllAsync();
+    }
+}

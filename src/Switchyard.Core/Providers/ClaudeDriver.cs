@@ -1,0 +1,382 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Switchyard.Core.Providers;
+
+/// <summary>Drives the user's own, unmodified Claude Code through its streaming JSON protocol.</summary>
+public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
+{
+    static readonly string[] Efforts = ["low", "medium", "high", "xhigh", "max"];
+
+    public override DriverInfo Info { get; } = new("claude", "Claude", "Claude Pro or Max", "#D97757")
+    {
+        LoginCommand = "claude auth login",
+        InstallHint = "Install Claude Code from https://code.claude.com, then sign in.",
+        DocsUrl = "https://code.claude.com/docs/en/setup",
+        FallbackModels = [new("default", "Default", Efforts), new("opus", "Opus", Efforts), new("sonnet", "Sonnet", Efforts), new("haiku", "Haiku", Efforts)],
+    };
+
+    protected override IReadOnlyList<string> Commands => ["claude"];
+    protected override IReadOnlyList<string> ApiKeyVariables => ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+
+    protected override async Task<ProviderStatus> InspectAsync(ProviderStatus status, Dictionary<string, string> env, CancellationToken ct)
+    {
+        var result = await ProcessRunner.RunAsync(status.ExecutablePath!, ["auth", "status"], baseEnv: env, timeout: TimeSpan.FromSeconds(15), ct: ct);
+        try
+        {
+            var auth = JsonNode.Parse(result.Output);
+            if (!auth.Flag("loggedIn")) return status with { Auth = AuthState.SignedOut };
+            var plan = auth.Str("subscriptionType");
+            return status with { Auth = AuthState.SignedIn, Account = plan is null ? auth.Str("authMethod") : $"{char.ToUpperInvariant(plan[0])}{plan[1..]} plan" };
+        }
+        catch (JsonException) { return status; } // Older versions have no JSON status.
+    }
+
+    public override async Task<IAgentSession> OpenAsync(SessionOptions options, Action<AgentEvent> emit, CancellationToken ct = default)
+    {
+        var env = await EnvironmentAsync();
+        List<string> args =
+        [
+            "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+            "--include-partial-messages", "--permission-prompt-tool", "stdio",
+            "--permission-mode", options.Mode switch
+            {
+                PermissionMode.AutoEdit => "acceptEdits",
+                PermissionMode.Plan => "plan",
+                PermissionMode.FullAccess => "bypassPermissions",
+                _ => "default",
+            },
+        ];
+        if (options.Model is { Length: > 0 } model and not "default") args.AddRange(["--model", model]);
+        if (options.Effort is { Length: > 0 } effort) args.AddRange(["--effort", effort]);
+        if (options.ResumeId is { } resume) args.AddRange(["--resume", resume]);
+
+        var process = AgentProcess.Create(Require(env), args, options.WorkingDirectory, env);
+        var session = new ClaudeSession(process, emit);
+        try
+        {
+            await session.InitializeAsync(ct);
+            return session;
+        }
+        catch
+        {
+            await session.DisposeAsync();
+            throw;
+        }
+    }
+
+    internal static byte[] ReadImage(string path) => File.ReadAllBytes(path);
+    internal static string ImageType(string path) => MimeType(path);
+}
+
+sealed class ClaudeSession : IAgentSession
+{
+    readonly AgentProcess _process;
+    readonly Action<AgentEvent> _emit;
+    readonly ConcurrentDictionary<string, TaskCompletionSource<JsonNode?>> _controls = new();
+    readonly ConcurrentDictionary<string, JsonObject> _permissions = new();
+    readonly HashSet<string> _streamed = [];
+    readonly Dictionary<long, string> _blocks = [];
+    string _messageId = "";
+    string? _sessionId;
+    long _context;
+    long? _window;
+    volatile bool _inTurn;
+    volatile bool _interrupted;
+
+    public ClaudeSession(AgentProcess process, Action<AgentEvent> emit)
+    {
+        _process = process;
+        _emit = emit;
+        process.OnMessage = Receive;
+        process.OnUnexpectedExit = reason =>
+        {
+            foreach (var waiter in _controls.Values) waiter.TrySetException(new AgentException(reason));
+            emit(new SessionExited(reason));
+        };
+    }
+
+    public async Task InitializeAsync(CancellationToken ct)
+    {
+        _process.Start();
+        var response = await ControlAsync(new JsonObject { ["subtype"] = "initialize" }, ct);
+        var models = response.Items("models")
+            .Where(m => m.Str("value") is not null)
+            .Select(m => new ModelOption(m.Str("value")!, m.Str("displayName") ?? m.Str("value")!,
+                (m["supportedEffortLevels"] as JsonArray)?.Select(e => e!.GetValue<string>()).ToList() ?? [], m.Str("description")))
+            .ToList();
+        if (models.Count > 0) _emit(new ModelsUpdated(models));
+    }
+
+    async Task<JsonNode?> ControlAsync(JsonObject request, CancellationToken ct = default)
+    {
+        var id = Guid.NewGuid().ToString("n");
+        var waiter = _controls[id] = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            await _process.SendAsync(new JsonObject { ["type"] = "control_request", ["request_id"] = id, ["request"] = request });
+            return await waiter.Task.WaitAsync(TimeSpan.FromSeconds(60), ct);
+        }
+        catch (TimeoutException) { throw new AgentException("Claude Code did not answer in time."); }
+        finally { _controls.TryRemove(id, out _); }
+    }
+
+    public async Task SendAsync(Prompt prompt)
+    {
+        var content = new JsonArray();
+        foreach (var image in prompt.ImagePaths)
+            content.Add(new JsonObject
+            {
+                ["type"] = "image",
+                ["source"] = new JsonObject { ["type"] = "base64", ["media_type"] = ClaudeDriver.ImageType(image), ["data"] = Convert.ToBase64String(ClaudeDriver.ReadImage(image)) },
+            });
+        content.Add(new JsonObject { ["type"] = "text", ["text"] = prompt.Text });
+        _interrupted = false;
+        _inTurn = true;
+        await _process.SendAsync(new JsonObject
+        {
+            ["type"] = "user",
+            ["message"] = new JsonObject { ["role"] = "user", ["content"] = content },
+            ["parent_tool_use_id"] = null,
+        });
+    }
+
+    public async Task InterruptAsync()
+    {
+        _interrupted = true;
+        await ControlAsync(new JsonObject { ["subtype"] = "interrupt" });
+    }
+
+    public async Task AnswerAsync(string requestId, InputAnswer answer)
+    {
+        if (!_permissions.TryRemove(requestId, out var request)) return;
+        JsonObject decision;
+        if (answer.ChoiceId is "allow" or "always" || answer.Answers is not null)
+        {
+            var input = request.Obj("input")?.DeepClone() as JsonObject ?? [];
+            if (answer.Answers is { } answers)
+                input["answers"] = new JsonObject(answers.Select(a => KeyValuePair.Create<string, JsonNode?>(a.Key, a.Value)));
+            decision = new JsonObject { ["behavior"] = "allow", ["updatedInput"] = input };
+            if (answer.ChoiceId == "always")
+            {
+                var updates = new JsonArray();
+                foreach (var suggestion in request.Items("permission_suggestions"))
+                {
+                    // Keep the grant inside this session instead of writing to the user's settings files.
+                    var update = (JsonObject)suggestion.DeepClone();
+                    update["destination"] = "session";
+                    updates.Add(update);
+                }
+                decision["updatedPermissions"] = updates;
+            }
+        }
+        else decision = new JsonObject { ["behavior"] = "deny", ["message"] = "The user declined this action." };
+
+        await _process.SendAsync(new JsonObject
+        {
+            ["type"] = "control_response",
+            ["response"] = new JsonObject { ["subtype"] = "success", ["request_id"] = requestId, ["response"] = decision },
+        });
+    }
+
+    void Receive(JsonObject message)
+    {
+        switch (message.Str("type"))
+        {
+            case "control_response": OnControlResponse(message.Obj("response")); break;
+            case "control_request": OnControlRequest(message.Str("request_id")!, message.Obj("request") ?? []); break;
+            case "control_cancel_request":
+                if (message.Str("request_id") is { } cancelled && _permissions.TryRemove(cancelled, out _)) _emit(new InputWithdrawn(cancelled));
+                break;
+            case "system": OnSystem(message); break;
+            case "stream_event" when message.Str("parent_tool_use_id") is null: OnStream(message.Obj("event") ?? []); break;
+            case "assistant": OnAssistant(message); break;
+            case "user": OnToolResults(message); break;
+            case "rate_limit_event": OnLimits(message.Obj("rate_limit_info")); break;
+            case "result": OnResult(message); break;
+        }
+    }
+
+    void OnControlResponse(JsonObject? response)
+    {
+        if (response.Str("request_id") is not { } id || !_controls.TryGetValue(id, out var waiter)) return;
+        if (response.Str("subtype") == "error") waiter.TrySetException(new AgentException(response.Str("error") ?? "Claude Code rejected the request."));
+        else waiter.TrySetResult(response!["response"]);
+    }
+
+    void OnControlRequest(string id, JsonObject request)
+    {
+        if (request.Str("subtype") != "can_use_tool")
+        {
+            _ = _process.SendAsync(new JsonObject
+            {
+                ["type"] = "control_response",
+                ["response"] = new JsonObject { ["subtype"] = "error", ["request_id"] = id, ["error"] = "Not supported by this client." },
+            });
+            return;
+        }
+        _permissions[id] = request;
+        var name = request.Str("tool_name") ?? "Tool";
+        var input = request.Obj("input") ?? [];
+
+        if (name == "AskUserQuestion")
+        {
+            var questions = input.Items("questions").Select(q => new Question(q.Str("question") ?? "", q.Str("header") ?? "", q.Str("question") ?? "",
+                q.Items("options").Select(o => new QuestionOption(o.Str("label") ?? "", o.Str("description"))).ToList(), q.Flag("multiSelect"))).ToList();
+            _emit(new InputRequested(new InputRequest(id, "Claude has a question", null, null, [], questions)));
+            return;
+        }
+        if (name == "ExitPlanMode")
+        {
+            _emit(new InputRequested(new InputRequest(id, "Plan ready for review", input.Str("plan"), null,
+                [new("allow", "Approve plan", ChoiceKind.Allow), new("deny", "Keep planning", ChoiceKind.Deny)], [])));
+            return;
+        }
+        var view = ClaudeTools.Describe(name, input);
+        List<InputChoice> choices = [new("allow", "Allow", ChoiceKind.Allow)];
+        if (request.Items("permission_suggestions").Any()) choices.Add(new("always", "Allow for this session", ChoiceKind.AllowAlways));
+        choices.Add(new("deny", "Deny", ChoiceKind.Deny));
+        _emit(new InputRequested(new InputRequest(id, view.Title ?? name, view.Detail, view.Diff, choices, [])));
+    }
+
+    void OnSystem(JsonObject message)
+    {
+        switch (message.Str("subtype"))
+        {
+            case "init" when message.Str("session_id") is { } id && id != _sessionId:
+                _sessionId = id;
+                _emit(new SessionStarted(id));
+                break;
+            case "compact_boundary": _emit(new Notice("The conversation was compacted to free up context.")); break;
+        }
+    }
+
+    void OnStream(JsonObject e)
+    {
+        var index = e.Long("index") ?? 0;
+        switch (e.Str("type"))
+        {
+            case "message_start":
+                if (!_inTurn) { _inTurn = true; _emit(new TurnStarted()); } // Background work woke the agent.
+                _messageId = e.Obj("message").Str("id") ?? Guid.NewGuid().ToString("n");
+                _streamed.Add(_messageId);
+                _blocks.Clear();
+                break;
+            case "content_block_start":
+                _blocks[index] = $"{_messageId}:{index}";
+                if (e.Obj("content_block") is { } block && block.Str("type") == "tool_use" && !ClaudeTools.IsHidden(block.Str("name")))
+                    _emit(new ToolUpdated(block.Str("id")!, ClaudeTools.KindOf(block.Str("name")), block.Str("name"), Status: ToolStatus.Running));
+                break;
+            case "content_block_delta" when _blocks.TryGetValue(index, out var item):
+                var delta = e.Obj("delta");
+                if (delta.Str("text") is { Length: > 0 } text) _emit(new TextDelta(item, text));
+                else if (delta.Str("thinking") is { Length: > 0 } thinking) _emit(new ReasoningDelta(item, thinking));
+                break;
+            case "message_delta" when e.Obj("usage") is { } usage:
+                _context = (usage.Long("input_tokens") ?? 0) + (usage.Long("cache_read_input_tokens") ?? 0)
+                    + (usage.Long("cache_creation_input_tokens") ?? 0) + (usage.Long("output_tokens") ?? 0);
+                _emit(new UsageUpdated(new TokenUsage(_context, _window)));
+                break;
+        }
+    }
+
+    void OnAssistant(JsonObject message)
+    {
+        var body = message.Obj("message");
+        var parent = message.Str("parent_tool_use_id");
+        var streamed = body.Str("id") is { } id && _streamed.Contains(id);
+        var n = 0;
+        foreach (var block in body.Items("content"))
+        {
+            n++;
+            if (block.Str("type") == "text" && parent is null && !streamed)
+                _emit(new TextCompleted($"{body.Str("id")}:full:{n}", block.Str("text") ?? "")); // Local command output is never streamed.
+            if (block.Str("type") != "tool_use") continue;
+            var name = block.Str("name") ?? "Tool";
+            var input = block.Obj("input") ?? [];
+            var view = ClaudeTools.Describe(name, input);
+            if (parent is not null) _emit(new ToolOutputDelta(parent, $"{view.Title}\n"));
+            else if (name == "TodoWrite") _emit(new PlanUpdated(input.Items("todos").Select(t => new PlanStep(t.Str("content") ?? "", PlanStatus(t.Str("status")))).ToList()));
+            else if (!ClaudeTools.IsHidden(name)) _emit(new ToolUpdated(block.Str("id")!, view.Kind, view.Title, view.Detail, Diff: view.Diff));
+        }
+    }
+
+    static StepStatus PlanStatus(string? s) => s switch { "completed" => StepStatus.Completed, "in_progress" => StepStatus.InProgress, _ => StepStatus.Pending };
+
+    void OnToolResults(JsonObject message)
+    {
+        if (message.Str("parent_tool_use_id") is not null) return;
+        foreach (var block in message.Obj("message").Items("content"))
+        {
+            if (block.Str("type") != "tool_result" || block.Str("tool_use_id") is not { } id) continue;
+            var output = block.Str("content") ?? string.Join('\n', block.Items("content").Select(c => c.Str("text")).Where(t => t is not null));
+            _emit(new ToolUpdated(id, Output: output, Status: block.Flag("is_error") ? ToolStatus.Failed : ToolStatus.Completed));
+        }
+    }
+
+    void OnLimits(JsonObject? info)
+    {
+        if (info.Obj("unifiedWindows") is not { } windows) return;
+        _emit(new LimitsUpdated(windows.Select(w => new UsageWindow(
+            w.Key switch { "five_hour" => "5-hour", "seven_day" => "Weekly", var k => k.Replace('_', ' ') },
+            w.Value.Num("utilization") ?? 0,
+            w.Value.Long("resetsAt") is { } at ? DateTimeOffset.FromUnixTimeSeconds(at) : null)).ToList()));
+    }
+
+    void OnResult(JsonObject message)
+    {
+        _window = (message.Obj("modelUsage")?.Select(m => m.Value.Long("contextWindow")).Max()) ?? _window;
+        _emit(new UsageUpdated(new TokenUsage(_context, _window, (decimal?)message.Num("total_cost_usd"))));
+        _inTurn = false;
+        var failed = message.Flag("is_error") || message.Str("subtype") is not "success";
+        var errors = (message["errors"] as JsonArray)?.Select(e => e?.ToString()).Where(e => e is not null).ToList();
+        // Claude Code reports an unknown --resume id only after the first message.
+        if (failed && _sessionId is null && errors?.Any(e => e!.StartsWith("No conversation found", StringComparison.Ordinal)) == true)
+        {
+            _emit(new SessionLost());
+            return;
+        }
+        _emit(_interrupted ? new TurnCompleted(TurnOutcome.Interrupted)
+            : failed ? new TurnCompleted(TurnOutcome.Failed, message.Str("result") ?? (errors is null ? null : string.Join('\n', errors)) ?? message.Str("subtype"))
+            : new TurnCompleted(TurnOutcome.Completed));
+    }
+
+    public ValueTask DisposeAsync() => _process.DisposeAsync();
+}
+
+static class ClaudeTools
+{
+    /// <summary>These appear as cards of their own (a question, a plan) rather than as tool rows.</summary>
+    public static bool IsHidden(string? name) => name is "AskUserQuestion" or "ExitPlanMode" or "TodoWrite";
+
+    public static ToolKind KindOf(string? name) => name switch
+    {
+        "Bash" or "PowerShell" or "BashOutput" or "KillShell" => ToolKind.Execute,
+        "Edit" or "Write" or "MultiEdit" or "NotebookEdit" => ToolKind.Edit,
+        "Read" => ToolKind.Read,
+        "Grep" or "Glob" or "ToolSearch" => ToolKind.Search,
+        "WebFetch" or "WebSearch" => ToolKind.Fetch,
+        "Task" or "Agent" => ToolKind.Agent,
+        _ => ToolKind.Other,
+    };
+
+    public static ToolUpdated Describe(string name, JsonObject input)
+    {
+        var path = input.Str("file_path") ?? input.Str("notebook_path") ?? input.Str("path");
+        var file = path is null ? null : Path.GetFileName(path);
+        var (title, detail, diff) = name switch
+        {
+            "Bash" or "PowerShell" => (input.Str("description") ?? "Run a command", input.Str("command"), null),
+            "Edit" => ($"Edit {file}", path, TextDiff.FromReplacement(input.Str("old_string") ?? "", input.Str("new_string") ?? "")),
+            "Write" => ($"Write {file}", path, TextDiff.FromReplacement("", input.Str("content") ?? "")),
+            "Read" => ($"Read {file}", path, null),
+            "Grep" or "Glob" => ($"Search for {input.Str("pattern")}", path, null),
+            "WebFetch" => ("Fetch a page", input.Str("url"), null),
+            "WebSearch" => ($"Search the web for {input.Str("query")}", null, null),
+            "Task" or "Agent" => (input.Str("description") ?? "Subagent", input.Str("prompt"), null),
+            _ => (name.StartsWith("mcp__", StringComparison.Ordinal) ? name[5..].Replace("__", ": ") : name, input.Count > 0 ? input.ToJsonString() : null, (string?)null),
+        };
+        return new ToolUpdated("", KindOf(name), title, detail, Diff: diff);
+    }
+}

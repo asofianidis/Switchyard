@@ -1,0 +1,121 @@
+using System.Text.Json.Serialization;
+
+namespace Switchyard.Core;
+
+/// <summary>What the agent may do without asking. Each driver maps this to its own native controls.</summary>
+public enum PermissionMode { Ask, AutoEdit, Plan, FullAccess }
+
+public enum ThreadStatus { Idle, Starting, Running, NeedsInput, Failed }
+
+public enum EntryKind { User, Assistant, Reasoning, Tool, Plan, Notice, Error }
+
+public enum ToolKind { Read, Edit, Execute, Search, Fetch, Agent, Other }
+
+public enum ToolStatus { Running, Completed, Failed, Cancelled }
+
+public sealed record ToolCall(string Id, ToolKind Kind, string Title)
+{
+    public string? Detail { get; init; }
+    public string? Output { get; init; }
+    public string? Diff { get; init; }
+    public ToolStatus Status { get; init; } = ToolStatus.Running;
+}
+
+public enum StepStatus { Pending, InProgress, Completed }
+
+public sealed record PlanStep(string Text, StepStatus Status);
+
+public sealed record ModelOption(string Id, string Name, IReadOnlyList<string> Efforts, string? Description = null);
+
+public sealed record UsageWindow(string Name, double UsedFraction, DateTimeOffset? ResetsAt);
+
+public sealed record TokenUsage(long ContextTokens, long? ContextWindow, decimal? CostUsd = null);
+
+public sealed class Project
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("n");
+    public required string Name { get; set; }
+    public required string Path { get; set; }
+}
+
+/// <summary>One item in a thread's transcript. Mutated only while the owning controller holds its lock.</summary>
+public sealed class ThreadEntry
+{
+    public required string Id { get; init; }
+    public required EntryKind Kind { get; init; }
+    public string Text { get; set; } = "";
+    public ToolCall? Tool { get; set; }
+    public IReadOnlyList<PlanStep>? Plan { get; set; }
+    public DateTimeOffset At { get; init; } = DateTimeOffset.Now;
+    public bool Streaming { get; set; }
+}
+
+public sealed class ThreadRecord
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("n");
+    public required string ProjectId { get; set; }
+    public string Title { get; set; } = "New thread";
+    public required string ProviderId { get; set; }
+    public string? Model { get; set; }
+    public string? Effort { get; set; }
+    public PermissionMode Mode { get; set; } = PermissionMode.Ask;
+
+    /// <summary>Create an isolated git worktree when the first message is sent.</summary>
+    public bool UseWorktree { get; set; }
+    public string? WorktreePath { get; set; }
+
+    /// <summary>The provider's own session id, and the provider that issued it.</summary>
+    public string? NativeSessionId { get; set; }
+    public string? NativeProviderId { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.Now;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.Now;
+    public bool Archived { get; set; }
+    public TokenUsage? Usage { get; set; }
+    public List<ThreadEntry> Entries { get; set; } = [];
+}
+
+public sealed class ProviderSettings
+{
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Overrides the executable found on PATH.</summary>
+    public string? ExecutablePath { get; set; }
+
+    /// <summary>
+    /// Off by default: an API key left in the shell would make the CLI bill the key
+    /// instead of using the subscription the user signed in with.
+    /// </summary>
+    public bool UseEnvironmentApiKeys { get; set; }
+}
+
+public sealed class CustomAgent
+{
+    public required string Id { get; set; }
+    public required string Name { get; set; }
+    public required string Command { get; set; }
+    public List<string> Arguments { get; set; } = [];
+}
+
+public sealed class AppSettings
+{
+    public Dictionary<string, ProviderSettings> Providers { get; set; } = [];
+    public List<CustomAgent> CustomAgents { get; set; } = [];
+    public Dictionary<string, List<ModelOption>> ModelCache { get; set; } = [];
+    public string? LastProviderId { get; set; }
+    public PermissionMode LastMode { get; set; } = PermissionMode.Ask;
+    public string? LastThreadId { get; set; }
+
+    [JsonIgnore]
+    public object Gate { get; } = new();
+
+    public ProviderSettings For(string providerId)
+    {
+        lock (Gate)
+        {
+            if (!Providers.TryGetValue(providerId, out var settings))
+                Providers[providerId] = settings = new ProviderSettings();
+            return settings;
+        }
+    }
+}

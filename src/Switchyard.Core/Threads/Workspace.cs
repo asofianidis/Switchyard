@@ -1,0 +1,153 @@
+using System.Collections.Concurrent;
+using Switchyard.Core.Git;
+using Switchyard.Core.Providers;
+
+namespace Switchyard.Core.Threads;
+
+/// <summary>The application without its interface: projects, threads, providers, git and GitHub.</summary>
+public sealed class Workspace : IAsyncDisposable
+{
+    static readonly TimeSpan IdleLimit = TimeSpan.FromMinutes(30);
+    readonly List<Project> _projects;
+    readonly ConcurrentDictionary<string, ThreadController> _threads = new();
+    readonly ConcurrentDictionary<string, ProviderStatus> _statuses = new();
+    readonly ConcurrentDictionary<string, IReadOnlyList<UsageWindow>> _limits = new();
+    readonly Timer _reaper;
+
+    public Workspace(AppStore? store = null, ProviderCatalog? catalog = null)
+    {
+        Store = store ?? new AppStore();
+        Settings = Store.LoadSettings();
+        Catalog = catalog ?? new ProviderCatalog(Settings);
+        _projects = Store.LoadProjects();
+        foreach (var record in Store.LoadThreads().Where(t => _projects.Any(p => p.Id == t.ProjectId)))
+            _threads[record.Id] = new ThreadController(this, record);
+        _reaper = new Timer(_ => CloseIdleSessions(), null, TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(5));
+    }
+
+    public AppStore Store { get; }
+    public AppSettings Settings { get; }
+    public ProviderCatalog Catalog { get; private set; }
+    public GitService Git { get; } = new();
+    public GitHubService GitHub { get; } = new();
+    public IReadOnlyList<Project> Projects => _projects;
+    public IEnumerable<ThreadController> Threads => _threads.Values;
+
+    /// <summary>A provider's status, models or limits changed. Raised from any thread.</summary>
+    public event Action<string>? ProviderChanged;
+
+    public Project GetProject(string id) => _projects.First(p => p.Id == id);
+
+    public Project AddProject(string path)
+    {
+        path = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+        if (_projects.FirstOrDefault(p => p.Path == path) is { } existing) return existing;
+        var project = new Project { Name = Path.GetFileName(path) is { Length: > 0 } n ? n : path, Path = path };
+        _projects.Add(project);
+        Store.SaveProjects(_projects);
+        return project;
+    }
+
+    /// <summary>Forgets a project and its threads. Files, branches and worktrees stay on disk.</summary>
+    public async Task RemoveProjectAsync(string id)
+    {
+        foreach (var thread in Threads.Where(t => t.Record.ProjectId == id).ToList()) await DeleteThreadAsync(thread);
+        _projects.RemoveAll(p => p.Id == id);
+        Store.SaveProjects(_projects);
+    }
+
+    public ThreadController CreateThread(string projectId, string providerId, string? model, string? effort, PermissionMode mode, bool useWorktree, string? worktreePath = null, string? title = null)
+    {
+        var record = new ThreadRecord { ProjectId = projectId, ProviderId = providerId, Model = model, Effort = effort, Mode = mode, UseWorktree = useWorktree, WorktreePath = worktreePath };
+        if (title is not null) record.Title = title;
+        return _threads[record.Id] = new ThreadController(this, record);
+    }
+
+    public async Task DeleteThreadAsync(ThreadController thread)
+    {
+        _threads.TryRemove(thread.Record.Id, out _);
+        await thread.DiscardAsync();
+    }
+
+    string WorktreeDirectory(Project project, string name) => Path.Combine(Store.Home, "worktrees", $"{GitService.Slug(project.Name)}-{project.Id[..6]}", name);
+
+    internal Task<string> CreateWorktreeAsync(ThreadRecord record)
+    {
+        var project = GetProject(record.ProjectId);
+        var name = $"{GitService.Slug(record.Title)}-{record.Id[..5]}";
+        return Git.CreateWorktreeAsync(project.Path, WorktreeDirectory(project, name), $"switchyard/{name}");
+    }
+
+    /// <summary>Checks a pull request out into its own worktree, leaving the open folder alone.</summary>
+    public async Task<string> CheckoutPullRequestAsync(Project project, PullRequest pr)
+    {
+        var directory = WorktreeDirectory(project, $"pr-{pr.Number}-{Guid.NewGuid().ToString("n")[..5]}");
+        await Git.CreateDetachedWorktreeAsync(project.Path, directory);
+        try { await GitHub.CheckoutAsync(directory, pr.Number); }
+        catch
+        {
+            try { await Git.RemoveWorktreeAsync(project.Path, directory); } catch (GitException) { }
+            throw;
+        }
+        return directory;
+    }
+
+    public ProviderStatus? GetStatus(string providerId) => _statuses.GetValueOrDefault(providerId);
+    public IReadOnlyList<UsageWindow> GetLimits(string providerId) => _limits.GetValueOrDefault(providerId) ?? [];
+
+    public IReadOnlyList<ModelOption> GetModels(string providerId)
+    {
+        lock (Settings.Gate)
+            if (Settings.ModelCache.TryGetValue(providerId, out var cached) && cached.Count > 0) return [.. cached];
+        var fallback = Catalog.Get(providerId).Info.FallbackModels;
+        return fallback.Count > 0 ? fallback : [new ModelOption("default", "Default", [])];
+    }
+
+    public Task ProbeAllAsync() => Task.WhenAll(Catalog.Drivers.Select(d => ProbeAsync(d.Info.Id)));
+
+    public async Task ProbeAsync(string providerId)
+    {
+        ProviderStatus status;
+        try { status = await Catalog.Get(providerId).ProbeAsync(); }
+        catch (Exception e) { status = new ProviderStatus(false, Problem: e.Message); }
+        _statuses[providerId] = status;
+        if (status.Models is { Count: > 0 } models) ReportModels(providerId, models);
+        ProviderChanged?.Invoke(providerId);
+    }
+
+    internal void ReportModels(string providerId, IReadOnlyList<ModelOption> models)
+    {
+        // "Default" always stays available, and is never sent to a provider as a model name.
+        List<ModelOption> list = models.Any(m => m.Id == "default") ? [.. models] : [new ModelOption("default", "Default", models[0].Efforts), .. models];
+        lock (Settings.Gate) Settings.ModelCache[providerId] = list;
+        ProviderChanged?.Invoke(providerId);
+    }
+
+    internal void ReportLimits(string providerId, IReadOnlyList<UsageWindow> windows)
+    {
+        _limits[providerId] = windows;
+        ProviderChanged?.Invoke(providerId);
+    }
+
+    public void SaveSettings() => Store.SaveSettings(Settings);
+
+    public void AddCustomAgent(string name, string command, IEnumerable<string> arguments)
+    {
+        Settings.CustomAgents.Add(new CustomAgent { Id = $"acp-{Guid.NewGuid().ToString("n")[..8]}", Name = name, Command = command, Arguments = [.. arguments] });
+        Catalog = new ProviderCatalog(Settings);
+        SaveSettings();
+    }
+
+    void CloseIdleSessions()
+    {
+        foreach (var thread in Threads.Where(t => !t.IsBusy && DateTimeOffset.Now - t.LastActivity > IdleLimit))
+            _ = thread.CloseSessionAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _reaper.DisposeAsync();
+        await Task.WhenAll(Threads.Select(t => t.DisposeAsync().AsTask()));
+        SaveSettings();
+    }
+}

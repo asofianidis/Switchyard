@@ -1,0 +1,140 @@
+using Switchyard.Core;
+using Switchyard.Core.Providers;
+using static Switchyard.Tests.TestHost;
+
+namespace Switchyard.Tests;
+
+public class ThreadTests
+{
+    [Theory, InlineData("acp"), InlineData("codex")]
+    public async Task A_turn_streams_text_and_settles(string provider)
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread(provider);
+        thread.Send(new Prompt("hello", []));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Equal("echo: hello", Said(thread));
+        Assert.Equal(ThreadStatus.Idle, thread.Status);
+        Assert.Equal("hello", thread.Record.Title);
+        Assert.All(thread.Snapshot().Entries, e => Assert.False(e.Streaming));
+    }
+
+    [Theory, InlineData("acp", "yes"), InlineData("codex", "accept")]
+    public async Task An_approval_waits_for_the_user(string provider, string choice)
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread(provider);
+        thread.Send(new Prompt("write", []));
+        await WaitAsync(() => thread.Status == ThreadStatus.NeedsInput);
+        var request = Assert.Single(thread.Snapshot().Requests);
+        await thread.AnswerAsync(request.Id, new InputAnswer(request.Choices.First(c => c.Kind == ChoiceKind.Allow).Id));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Equal($"outcome {choice}", Said(thread));
+        Assert.Equal(ToolStatus.Completed, thread.Snapshot().Entries.Single(e => e.Kind == EntryKind.Tool).Tool!.Status);
+    }
+
+    [Theory, InlineData(PermissionMode.FullAccess), InlineData(PermissionMode.AutoEdit)]
+    public async Task Acp_edits_in_the_folder_pass_without_asking_when_allowed(PermissionMode mode)
+    {
+        await using var host = new TestHost();
+        // macOS temp folders are symlinks, and the fake agent reports real paths.
+        var real = new DirectoryInfo(host.Project.Path).FullName;
+        host.Project.Path = OperatingSystem.IsMacOS() && real.StartsWith("/var/") ? "/private" + real : real;
+        var thread = host.Thread("acp", mode);
+        thread.Send(new Prompt("write", []));
+        await WaitAsync(() => !thread.IsBusy || thread.Status == ThreadStatus.NeedsInput);
+        Assert.Equal("outcome yes", Said(thread));
+    }
+
+    [Theory, InlineData("acp"), InlineData("codex")]
+    public async Task Stop_ends_the_turn_and_drops_the_queue(string provider)
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread(provider);
+        thread.Send(new Prompt("slow", []));
+        thread.Send(new Prompt("queued", []));
+        await WaitAsync(() => Said(thread) == "working");
+        await thread.StopAsync();
+        Assert.False(thread.IsBusy);
+        Assert.Equal(ThreadStatus.Idle, thread.Status);
+        Assert.Equal("working", Said(thread));
+    }
+
+    [Theory, InlineData("acp"), InlineData("codex")]
+    public async Task A_crash_is_reported_and_the_thread_recovers(string provider)
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread(provider);
+        thread.Send(new Prompt("crash", []));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Equal(ThreadStatus.Failed, thread.Status);
+        Assert.Contains("boom from stderr", thread.Snapshot().Entries.Single(e => e.Kind == EntryKind.Error).Text);
+        thread.Send(new Prompt("again", []));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Contains("echo: again", Said(thread));
+    }
+
+    [Fact]
+    public async Task Queued_messages_run_in_order()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("acp");
+        foreach (var text in (string[])["one", "two", "three"]) thread.Send(new Prompt(text, []));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Equal("echo: one|echo: two|echo: three", Said(thread));
+    }
+
+    [Fact]
+    public async Task Threads_on_different_providers_run_at_the_same_time()
+    {
+        await using var host = new TestHost();
+        var threads = new[] { "acp", "codex", "acp", "codex" }.Select(p => host.Thread(p)).ToList();
+        threads.ForEach(t => t.Send(new Prompt("slow", [])));
+        await WaitAsync(() => threads.All(t => Said(t) == "working" && t.Status == ThreadStatus.Running));
+        await Task.WhenAll(threads.Select(t => t.StopAsync()));
+        Assert.All(threads, t => Assert.False(t.IsBusy));
+    }
+
+    [Fact]
+    public async Task Switching_provider_carries_the_conversation_over()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("acp");
+        thread.Send(new Prompt("remember 42", []));
+        await WaitAsync(() => !thread.IsBusy);
+        thread.Configure("codex", null, null, PermissionMode.Ask);
+        thread.Send(new Prompt("what number", []));
+        await WaitAsync(() => !thread.IsBusy);
+        var reply = thread.Snapshot().Entries.Last(e => e.Kind == EntryKind.Assistant).Text;
+        Assert.Contains("remember 42", reply);
+        Assert.EndsWith("what number", reply);
+        Assert.Equal("what number", thread.Snapshot().Entries.Last(e => e.Kind == EntryKind.User).Text);
+    }
+
+    [Fact]
+    public async Task Threads_survive_a_restart_and_resume_without_replayed_history()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("acp");
+        thread.Send(new Prompt("hello", []));
+        await WaitAsync(() => !thread.IsBusy);
+        await host.ReopenAsync();
+        var restored = Assert.Single(host.Workspace.Threads);
+        Assert.Equal("echo: hello", Said(restored));
+        restored.Send(new Prompt("more", []));
+        await WaitAsync(() => !restored.IsBusy);
+        Assert.DoesNotContain("REPLAYED", Said(restored));
+        Assert.EndsWith("echo: more", Said(restored));
+        Assert.DoesNotContain(restored.Snapshot().Entries, e => e.Kind is EntryKind.Notice or EntryKind.Error);
+    }
+
+    [Fact]
+    public async Task Codex_probe_reads_account_and_models()
+    {
+        await using var host = new TestHost();
+        await host.Workspace.ProbeAsync("codex");
+        var status = host.Workspace.GetStatus("codex")!;
+        Assert.Equal((AuthState.SignedIn, "ChatGPT plus"), (status.Auth, status.Account));
+        Assert.Equal(["default", "g"], host.Workspace.GetModels("codex").Select(m => m.Id));
+    }
+}

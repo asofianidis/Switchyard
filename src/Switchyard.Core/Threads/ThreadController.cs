@@ -1,0 +1,469 @@
+using System.Text;
+using Switchyard.Core.Git;
+using Switchyard.Core.Providers;
+
+namespace Switchyard.Core.Threads;
+
+/// <summary>
+/// Owns one thread: its transcript, its agent session and its queue of messages. Every controller is
+/// independent, so any number of threads and providers can run at the same time.
+/// </summary>
+public sealed class ThreadController : IAsyncDisposable
+{
+    const string Restarted = "The earlier session could not be resumed, so a new one started with this conversation as context.";
+
+    readonly Workspace _workspace;
+    readonly object _gate = new();
+    readonly SemaphoreSlim _sessionLock = new(1, 1);
+    readonly object _saveGate = new();
+    readonly Queue<Prompt> _queue = new();
+    readonly List<InputRequest> _requests = [];
+    readonly Dictionary<string, ThreadEntry> _byId;
+    IAgentSession? _session;
+    string? _sessionKey;
+    Prompt? _prompt;
+    int _epoch;
+    int _attempt;
+    bool _busy;
+    bool _stopping;
+    bool _saveScheduled;
+    volatile bool _disposed;
+
+    public ThreadController(Workspace workspace, ThreadRecord record)
+    {
+        _workspace = workspace;
+        Record = record;
+        foreach (var entry in record.Entries) // The app closed while these were running.
+        {
+            entry.Streaming = false;
+            if (entry.Tool is { Status: ToolStatus.Running } tool) entry.Tool = tool with { Status = ToolStatus.Cancelled };
+        }
+        _byId = record.Entries.ToDictionary(e => e.Id);
+    }
+
+    public ThreadRecord Record { get; }
+    public ThreadStatus Status { get; private set; } = ThreadStatus.Idle;
+    public DateTimeOffset LastActivity { get; private set; } = DateTimeOffset.Now;
+
+    /// <summary>Raised from any thread, possibly many times a second. Listeners should coalesce.</summary>
+    public event Action<ThreadController>? Changed;
+    public event Action<ThreadController, TurnOutcome>? TurnEnded;
+
+    public string WorkingDirectory => Record.WorktreePath ?? _workspace.GetProject(Record.ProjectId).Path;
+    public bool IsBusy { get { lock (_gate) return _busy; } }
+
+    public (IReadOnlyList<ThreadEntry> Entries, IReadOnlyList<InputRequest> Requests, IReadOnlyList<string> Queued) Snapshot()
+    {
+        lock (_gate) return ([.. Record.Entries], [.. _requests], [.. _queue.Select(p => p.Text)]);
+    }
+
+    public void Configure(string providerId, string? model, string? effort, PermissionMode mode)
+    {
+        lock (_gate)
+        {
+            Record.ProviderId = providerId;
+            Record.Model = model;
+            Record.Effort = effort;
+            Record.Mode = mode;
+        }
+        Touch();
+    }
+
+    public void Rename(string title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return;
+        lock (_gate) Record.Title = title.Trim();
+        Touch();
+    }
+
+    public void SetArchived(bool archived)
+    {
+        lock (_gate) Record.Archived = archived;
+        Touch();
+    }
+
+    /// <summary>Starts a turn, or queues the message when one is running.</summary>
+    public void Send(Prompt prompt)
+    {
+        lock (_gate)
+        {
+            if (_busy) _queue.Enqueue(prompt);
+            else { _busy = true; Status = ThreadStatus.Starting; _ = RunAsync(prompt); }
+        }
+        Touch();
+    }
+
+    public void ClearQueue()
+    {
+        lock (_gate) _queue.Clear();
+        Touch();
+    }
+
+    async Task RunAsync(Prompt prompt, bool retry = false)
+    {
+        var attempt = Interlocked.Increment(ref _attempt);
+        bool Superseded() => Volatile.Read(ref _attempt) != attempt;
+        await Task.Yield(); // Never run agent work inside the caller's lock.
+        try
+        {
+            string? handoff = null;
+            lock (_gate)
+            {
+                _prompt = prompt;
+                if (!retry) _stopping = false;
+                if (retry || Record.NativeProviderId != Record.ProviderId)
+                {
+                    Record.NativeSessionId = null;
+                    if (Record.Entries.Count > 0) handoff = Handoff();
+                }
+                if (!Record.Entries.Any(e => e.Kind == EntryKind.User) && Record.Title == "New thread") Record.Title = TitleFrom(prompt.Text);
+                if (retry) Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Notice, Text = Restarted });
+                else Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.User, Text = prompt.Text });
+            }
+            if (retry) await CloseSessionAsync();
+            Touch();
+
+            if (Record is { UseWorktree: true, WorktreePath: null })
+            {
+                var path = await _workspace.CreateWorktreeAsync(Record);
+                lock (_gate) Record.WorktreePath = path;
+            }
+            var (session, lostHistory) = await EnsureSessionAsync(handoff is not null);
+            if (Superseded()) return;
+            handoff ??= lostHistory;
+            bool stopped;
+            lock (_gate)
+            {
+                stopped = _stopping;
+                if (!stopped && Status == ThreadStatus.Starting) Status = ThreadStatus.Running;
+            }
+            if (stopped) { Finish(new TurnCompleted(TurnOutcome.Interrupted)); return; }
+            Touch();
+            await session.SendAsync(handoff is null ? prompt : prompt with { Text = handoff + prompt.Text });
+        }
+        catch (Exception e)
+        {
+            // The process can report a lost session and exit before the message is written.
+            // Its output may still be on the way, so allow for a retry to take over.
+            if (e is AgentException) await Task.Delay(250);
+            if (Superseded()) return;
+            await CloseSessionAsync();
+            Finish(new TurnCompleted(TurnOutcome.Failed, e.Message));
+        }
+    }
+
+    async Task<(IAgentSession Session, string? LostHistory)> EnsureSessionAsync(bool freshStart)
+    {
+        await _sessionLock.WaitAsync();
+        try
+        {
+            SessionOptions options;
+            string key;
+            string providerId;
+            lock (_gate)
+            {
+                providerId = Record.ProviderId;
+                options = new SessionOptions(WorkingDirectory, Record.Model, Record.Effort, Record.Mode, freshStart ? null : Record.NativeSessionId);
+                key = $"{providerId}|{options.WorkingDirectory}|{options.Model}|{options.Effort}|{options.Mode}";
+            }
+            if (_session is { } live && key == _sessionKey) return (live, null);
+
+            // Changed settings apply by reopening the same provider session.
+            if (_session is not null) { await _session.DisposeAsync(); _session = null; }
+            if (!Directory.Exists(options.WorkingDirectory)) throw new AgentException($"The folder {options.WorkingDirectory} no longer exists.");
+            var driver = _workspace.Catalog.Get(providerId);
+            string? lost = null;
+            var epoch = Interlocked.Increment(ref _epoch);
+            var opening = true;
+            var lostWhileOpening = false;
+            void Emit(AgentEvent e)
+            {
+                if (Volatile.Read(ref _epoch) != epoch) return;
+                // While opening, these are handled below: a dead process makes OpenAsync throw.
+                if (Volatile.Read(ref opening) && (e is SessionLost or SessionExited))
+                {
+                    Volatile.Write(ref lostWhileOpening, true);
+                    return;
+                }
+                Apply(e);
+            }
+            try
+            {
+                _session = await driver.OpenAsync(options, Emit);
+                Volatile.Write(ref opening, false);
+                if (Volatile.Read(ref lostWhileOpening))
+                {
+                    await _session.DisposeAsync();
+                    throw new AgentException("The agent process ended while it was starting.");
+                }
+            }
+            catch (AgentException) when (options.ResumeId is not null)
+            {
+                // The provider may have dropped the session. A fresh one gets the transcript instead.
+                epoch = Interlocked.Increment(ref _epoch);
+                _session = await driver.OpenAsync(options with { ResumeId = null }, Emit);
+                lock (_gate)
+                {
+                    lost = Handoff();
+                    Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Notice, Text = Restarted });
+                }
+            }
+            Volatile.Write(ref opening, false);
+            _sessionKey = key;
+            lock (_gate) Record.NativeProviderId = providerId;
+            return (_session, lost);
+        }
+        finally { _sessionLock.Release(); }
+    }
+
+    /// <summary>
+    /// The conversation so far, for when another session takes over. Leaves out the message being
+    /// sent, which follows it. Call under the lock.
+    /// </summary>
+    string Handoff()
+    {
+        const int limit = 60_000;
+        var end = Record.Entries.Count;
+        if (Record.Entries.FindLastIndex(e => e.Kind == EntryKind.User) is >= 0 and var last && Record.Entries[last].Text == _prompt?.Text
+            && !Record.Entries.Skip(last).Any(e => e.Kind == EntryKind.Assistant)) end = last;
+        var parts = Record.Entries.Take(end).Where(e => e.Kind is EntryKind.User or EntryKind.Assistant && e.Text.Length > 0)
+            .Select(e => $"{(e.Kind == EntryKind.User ? "User" : "Assistant")}:\n{e.Text}\n").ToList();
+        var kept = new List<string>();
+        var size = 0;
+        for (var i = parts.Count - 1; i >= 0 && size + parts[i].Length <= limit; i--) { kept.Insert(0, parts[i]); size += parts[i].Length; }
+        if (kept.Count == 0) return "";
+        var skipped = parts.Count - kept.Count;
+        return new StringBuilder("You are continuing a conversation that began in another coding agent. This is its transcript")
+            .Append(skipped > 0 ? $" ({skipped} older messages left out)" : "").Append(". The files on disk already include its changes.\n\n<transcript>\n")
+            .AppendJoin('\n', kept).Append("</transcript>\n\nThe user's new message:\n\n").ToString();
+    }
+
+    static string TitleFrom(string text)
+    {
+        var line = text.Trim().Split('\n')[0].Trim();
+        return line.Length == 0 ? "New thread" : line.Length <= 60 ? line : line[..57].TrimEnd() + "...";
+    }
+
+    public async Task StopAsync()
+    {
+        IAgentSession? session;
+        lock (_gate)
+        {
+            if (!_busy) return;
+            _stopping = true;
+            _queue.Clear();
+            session = Status == ThreadStatus.Starting ? null : _session;
+        }
+        Touch();
+        if (session is null) return; // RunAsync sees the flag once the session is open.
+        try
+        {
+            await session.InterruptAsync();
+            for (var i = 0; i < 40 && IsBusy; i++) await Task.Delay(250);
+        }
+        catch (AgentException) { }
+        if (!IsBusy) return;
+        await CloseSessionAsync(); // The agent ignored the request, so end its process.
+        Finish(new TurnCompleted(TurnOutcome.Interrupted));
+    }
+
+    public async Task AnswerAsync(string requestId, InputAnswer answer)
+    {
+        IAgentSession? session;
+        lock (_gate)
+        {
+            if (_requests.RemoveAll(r => r.Id == requestId) == 0) return;
+            session = _session;
+            if (_requests.Count == 0 && _busy) Status = ThreadStatus.Running;
+        }
+        Touch();
+        try { if (session is not null) await session.AnswerAsync(requestId, answer); }
+        catch (AgentException e) { Apply(new SessionExited(e.Message)); }
+    }
+
+    void Add(ThreadEntry entry)
+    {
+        Record.Entries.Add(entry);
+        _byId[entry.Id] = entry;
+    }
+
+    ThreadEntry GetOrAdd(string id, EntryKind kind)
+    {
+        // Provider item ids are unique only within one of its sessions.
+        var key = $"{Record.NativeSessionId}/{id}";
+        if (_byId.TryGetValue(key, out var entry)) return entry;
+        Add(entry = new ThreadEntry { Id = key, Kind = kind, Streaming = true });
+        return entry;
+    }
+
+    void Apply(AgentEvent e)
+    {
+        if (_disposed) return;
+        TurnCompleted? ended = null;
+        lock (_gate)
+        {
+            switch (e)
+            {
+                case SessionStarted s: Record.NativeSessionId = s.NativeSessionId; break;
+                case SessionLost when _busy && _prompt is not null:
+                    Interlocked.Increment(ref _epoch); // The old process is about to exit; that is not a failure.
+                    Status = ThreadStatus.Starting;
+                    _ = RunAsync(_prompt, retry: true);
+                    break;
+                case TurnStarted: _busy = true; Status = ThreadStatus.Running; break;
+                case TextDelta d: GetOrAdd(d.ItemId, EntryKind.Assistant).Text += d.Text; break;
+                case TextCompleted d when d.Text.Length > 0:
+                    var message = GetOrAdd(d.ItemId, EntryKind.Assistant);
+                    message.Text = d.Text;
+                    message.Streaming = false;
+                    break;
+                case ReasoningDelta d: GetOrAdd(d.ItemId, EntryKind.Reasoning).Text += d.Text; break;
+                case ToolUpdated t: Merge(t); break;
+                case ToolOutputDelta t when _byId.TryGetValue($"{Record.NativeSessionId}/{t.ItemId}", out var running) && running.Tool is { } tool:
+                    running.Tool = tool with { Output = Clip(tool.Output + t.Text) };
+                    break;
+                case PlanUpdated p:
+                    var lastUser = Record.Entries.FindLastIndex(x => x.Kind == EntryKind.User);
+                    var plan = Record.Entries.Skip(lastUser + 1).FirstOrDefault(x => x.Kind == EntryKind.Plan);
+                    if (plan is null) Add(plan = new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Plan });
+                    plan.Plan = p.Steps;
+                    break;
+                case InputRequested r: _requests.Add(r.Request); Status = ThreadStatus.NeedsInput; break;
+                case InputWithdrawn w:
+                    if (_requests.RemoveAll(r => r.Id == w.RequestId) > 0 && _requests.Count == 0 && _busy) Status = ThreadStatus.Running;
+                    break;
+                case UsageUpdated u: Record.Usage = u.Usage with { ContextWindow = u.Usage.ContextWindow ?? Record.Usage?.ContextWindow, CostUsd = u.Usage.CostUsd ?? Record.Usage?.CostUsd }; break;
+                case LimitsUpdated l: _workspace.ReportLimits(Record.ProviderId, l.Windows); break;
+                case ModelsUpdated m: _workspace.ReportModels(Record.ProviderId, m.Models); break;
+                case Notice n: Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Notice, Text = n.Text }); break;
+                case TurnCompleted done: ended = done; break;
+                case SessionExited exit:
+                    _session = null;
+                    _sessionKey = null;
+                    if (_busy) ended = new TurnCompleted(_stopping ? TurnOutcome.Interrupted : TurnOutcome.Failed, exit.Error);
+                    break;
+            }
+        }
+        if (ended is not null) Finish(ended);
+        else Touch();
+    }
+
+    void Merge(ToolUpdated t)
+    {
+        var entry = GetOrAdd(t.ItemId, EntryKind.Tool);
+        var current = entry.Tool ?? new ToolCall(t.ItemId, ToolKind.Other, "Tool");
+        entry.Tool = current with
+        {
+            Kind = t.Kind ?? current.Kind,
+            Title = t.Title is { Length: > 0 } ? t.Title : current.Title,
+            Detail = Relative(t.Detail) ?? current.Detail,
+            Output = t.Output is null ? current.Output : Clip(t.Output),
+            Diff = t.Diff is { Length: > 0 } ? t.Diff : current.Diff,
+            Status = t.Status ?? current.Status,
+        };
+        entry.Streaming = entry.Tool.Status == ToolStatus.Running;
+    }
+
+    string? Relative(string? path)
+    {
+        var root = WorkingDirectory + Path.DirectorySeparatorChar;
+        return path is not null && path.StartsWith(root, StringComparison.Ordinal) ? path[root.Length..] : path;
+    }
+
+    /// <summary>Keeps the end of long output, where results and errors usually are.</summary>
+    static string Clip(string text) => text.Length <= 40_000 ? text : "[earlier output removed]\n" + text[^38_000..];
+
+    /// <summary>Settles everything the turn left open, then starts the next queued message.</summary>
+    void Finish(TurnCompleted result)
+    {
+        Prompt? next;
+        lock (_gate)
+        {
+            if (!_busy) return;
+            foreach (var entry in Record.Entries.Where(e => e.Streaming))
+            {
+                entry.Streaming = false;
+                if (entry.Tool is { Status: ToolStatus.Running } tool)
+                    entry.Tool = tool with { Status = result.Outcome == TurnOutcome.Completed ? ToolStatus.Completed : ToolStatus.Cancelled };
+            }
+            _requests.Clear();
+            if (result.Outcome == TurnOutcome.Failed)
+                Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Error, Text = result.Error is { Length: > 0 } error ? error : "The turn failed." });
+            else if (result.Outcome == TurnOutcome.Interrupted)
+                Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Notice, Text = "Stopped." });
+            if (result.Outcome == TurnOutcome.Failed) _queue.Clear(); // Do not repeat a failure for each queued message.
+            _queue.TryDequeue(out next);
+            _busy = next is not null;
+            Status = next is not null ? ThreadStatus.Starting : result.Outcome == TurnOutcome.Failed ? ThreadStatus.Failed : ThreadStatus.Idle;
+        }
+        Touch();
+        TurnEnded?.Invoke(this, result.Outcome);
+        if (next is not null) _ = RunAsync(next);
+    }
+
+    void Touch()
+    {
+        LastActivity = DateTimeOffset.Now;
+        lock (_gate)
+        {
+            Record.UpdatedAt = LastActivity;
+            if (!_saveScheduled && !_disposed)
+            {
+                _saveScheduled = true;
+                _ = SaveSoonAsync();
+            }
+        }
+        Changed?.Invoke(this);
+    }
+
+    async Task SaveSoonAsync()
+    {
+        await Task.Delay(700);
+        if (!_disposed) Save();
+    }
+
+    void Save()
+    {
+        lock (_saveGate) // One writer at a time keeps the newest version last.
+        {
+            string json;
+            lock (_gate)
+            {
+                _saveScheduled = false;
+                json = AppStore.SerializeThread(Record);
+            }
+            try { _workspace.Store.SaveThread(Record.Id, json); }
+            catch (IOException e) { System.Diagnostics.Trace.TraceError($"Could not save a thread: {e.Message}"); }
+        }
+    }
+
+    /// <summary>Ends the agent process. The next message resumes the same provider session.</summary>
+    public async Task CloseSessionAsync()
+    {
+        await _sessionLock.WaitAsync();
+        try
+        {
+            Interlocked.Increment(ref _epoch); // Late events from the old session no longer apply.
+            if (_session is { } session) await session.DisposeAsync();
+            _session = null;
+            _sessionKey = null;
+        }
+        finally { _sessionLock.Release(); }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        await CloseSessionAsync();
+        Save();
+    }
+
+    /// <summary>Like dispose, but leaves no file behind.</summary>
+    internal async Task DiscardAsync()
+    {
+        _disposed = true;
+        await CloseSessionAsync();
+        lock (_saveGate) _workspace.Store.DeleteThread(Record.Id);
+    }
+}

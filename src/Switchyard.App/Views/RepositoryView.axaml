@@ -1,0 +1,169 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Switchyard.App.ViewModels" xmlns:c="using:Switchyard.App.Controls" xmlns:git="using:Switchyard.Core.Git"
+             x:Class="Switchyard.App.Views.RepositoryView" x:DataType="vm:RepositoryViewModel" x:Name="Root">
+  <Border BorderBrush="{DynamicResource Line}" BorderThickness="1,0,0,0" Background="{DynamicResource Ground}">
+    <TabControl SelectedIndex="{Binding Tab}">
+      <TabItem Header="{Binding ChangesLabel}">
+        <Panel>
+          <StackPanel Margin="20" Spacing="12" IsVisible="{Binding !IsRepository}">
+            <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="20" Text="This folder is not a git repository yet. With git you can review changes, use worktrees and open pull requests." />
+            <Button Content="Create repository" Command="{Binding InitializeCommand}" />
+          </StackPanel>
+          <Grid RowDefinitions="Auto,Auto,*,Auto" IsVisible="{Binding IsRepository}">
+            <TextBlock Text="No uncommitted changes" Classes="faint" Margin="20,16" IsVisible="{Binding !HasChanges}" />
+            <ListBox Grid.Row="1" ItemsSource="{Binding Files}" SelectedItem="{Binding SelectedFile}" MaxHeight="280" Background="Transparent" IsVisible="{Binding HasChanges}" Margin="6,6,6,0">
+              <ListBox.Styles><Style Selector="ListBoxItem"><Setter Property="Padding" Value="8,3" /><Setter Property="CornerRadius" Value="6" /></Style></ListBox.Styles>
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:FileViewModel">
+                  <Grid ColumnDefinitions="Auto,16,Auto,*,Auto" ToolTip.Tip="{Binding Change.Path}">
+                    <CheckBox IsChecked="{Binding Included}" MinWidth="0" Margin="0,0,6,0" AutomationProperties.Name="Include in commit" />
+                    <TextBlock Grid.Column="1" Text="{Binding Letter}" Classes="mono faint" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center" MaxWidth="190" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="3" Text="{Binding Folder}" Classes="faint" FontSize="11" Margin="8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <TextBlock Classes="mono" FontSize="11" Foreground="{DynamicResource Go}" Text="{Binding Change.Added, StringFormat='+{0}'}" />
+                      <TextBlock Classes="mono" FontSize="11" Foreground="{DynamicResource Halt}" Text="{Binding Change.Removed, StringFormat='−{0}'}" />
+                    </StackPanel>
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <Border Grid.Row="2" Background="{DynamicResource Sunken}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1" Margin="0,8,0,0" IsVisible="{Binding Diff, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <ScrollViewer HorizontalScrollBarVisibility="Auto" Padding="0,8">
+                <c:DiffView Text="{Binding Diff}" FontFamily="{StaticResource Mono}" Added="{DynamicResource AddedWash}" Removed="{DynamicResource RemovedWash}" Muted="{DynamicResource InkFaint}" />
+              </ScrollViewer>
+            </Border>
+            <StackPanel Grid.Row="3" Margin="14,12" Spacing="8">
+              <TextBox Text="{Binding CommitMessage}" PlaceholderText="Commit message" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="120" IsVisible="{Binding HasChanges}" />
+              <WrapPanel ItemSpacing="8" LineSpacing="8" IsEnabled="{Binding !Working}">
+                <Button Classes="primary" Content="Commit" Command="{Binding CommitCommand}" IsVisible="{Binding HasChanges}" />
+                <Button Content="Commit and push" Command="{Binding CommitAndPushCommand}">
+                  <Button.IsVisible><MultiBinding Converter="{x:Static BoolConverters.And}"><Binding Path="HasChanges" /><Binding Path="Status.HasRemote" FallbackValue="False" /></MultiBinding></Button.IsVisible>
+                </Button>
+                <Button Content="Push" Command="{Binding PushCommand}" IsVisible="{Binding CanPush}" />
+                <Button Content="Pull" Command="{Binding PullCommand}" IsVisible="{Binding CanPull}" />
+                <Button Classes="quiet" Content="Refresh" Command="{Binding RefreshCommand}" />
+              </WrapPanel>
+            </StackPanel>
+          </Grid>
+        </Panel>
+      </TabItem>
+
+      <TabItem Header="Pull request">
+        <ScrollViewer>
+          <StackPanel Margin="18,16" Spacing="16">
+            <TextBlock Text="{Binding GitHubProblem}" Classes="soft" TextWrapping="Wrap" LineHeight="20" IsVisible="{Binding GitHubProblem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+            <TextBlock Text="Looking for this branch's pull request…" Classes="faint" IsVisible="{Binding LoadingPullRequest}" />
+
+            <ContentControl Content="{Binding PullRequest}" IsVisible="{Binding PullRequest, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <ContentControl.ContentTemplate>
+                <DataTemplate x:DataType="vm:PullRequestViewModel">
+                  <StackPanel Spacing="14">
+                    <StackPanel Spacing="6">
+                      <StackPanel Orientation="Horizontal" Spacing="7">
+                        <Ellipse Classes="lamp" Classes.go="{Binding IsReady}" Classes.merged="{Binding IsMerged}" Classes.halt="{Binding IsClosed}" />
+                        <TextBlock Classes="soft"><Run Text="{Binding State, Mode=OneWay}" /><Run Text=" " /><Run Text="{Binding Number, Mode=OneWay}" /></TextBlock>
+                        <TextBlock Text="{Binding Review}" Classes="faint" VerticalAlignment="Center" />
+                      </StackPanel>
+                      <TextBlock Text="{Binding Pr.Title}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
+                      <TextBlock Text="{Binding Branches}" Classes="mono faint" TextWrapping="Wrap" />
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Classes="mono" Foreground="{DynamicResource Go}" Text="{Binding Pr.Additions, StringFormat='+{0}'}" />
+                        <TextBlock Classes="mono" Foreground="{DynamicResource Halt}" Text="{Binding Pr.Deletions, StringFormat='−{0}'}" />
+                      </StackPanel>
+                    </StackPanel>
+                    <TextBlock Text="This branch conflicts with its base branch." Foreground="{DynamicResource Halt}" IsVisible="{Binding HasConflict}" />
+                    <WrapPanel ItemSpacing="8" LineSpacing="8">
+                      <Button Content="Open on GitHub" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).OpenPullRequestCommand}" CommandParameter="{Binding}" />
+                      <Button Content="Mark ready" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).MarkReadyCommand}">
+                        <Button.IsVisible><MultiBinding Converter="{x:Static BoolConverters.And}"><Binding Path="Pr.IsOpen" /><Binding Path="Pr.IsDraft" /></MultiBinding></Button.IsVisible>
+                      </Button>
+                      <Button Content="Merge…" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).AskMergeCommand}" IsVisible="{Binding CanMerge}" />
+                    </WrapPanel>
+                    <Border Classes="card" Padding="12" IsVisible="{Binding #Root.((vm:RepositoryViewModel)DataContext).ConfirmingMerge}">
+                      <StackPanel Spacing="10">
+                        <TextBlock TextWrapping="Wrap"><Run Text="Merge into " /><Run Text="{Binding Pr.BaseBranch, Mode=OneWay}" FontWeight="SemiBold" /><Run Text=" on GitHub?" /></TextBlock>
+                        <WrapPanel ItemSpacing="8" LineSpacing="8">
+                          <Button Classes="primary" Content="Squash" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).MergeCommand}" CommandParameter="squash" />
+                          <Button Content="Merge commit" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).MergeCommand}" CommandParameter="merge" />
+                          <Button Content="Rebase" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).MergeCommand}" CommandParameter="rebase" />
+                          <Button Classes="quiet" Content="Cancel" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).CancelMergeCommand}" />
+                        </WrapPanel>
+                      </StackPanel>
+                    </Border>
+
+                    <StackPanel Spacing="4">
+                      <DockPanel Margin="0,0,0,2">
+                        <Button DockPanel.Dock="Right" Classes="small" Content="Ask agent to fix" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).FixChecksCommand}" IsVisible="{Binding ChecksFailed}" />
+                        <TextBlock Text="{Binding ChecksLabel}" Classes="title" VerticalAlignment="Center" />
+                      </DockPanel>
+                      <ItemsControl ItemsSource="{Binding Checks}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:CheckViewModel">
+                            <Button Classes="row" Padding="6,4" MinHeight="26" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).OpenCheckCommand}" CommandParameter="{Binding}">
+                              <StackPanel Orientation="Horizontal" Spacing="9">
+                                <Ellipse Classes="lamp" Classes.go="{Binding Passed}" Classes.halt="{Binding Failed}" Classes.caution="{Binding Pending}" />
+                                <TextBlock Text="{Binding Check.Name}" TextTrimming="CharacterEllipsis" MaxWidth="290" />
+                              </StackPanel>
+                            </Button>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+
+                    <StackPanel Spacing="8" IsVisible="{Binding HasComments}">
+                      <DockPanel>
+                        <Button DockPanel.Dock="Right" Classes="small" Content="Ask agent to address" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).AddressReviewCommand}" IsVisible="{Binding Pr.IsOpen}" />
+                        <TextBlock Text="Conversation" Classes="title" VerticalAlignment="Center" />
+                      </DockPanel>
+                      <ItemsControl ItemsSource="{Binding Pr.Comments}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="git:PullRequestComment">
+                            <Border Classes="card" Padding="12,10" Margin="0,0,0,8">
+                              <StackPanel Spacing="6">
+                                <StackPanel Orientation="Horizontal" Spacing="8"><TextBlock Text="{Binding Author}" Classes="title" /><TextBlock Text="{Binding State}" Classes="faint" /></StackPanel>
+                                <c:MarkdownView Text="{Binding Body}" />
+                              </StackPanel>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                  </StackPanel>
+                </DataTemplate>
+              </ContentControl.ContentTemplate>
+            </ContentControl>
+
+            <StackPanel Spacing="8" IsVisible="{Binding CanCreatePullRequest}" IsEnabled="{Binding !Working}">
+              <TextBlock Text="Open a pull request" Classes="title" />
+              <TextBox Text="{Binding NewTitle}" PlaceholderText="Title" />
+              <TextBox Text="{Binding NewBody}" PlaceholderText="Description" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="90" MaxHeight="240" />
+              <CheckBox Content="Draft" IsChecked="{Binding NewDraft}" />
+              <Button Classes="primary" Content="Push and create" Command="{Binding CreatePullRequestCommand}" />
+            </StackPanel>
+
+            <StackPanel Spacing="6" IsVisible="{Binding OpenPullRequests.Count}">
+              <TextBlock Text="Other open pull requests" Classes="title" />
+              <ItemsControl ItemsSource="{Binding OpenPullRequests}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:PullRequestViewModel">
+                    <Grid ColumnDefinitions="*,Auto" Margin="0,2">
+                      <Button Classes="row" Padding="6,5" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).OpenPullRequestCommand}" CommandParameter="{Binding}" ToolTip.Tip="{Binding Branches}">
+                        <Grid ColumnDefinitions="Auto,*">
+                          <Ellipse Classes="lamp" Classes.go="{Binding ChecksPassed}" Classes.halt="{Binding ChecksFailed}" Classes.caution="{Binding ChecksPending}" Margin="0,0,9,0" />
+                          <TextBlock Grid.Column="1" TextTrimming="CharacterEllipsis"><Run Text="{Binding Number, Mode=OneWay}" /><Run Text=" " /><Run Text="{Binding Pr.Title, Mode=OneWay}" /></TextBlock>
+                        </Grid>
+                      </Button>
+                      <Button Grid.Column="1" Classes="small" Content="Start thread" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).StartThreadCommand}" CommandParameter="{Binding}" ToolTip.Tip="Check it out in its own worktree" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+    </TabControl>
+  </Border>
+</UserControl>

@@ -1,0 +1,80 @@
+namespace Switchyard.Core.Providers;
+
+public abstract record AgentEvent;
+
+public sealed record SessionStarted(string NativeSessionId) : AgentEvent;
+/// <summary>The provider no longer has the session being resumed, so the prompt was not handled.</summary>
+public sealed record SessionLost : AgentEvent;
+public sealed record TurnStarted : AgentEvent;
+public sealed record TextDelta(string ItemId, string Text) : AgentEvent;
+/// <summary>The authoritative full text of an item; replaces any streamed deltas.</summary>
+public sealed record TextCompleted(string ItemId, string Text) : AgentEvent;
+public sealed record ReasoningDelta(string ItemId, string Text) : AgentEvent;
+/// <summary>Adds a tool call or merges into it: null fields keep their earlier value.</summary>
+public sealed record ToolUpdated(string ItemId, ToolKind? Kind = null, string? Title = null, string? Detail = null,
+    string? Output = null, string? Diff = null, ToolStatus? Status = null) : AgentEvent;
+public sealed record ToolOutputDelta(string ItemId, string Text) : AgentEvent;
+public sealed record PlanUpdated(IReadOnlyList<PlanStep> Steps) : AgentEvent;
+public sealed record InputRequested(InputRequest Request) : AgentEvent;
+public sealed record InputWithdrawn(string RequestId) : AgentEvent;
+public sealed record UsageUpdated(TokenUsage Usage) : AgentEvent;
+public sealed record LimitsUpdated(IReadOnlyList<UsageWindow> Windows) : AgentEvent;
+public sealed record ModelsUpdated(IReadOnlyList<ModelOption> Models) : AgentEvent;
+public sealed record Notice(string Text) : AgentEvent;
+public sealed record TurnCompleted(TurnOutcome Outcome, string? Error = null) : AgentEvent;
+public sealed record SessionExited(string? Error) : AgentEvent;
+
+public enum TurnOutcome { Completed, Interrupted, Failed }
+
+public enum ChoiceKind { Allow, AllowAlways, Deny }
+
+public sealed record InputChoice(string Id, string Label, ChoiceKind Kind);
+
+public sealed record QuestionOption(string Label, string? Description);
+
+public sealed record Question(string Id, string Header, string Text, IReadOnlyList<QuestionOption> Options, bool MultiSelect);
+
+/// <summary>The agent is waiting on the user: either an approval (Choices) or questions (Questions).</summary>
+public sealed record InputRequest(string Id, string Title, string? Detail, string? Diff,
+    IReadOnlyList<InputChoice> Choices, IReadOnlyList<Question> Questions);
+
+/// <summary>ChoiceId answers an approval; Answers (question id to text) answers questions; neither declines.</summary>
+public sealed record InputAnswer(string? ChoiceId = null, IReadOnlyDictionary<string, string>? Answers = null);
+
+public sealed record Prompt(string Text, IReadOnlyList<string> ImagePaths);
+
+public sealed record SessionOptions(string WorkingDirectory, string? Model, string? Effort, PermissionMode Mode, string? ResumeId);
+
+public interface IAgentSession : IAsyncDisposable
+{
+    /// <summary>Starts a turn. Progress and the end of the turn arrive as events.</summary>
+    Task SendAsync(Prompt prompt);
+    Task InterruptAsync();
+    Task AnswerAsync(string requestId, InputAnswer answer);
+}
+
+public enum AuthState { Unknown, SignedIn, SignedOut }
+
+public sealed record ProviderStatus(bool Installed, string? ExecutablePath = null, string? Version = null,
+    AuthState Auth = AuthState.Unknown, string? Account = null, string? Problem = null, IReadOnlyList<ModelOption>? Models = null);
+
+public sealed record DriverInfo(string Id, string Name, string Subscription, string Color)
+{
+    /// <summary>Shell command that starts the vendor's own sign-in. Switchyard never handles credentials.</summary>
+    public string? LoginCommand { get; init; }
+    public string? InstallHint { get; init; }
+    public string? DocsUrl { get; init; }
+    public IReadOnlyList<ModelOption> FallbackModels { get; init; } = [];
+}
+
+public interface IAgentDriver
+{
+    DriverInfo Info { get; }
+
+    /// <summary>Passive check: must not open a session, run hooks or start a login.</summary>
+    Task<ProviderStatus> ProbeAsync(CancellationToken ct = default);
+
+    Task<IAgentSession> OpenAsync(SessionOptions options, Action<AgentEvent> emit, CancellationToken ct = default);
+}
+
+public class AgentException(string message) : Exception(message);

@@ -1,0 +1,55 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Switchyard.Core;
+
+/// <summary>Plain JSON files, one per thread. Writes are atomic, and unreadable files are kept aside.</summary>
+public sealed class AppStore
+{
+    static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = false,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public AppStore(string? home = null)
+    {
+        Home = home ?? Environment.GetEnvironmentVariable("SWITCHYARD_HOME")
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Switchyard");
+        Directory.CreateDirectory(Path.Combine(Home, "threads"));
+    }
+
+    public string Home { get; }
+    string ThreadPath(string id) => Path.Combine(Home, "threads", id + ".json");
+
+    public AppSettings LoadSettings() => Load<AppSettings>(Path.Combine(Home, "settings.json")) ?? new();
+    public void SaveSettings(AppSettings settings) { lock (settings.Gate) Save(Path.Combine(Home, "settings.json"), settings); }
+    public List<Project> LoadProjects() => Load<List<Project>>(Path.Combine(Home, "projects.json")) ?? [];
+    public void SaveProjects(List<Project> projects) => Save(Path.Combine(Home, "projects.json"), projects);
+    public IEnumerable<ThreadRecord> LoadThreads() => Directory.GetFiles(Path.Combine(Home, "threads"), "*.json").Select(Load<ThreadRecord>).OfType<ThreadRecord>();
+    public void DeleteThread(string id) => File.Delete(ThreadPath(id));
+
+    public static string SerializeThread(ThreadRecord thread) => JsonSerializer.Serialize(thread, Json);
+    public void SaveThread(string id, string json) => Write(ThreadPath(id), json);
+
+    static T? Load<T>(string path) where T : class
+    {
+        if (!File.Exists(path)) return null;
+        try { return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json); }
+        catch (JsonException)
+        {
+            File.Move(path, $"{path}.unreadable", overwrite: true);
+            return null;
+        }
+    }
+
+    static void Save<T>(string path, T value) => Write(path, JsonSerializer.Serialize(value, Json));
+
+    static void Write(string path, string json)
+    {
+        var temporary = $"{path}.{Guid.NewGuid():n}.tmp";
+        File.WriteAllText(temporary, json);
+        File.Move(temporary, path, overwrite: true);
+    }
+}

@@ -1,0 +1,297 @@
+using System.Collections.Concurrent;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Switchyard.Core.Providers;
+
+public sealed record AcpLaunch(IReadOnlyList<string> Commands, IReadOnlyList<string> Arguments, string? AuthMethod, IReadOnlyList<string> ApiKeyVariables);
+
+/// <summary>
+/// Drives any agent that speaks the Agent Client Protocol. It follows the specification and holds
+/// no per-vendor branches: vendors differ only in their launch line and sign-in method.
+/// </summary>
+public sealed class AcpDriver(DriverInfo info, AcpLaunch launch, AppSettings settings) : CliDriver(settings)
+{
+    public override DriverInfo Info => info;
+    protected override IReadOnlyList<string> Commands => launch.Commands;
+    protected override IReadOnlyList<string> ApiKeyVariables => launch.ApiKeyVariables;
+
+    public override async Task<IAgentSession> OpenAsync(SessionOptions options, Action<AgentEvent> emit, CancellationToken ct = default)
+    {
+        var env = await EnvironmentAsync();
+        var process = AgentProcess.Create(Require(env), launch.Arguments, options.WorkingDirectory, env);
+        var session = new AcpSession(process, options, info, launch.AuthMethod, emit);
+        try
+        {
+            await session.StartAsync(ct);
+            return session;
+        }
+        catch
+        {
+            await session.DisposeAsync();
+            throw;
+        }
+    }
+
+    internal static string ImageType(string path) => MimeType(path);
+}
+
+sealed partial class AcpSession : IAgentSession
+{
+    const int AuthRequired = -32000;
+
+    readonly AgentProcess _process;
+    readonly JsonRpcPeer _peer;
+    readonly SessionOptions _options;
+    readonly DriverInfo _info;
+    readonly string? _authMethod;
+    readonly Action<AgentEvent> _emit;
+    readonly ConcurrentDictionary<string, JsonNode> _permissions = new();
+    string _sessionId = "";
+    bool _images;
+    volatile bool _replaying;
+    int _segment;
+    char _lastChunk;
+
+    public AcpSession(AgentProcess process, SessionOptions options, DriverInfo info, string? authMethod, Action<AgentEvent> emit)
+    {
+        _process = process;
+        _peer = new JsonRpcPeer(process, versioned: true);
+        _options = options;
+        _info = info;
+        _authMethod = authMethod;
+        _emit = emit;
+        _peer.OnNotification = (method, p) => { if (method == "session/update" && !_replaying) OnUpdate(p.Obj("update") ?? []); };
+        _peer.OnRequest = OnRequest;
+        _peer.OnExit = reason => emit(new SessionExited(reason));
+        process.OnPlainText = line => { if (Url().Match(line) is { Success: true } url) emit(new Notice($"{info.Name} printed a link: {url.Value}")); };
+    }
+
+    [GeneratedRegex(@"https://\S+")]
+    private static partial Regex Url();
+
+    public async Task StartAsync(CancellationToken ct)
+    {
+        _process.Start();
+        var hello = await _peer.RequestAsync("initialize", new JsonObject
+        {
+            ["protocolVersion"] = 1,
+            ["clientCapabilities"] = new JsonObject { ["fs"] = new JsonObject { ["readTextFile"] = false, ["writeTextFile"] = false }, ["terminal"] = false },
+            ["clientInfo"] = new JsonObject { ["name"] = "switchyard", ["title"] = "Switchyard", ["version"] = "0.1.0" },
+        }, TimeSpan.FromSeconds(45), ct);
+        var capabilities = hello.Obj("agentCapabilities");
+        _images = capabilities.Obj("promptCapabilities").Flag("image");
+
+        // Our vendors' methods reuse the login already stored by their CLI.
+        if (_authMethod is not null && hello.Items("authMethods").Any(m => m.Str("id") == _authMethod))
+        {
+            try { await _peer.RequestAsync("authenticate", new JsonObject { ["methodId"] = _authMethod }, TimeSpan.FromMinutes(3), ct); }
+            catch (RpcException e) { throw SignInNeeded(e.Message); }
+        }
+
+        JsonNode? session;
+        try { session = await OpenSessionAsync(capabilities, ct); }
+        catch (RpcException e) when (e.Code == AuthRequired) { throw SignInNeeded(e.Message); }
+        _emit(new SessionStarted(_sessionId));
+        await ConfigureAsync(session, ct);
+    }
+
+    AgentException SignInNeeded(string reason) =>
+        new($"{_info.Name} needs you to sign in{(_info.LoginCommand is null ? "" : $". Run `{_info.LoginCommand}` in a terminal")}. ({reason})");
+
+    async Task<JsonNode?> OpenSessionAsync(JsonObject? capabilities, CancellationToken ct)
+    {
+        var parameters = new JsonObject { ["cwd"] = _options.WorkingDirectory, ["mcpServers"] = new JsonArray() };
+        if (_options.ResumeId is { } id)
+        {
+            var method = capabilities.Obj("sessionCapabilities")?.ContainsKey("resume") == true ? "session/resume"
+                : capabilities.Flag("loadSession") ? "session/load"
+                : throw new AgentException($"{_info.Name} cannot resume sessions.");
+            parameters["sessionId"] = _sessionId = id;
+            _replaying = true; // session/load sends the whole history again.
+            try { return await _peer.RequestAsync(method, parameters, TimeSpan.FromMinutes(2), ct); }
+            finally { _replaying = false; }
+        }
+        var result = await _peer.RequestAsync("session/new", parameters, TimeSpan.FromMinutes(2), ct);
+        _sessionId = result.Str("sessionId") ?? throw new AgentException($"{_info.Name} did not return a session id.");
+        return result;
+    }
+
+    /// <summary>Applies the model, effort and mode, using only what this agent says it offers.</summary>
+    async Task ConfigureAsync(JsonNode? session, CancellationToken ct)
+    {
+        var options = session.Items("configOptions").ToList();
+        JsonObject? Category(string category) => options.FirstOrDefault(o => o.Str("category") == category);
+        static IEnumerable<JsonObject> Values(JsonObject? option) => option.Items("options").SelectMany(o => o.ContainsKey("options") ? o.Items("options") : [o]);
+
+        var effort = Category("thought_level");
+        var efforts = Values(effort).Select(v => v.Str("value")).OfType<string>().ToList();
+        var model = Category("model");
+        var models = Values(model).Select(v => new ModelOption(v.Str("value") ?? "", v.Str("name") ?? "", efforts, v.Str("description"))).ToList();
+        if (models.Count == 0)
+            models = session.Obj("models").Items("availableModels").Select(m => new ModelOption(m.Str("modelId") ?? "", m.Str("name") ?? "", efforts, m.Str("description"))).ToList();
+        if (models.Count > 0) _emit(new ModelsUpdated(models));
+
+        if (_options.Model is { Length: > 0 } wanted and not "default" && models.Any(m => m.Id == wanted))
+        {
+            if (model is not null) await SetOptionAsync(model, wanted, ct);
+            else await _peer.RequestAsync("session/set_model", new JsonObject { ["sessionId"] = _sessionId, ["modelId"] = wanted }, TimeSpan.FromSeconds(30), ct);
+        }
+        if (_options.Effort is { Length: > 0 } level && efforts.Contains(level)) await SetOptionAsync(effort!, level, ct);
+
+        if (_options.Mode != PermissionMode.Plan) return;
+        static bool IsPlan(string? id) => id is not null && (id.Equals("plan", StringComparison.OrdinalIgnoreCase) || id.EndsWith("#plan", StringComparison.OrdinalIgnoreCase));
+        var modeOption = Category("mode");
+        if (Values(modeOption).Select(v => v.Str("value")).FirstOrDefault(IsPlan) is { } value) await SetOptionAsync(modeOption!, value, ct);
+        else if (session.Obj("modes").Items("availableModes").Select(m => m.Str("id")).FirstOrDefault(IsPlan) is { } mode)
+            await _peer.RequestAsync("session/set_mode", new JsonObject { ["sessionId"] = _sessionId, ["modeId"] = mode }, TimeSpan.FromSeconds(30), ct);
+        else throw new AgentException($"{_info.Name} does not offer a plan mode. Choose another permission mode.");
+    }
+
+    Task SetOptionAsync(JsonObject option, string value, CancellationToken ct) => _peer.RequestAsync("session/set_config_option",
+        new JsonObject { ["sessionId"] = _sessionId, ["configId"] = option.Str("id"), ["value"] = value }, TimeSpan.FromSeconds(30), ct);
+
+    public Task SendAsync(Prompt prompt)
+    {
+        var content = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = prompt.Text } };
+        foreach (var image in prompt.ImagePaths)
+            content.Add(_images
+                ? new JsonObject { ["type"] = "image", ["mimeType"] = AcpDriver.ImageType(image), ["data"] = Convert.ToBase64String(File.ReadAllBytes(image)) }
+                : new JsonObject { ["type"] = "text", ["text"] = $"Attached image: {image}" });
+        _segment++;
+        _ = RunTurnAsync(content);
+        return Task.CompletedTask;
+    }
+
+    async Task RunTurnAsync(JsonArray content)
+    {
+        try
+        {
+            // The response to session/prompt is the end of the turn.
+            var result = await _peer.RequestAsync("session/prompt", new JsonObject { ["sessionId"] = _sessionId, ["prompt"] = content });
+            _emit(result.Str("stopReason") switch
+            {
+                "cancelled" => new TurnCompleted(TurnOutcome.Interrupted),
+                "refusal" => new TurnCompleted(TurnOutcome.Failed, "The agent refused to continue."),
+                "max_tokens" => new TurnCompleted(TurnOutcome.Failed, "The agent reached its output limit."),
+                "max_turn_requests" => new TurnCompleted(TurnOutcome.Failed, "The agent reached its step limit for one turn."),
+                _ => new TurnCompleted(TurnOutcome.Completed),
+            });
+        }
+        catch (RpcException e) { _emit(new TurnCompleted(TurnOutcome.Failed, e.Message)); }
+        catch (AgentException) { /* The process ended, and SessionExited reports it. */ }
+    }
+
+    public async Task InterruptAsync()
+    {
+        await _peer.NotifyAsync("session/cancel", new JsonObject { ["sessionId"] = _sessionId });
+        foreach (var id in _permissions.Keys)
+        {
+            await AnswerAsync(id, new InputAnswer()); // The specification requires "cancelled" for these.
+            _emit(new InputWithdrawn(id));
+        }
+    }
+
+    public Task AnswerAsync(string requestId, InputAnswer answer)
+    {
+        if (!_permissions.TryRemove(requestId, out var id)) return Task.CompletedTask;
+        return _peer.ReplyAsync(id, new JsonObject
+        {
+            ["outcome"] = answer.ChoiceId is { } choice
+                ? new JsonObject { ["outcome"] = "selected", ["optionId"] = choice }
+                : new JsonObject { ["outcome"] = "cancelled" },
+        });
+    }
+
+    void OnRequest(string method, JsonObject p, JsonNode id)
+    {
+        if (method != "session/request_permission")
+        {
+            _ = _peer.ReplyErrorAsync(id, -32601, "Method not found");
+            return;
+        }
+        var call = p.Obj("toolCall") ?? [];
+        var options = p.Items("options").Select(o => new InputChoice(o.Str("optionId") ?? "", o.Str("name") ?? "", o.Str("kind") switch
+        {
+            "allow_once" => ChoiceKind.Allow,
+            "allow_always" => ChoiceKind.AllowAlways,
+            _ => ChoiceKind.Deny,
+        })).ToList();
+
+        // ACP has no permission levels, so the client answers for the user in the modes that allow it.
+        var automatic = _options.Mode == PermissionMode.FullAccess || (_options.Mode == PermissionMode.AutoEdit && call.Str("kind") == "edit" && InsideWorkspace(call));
+        if (automatic && options.FirstOrDefault(o => o.Kind == ChoiceKind.Allow) is { } allow)
+        {
+            _ = _peer.ReplyAsync(id, new JsonObject { ["outcome"] = new JsonObject { ["outcome"] = "selected", ["optionId"] = allow.Id } });
+            return;
+        }
+        var key = id.ToJsonString();
+        _permissions[key] = id;
+        var tool = Tool(call);
+        _emit(new InputRequested(new InputRequest(key, tool.Title ?? "The agent asks for permission", tool.Detail, tool.Diff, options, [])));
+    }
+
+    bool InsideWorkspace(JsonObject call)
+    {
+        var paths = call.Items("locations").Concat(call.Items("content").Where(c => c.Str("type") == "diff")).Select(l => l.Str("path")).OfType<string>().ToList();
+        var root = Path.GetFullPath(_options.WorkingDirectory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        return paths.Count > 0 && paths.All(p => Path.GetFullPath(p, root).StartsWith(root, StringComparison.Ordinal));
+    }
+
+    void OnUpdate(JsonObject update)
+    {
+        var kind = update.Str("sessionUpdate");
+        switch (kind)
+        {
+            case "agent_message_chunk" or "agent_thought_chunk":
+                // Chunks carry no required id, so a run of the same kind is one message.
+                if (_lastChunk != kind[6]) { _segment++; _lastChunk = kind[6]; }
+                var text = update.Obj("content").Str("text") ?? "";
+                _emit(kind == "agent_message_chunk" ? new TextDelta($"{_sessionId}:{_segment}:m", text) : new ReasoningDelta($"{_sessionId}:{_segment}:t", text));
+                break;
+            case "tool_call" or "tool_call_update":
+                if (kind == "tool_call") _lastChunk = default;
+                _emit(Tool(update));
+                break;
+            case "plan":
+                _emit(new PlanUpdated(update.Items("entries").Select(e => new PlanStep(e.Str("content") ?? "",
+                    e.Str("status") switch { "completed" => StepStatus.Completed, "in_progress" => StepStatus.InProgress, _ => StepStatus.Pending })).ToList()));
+                break;
+            case "usage_update":
+                _emit(new UsageUpdated(new TokenUsage(update.Long("used") ?? 0, update.Long("size"))));
+                break;
+        }
+    }
+
+    static ToolUpdated Tool(JsonObject call)
+    {
+        var content = call.Items("content").ToList();
+        var diffs = content.Where(c => c.Str("type") == "diff").Select(c => TextDiff.FromReplacement(c.Str("oldText") ?? "", c.Str("newText") ?? "")).ToList();
+        var output = content.Where(c => c.Str("type") == "content").Select(c => c.Obj("content").Str("text")).OfType<string>().ToList();
+        var input = call.Obj("rawInput");
+        return new ToolUpdated(call.Str("toolCallId") ?? "",
+            call.Str("kind") switch
+            {
+                "read" => ToolKind.Read,
+                "edit" or "delete" or "move" => ToolKind.Edit,
+                "execute" => ToolKind.Execute,
+                "search" => ToolKind.Search,
+                "fetch" => ToolKind.Fetch,
+                null => null,
+                _ => ToolKind.Other,
+            },
+            call.Str("title"),
+            input.Str("command") ?? call.Items("locations").Select(l => l.Str("path")).FirstOrDefault(),
+            output.Count > 0 ? string.Join('\n', output) : null,
+            diffs.Count > 0 ? string.Join('\n', diffs) : null,
+            call.Str("status") switch
+            {
+                "completed" => ToolStatus.Completed,
+                "failed" => ToolStatus.Failed,
+                "pending" or "in_progress" => ToolStatus.Running,
+                _ => null,
+            });
+    }
+
+    public ValueTask DisposeAsync() => _peer.DisposeAsync();
+}

@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Switchyard.App/Switchyard.App.csproj" />
+    <Project Path="src/Switchyard.Core/Switchyard.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Switchyard.FakeAgent/Switchyard.FakeAgent.csproj" />
+    <Project Path="tests/Switchyard.Tests/Switchyard.Tests.csproj" />
+    <Project Path="tests/Switchyard.UiCheck/Switchyard.UiCheck.csproj" />
+  </Folder>
+</Solution>

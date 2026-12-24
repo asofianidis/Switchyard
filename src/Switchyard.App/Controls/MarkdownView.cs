@@ -1,0 +1,220 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Documents;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Markdig;
+using Markdig.Extensions.Tables;
+using Markdig.Extensions.TaskLists;
+using Markdig.Syntax;
+using Markdig.Syntax.Inlines;
+using Inline = Avalonia.Controls.Documents.Inline;
+using MdInline = Markdig.Syntax.Inlines.Inline;
+
+namespace Switchyard.App.Controls;
+
+/// <summary>
+/// Renders markdown as native, selectable text. While a message streams, only the blocks whose
+/// source changed are rebuilt, so long answers stay smooth.
+/// </summary>
+public sealed class MarkdownView : StackPanel
+{
+    static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder().UsePipeTables().UseTaskLists().UseAutoLinks().UseEmphasisExtras().Build();
+    static readonly FontFamily Mono = new("Menlo, Cascadia Mono, Consolas, DejaVu Sans Mono, monospace");
+
+    public static readonly StyledProperty<string?> TextProperty = AvaloniaProperty.Register<MarkdownView, string?>(nameof(Text));
+    readonly List<string> _sources = [];
+
+    static MarkdownView() => TextProperty.Changed.AddClassHandler<MarkdownView>((view, _) => view.Update());
+
+    public MarkdownView() => Spacing = 10;
+
+    public string? Text { get => GetValue(TextProperty); set => SetValue(TextProperty, value); }
+
+    void Update()
+    {
+        var text = Text ?? "";
+        var blocks = Markdown.Parse(text, Pipeline).Where(b => b is not LinkReferenceDefinitionGroup).ToList();
+        for (var i = 0; i < blocks.Count; i++)
+        {
+            var span = blocks[i].Span;
+            var source = span.IsEmpty || span.End >= text.Length ? text : text.Substring(span.Start, span.Length);
+            if (i < _sources.Count && _sources[i] == source) continue;
+            var control = Build(blocks[i]);
+            if (i < _sources.Count) { Children[i] = control; _sources[i] = source; }
+            else { Children.Add(control); _sources.Add(source); }
+        }
+        while (_sources.Count > blocks.Count) { _sources.RemoveAt(_sources.Count - 1); Children.RemoveAt(Children.Count - 1); }
+    }
+
+    static Control Build(Block block)
+    {
+        switch (block)
+        {
+            case HeadingBlock h:
+                var heading = Paragraph(h.Inline);
+                heading.FontSize = h.Level switch { 1 => 20, 2 => 17, 3 => 15, _ => 14 };
+                heading.FontWeight = FontWeight.SemiBold;
+                heading.LineHeight = double.NaN;
+                heading.Margin = new Thickness(0, 6, 0, 0);
+                return heading;
+            case ParagraphBlock p: return Paragraph(p.Inline);
+            case CodeBlock c: return Code(c.Lines.ToString(), (c as FencedCodeBlock)?.Info);
+            case ListBlock list: return List(list);
+            case QuoteBlock quote:
+                var quoted = new Border { BorderThickness = new Thickness(3, 0, 0, 0), Padding = new Thickness(12, 2, 0, 2), Child = Stack(quote, 8) };
+                quoted[!Border.BorderBrushProperty] = quoted.GetResourceObservable("LineStrong").ToBinding();
+                return quoted;
+            case ThematicBreakBlock:
+                var rule = new Border { Height = 1, Margin = new Thickness(0, 4) };
+                rule[!Border.BackgroundProperty] = rule.GetResourceObservable("Line").ToBinding();
+                return rule;
+            case Table table: return TableOf(table);
+            case ContainerBlock container: return Stack(container, 8);
+            case LeafBlock { Inline: { } inline }: return Paragraph(inline);
+            case LeafBlock leaf: return new SelectableTextBlock { Text = leaf.Lines.ToString(), TextWrapping = TextWrapping.Wrap };
+            default: return new Panel();
+        }
+    }
+
+    static StackPanel Stack(ContainerBlock blocks, double spacing)
+    {
+        var panel = new StackPanel { Spacing = spacing };
+        foreach (var block in blocks) panel.Children.Add(Build(block));
+        return panel;
+    }
+
+    static SelectableTextBlock Paragraph(ContainerInline? inline)
+    {
+        var text = new SelectableTextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 22 };
+        if (inline is not null) Fill(text.Inlines!, inline);
+        return text;
+    }
+
+    static Control List(ListBlock list)
+    {
+        var panel = new StackPanel { Spacing = 5 };
+        var number = int.TryParse(list.OrderedStart, out var start) ? start : 1;
+        foreach (var item in list.OfType<ListItemBlock>())
+        {
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("24,*") };
+            var task = (item.FirstOrDefault() as LeafBlock)?.Inline?.FirstChild as TaskList;
+            var marker = new TextBlock
+            {
+                Text = task is not null ? task.Checked ? "☑" : "☐" : list.IsOrdered ? $"{number++}." : "•",
+                LineHeight = 22, Opacity = 0.65, HorizontalAlignment = HorizontalAlignment.Left,
+            };
+            var body = Stack(item, 5);
+            Grid.SetColumn(body, 1);
+            row.Children.Add(marker);
+            row.Children.Add(body);
+            panel.Children.Add(row);
+        }
+        return panel;
+    }
+
+    static Control Code(string code, string? language)
+    {
+        var copy = new Button { Content = "Copy", Classes = { "quiet", "small" }, HorizontalAlignment = HorizontalAlignment.Right };
+        copy.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(copy)?.Clipboard is not { } clipboard) return;
+            await clipboard.SetTextAsync(code);
+            copy.Content = "Copied";
+            await Task.Delay(1500);
+            copy.Content = "Copy";
+        };
+        var header = new DockPanel { Margin = new Thickness(12, 4, 4, 0) };
+        DockPanel.SetDock(copy, Dock.Right);
+        header.Children.Add(copy);
+        header.Children.Add(new TextBlock { Text = string.IsNullOrEmpty(language) ? "text" : language, FontSize = 11, Opacity = 0.6, VerticalAlignment = VerticalAlignment.Center });
+        var body = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = new SelectableTextBlock { Text = code, FontFamily = Mono, FontSize = 12.5, LineHeight = 19, Margin = new Thickness(12, 2, 12, 12) },
+        };
+        var border = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Child = new StackPanel { Children = { header, body } } };
+        border[!Border.BackgroundProperty] = border.GetResourceObservable("Sunken").ToBinding();
+        border[!Border.BorderBrushProperty] = border.GetResourceObservable("Line").ToBinding();
+        return border;
+    }
+
+    static Control TableOf(Table table)
+    {
+        var rows = table.OfType<TableRow>().ToList();
+        var columns = rows.Count == 0 ? 0 : rows.Max(r => r.Count);
+        var grid = new Grid();
+        for (var c = 0; c < columns; c++) grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+        for (var r = 0; r < rows.Count; r++)
+        {
+            grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            for (var c = 0; c < rows[r].Count; c++)
+            {
+                var content = Stack((ContainerBlock)rows[r][c], 4);
+                if (rows[r].IsHeader) TextElement.SetFontWeight(content, FontWeight.SemiBold);
+                content.MaxWidth = 340;
+                var cell = new Border { Padding = new Thickness(10, 5), BorderThickness = new Thickness(0, 0, 0, 1), Child = content };
+                cell[!Border.BorderBrushProperty] = cell.GetResourceObservable("Line").ToBinding();
+                Grid.SetRow(cell, r);
+                Grid.SetColumn(cell, c);
+                grid.Children.Add(cell);
+            }
+        }
+        return new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = grid };
+    }
+
+    static void Fill(InlineCollection target, ContainerInline source)
+    {
+        foreach (var inline in source)
+            if (Convert(inline) is { } converted) target.Add(converted);
+    }
+
+    static Inline? Convert(MdInline inline)
+    {
+        switch (inline)
+        {
+            case LiteralInline literal: return new Run(literal.Content.ToString());
+            case LineBreakInline line: return line.IsHard ? new LineBreak() : new Run(" ");
+            case CodeInline code:
+                var run = new Run(code.Content) { FontFamily = Mono, FontSize = 12.5 };
+                run[!TextElement.BackgroundProperty] = Application.Current!.GetResourceObservable("CodeInline").ToBinding();
+                return run;
+            case HtmlInline html: return new Run(html.Tag);
+            case HtmlEntityInline entity: return new Run(entity.Transcoded.ToString());
+            case AutolinkInline auto: return Link(auto.Url, new Run(auto.Url));
+            case LinkInline { IsImage: true } image: return Link(image.Url, new Run($"[image: {string.Concat(image.Descendants<LiteralInline>().Select(l => l.Content.ToString()))}]"));
+            case LinkInline link:
+                var label = new Span();
+                Fill(label.Inlines, link);
+                return Link(link.Url, label);
+            case TaskList: return null;
+            case EmphasisInline emphasis:
+                var span = new Span();
+                Fill(span.Inlines, emphasis);
+                if (emphasis.DelimiterChar == '~') span.TextDecorations = TextDecorations.Strikethrough;
+                else if (emphasis.DelimiterCount >= 2) span.FontWeight = FontWeight.SemiBold;
+                else span.FontStyle = FontStyle.Italic;
+                return span;
+            case ContainerInline container:
+                var group = new Span();
+                Fill(group.Inlines, container);
+                return group;
+            default: return null;
+        }
+    }
+
+    static Inline Link(string? url, Inline label)
+    {
+        // Agents often link to local files; those show as plain text.
+        if (url is null || !url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return label;
+        var text = new TextBlock { Cursor = new Cursor(StandardCursorType.Hand), TextDecorations = TextDecorations.Underline, TextWrapping = TextWrapping.Wrap };
+        text.Inlines!.Add(label);
+        text[!TextBlock.ForegroundProperty] = text.GetResourceObservable("Link").ToBinding();
+        ToolTip.SetTip(text, url);
+        text.PointerReleased += (_, e) => { if (e.InitialPressMouseButton == MouseButton.Left) Platform.OpenLink(url); };
+        return new InlineUIContainer(text) { BaselineAlignment = BaselineAlignment.TextBottom };
+    }
+}
