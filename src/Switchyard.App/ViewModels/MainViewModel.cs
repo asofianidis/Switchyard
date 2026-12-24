@@ -130,6 +130,8 @@ public sealed partial class MainViewModel : ObservableObject
         Workspace = workspace;
         Repository = new RepositoryViewModel(workspace, Report, Ask);
         Repository.StartOnPullRequest += StartOnPullRequestAsync;
+        workspace.SavingChanged += problem => Dispatcher.UIThread.Post(() => Report(problem is null ? "Everything is saved again." : $"Your threads and settings cannot be saved right now. {problem}\nSwitchyard keeps trying. Quitting before it works loses the latest messages."));
+        if (workspace.Store.Unreadable is { Count: > 0 } left) Report($"{(left.Count == 1 ? "A file" : $"{left.Count} files")} could not be read and {(left.Count == 1 ? "was" : "were")} left out. Nothing was deleted:\n{string.Join('\n', left.Take(5))}");
         workspace.ProviderChanged += id => _dirtyProviders[id] = true;
         foreach (var project in workspace.Projects)
         {
@@ -494,6 +496,14 @@ public sealed partial class MainViewModel : ObservableObject
         HasProjects = Projects.Count > 0;
         await Workspace.RemoveProjectAsync(project.Project.Id);
     });
+
+    [RelayCommand]
+    void OpenLog()
+    {
+        var folder = Log.Start(Workspace.Store.Home);
+        Directory.CreateDirectory(folder);
+        Platform.OpenFolder(folder);
+    }
 
     [RelayCommand] void OpenFolder() { if (Selected is not null) Platform.OpenFolder(Selected.Controller.WorkingDirectory); }
 

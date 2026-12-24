@@ -34,3 +34,4 @@ jobs:
       - run: dotnet build Switchyard.slnx
       # The live Claude test skips itself here, because it needs a signed-in account.
       - run: dotnet run --no-build --project tests/Switchyard.Tests
+      - run: dotnet run --no-build --project tests/Switchyard.WindowTests

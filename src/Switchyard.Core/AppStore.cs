@@ -42,7 +42,15 @@ public sealed class AppStore : IDisposable
     public void SaveSettings(AppSettings settings) { lock (settings.Gate) Save(Path.Combine(Home, "settings.json"), settings); }
     public List<Project> LoadProjects() => Load<List<Project>>(Path.Combine(Home, "projects.json")) ?? [];
     public void SaveProjects(List<Project> projects) => Save(Path.Combine(Home, "projects.json"), projects);
-    public IEnumerable<ThreadRecord> LoadThreads() => Directory.GetFiles(Path.Combine(Home, "threads"), "*.json").Select(Load<ThreadRecord>).OfType<ThreadRecord>();
+    public IEnumerable<ThreadRecord> LoadThreads() => Directory.GetFiles(Path.Combine(Home, "threads"), "*.json").Select(path =>
+    {
+        try { return Load<ThreadRecord>(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write("Could not read a thread", e); Unreadable.Add(path); return null; }
+    }).OfType<ThreadRecord>();
+
+    /// <summary>Files that were left out when loading. They stay on disk.</summary>
+    public List<string> Unreadable { get; } = [];
+
     string ImageFolder(string threadId) => Path.Combine(Home, "images", threadId);
 
     /// <summary>Where to save an image that has no file yet, such as a pasted one. It is deleted with the thread.</summary>
@@ -62,13 +70,15 @@ public sealed class AppStore : IDisposable
     public static string SerializeThread(ThreadRecord thread) => JsonSerializer.Serialize(thread, Json);
     public void SaveThread(string id, string json) => Write(ThreadPath(id), json);
 
-    static T? Load<T>(string path) where T : class
+    T? Load<T>(string path) where T : class
     {
         if (!File.Exists(path)) return null;
         try { return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json); }
         catch (JsonException)
         {
             File.Move(path, $"{path}.unreadable", overwrite: true);
+            Unreadable.Add($"{path}.unreadable");
+            Log.Write($"Set an unreadable file aside: {Path.GetFileName(path)}");
             return null;
         }
     }
@@ -78,7 +88,15 @@ public sealed class AppStore : IDisposable
     static void Write(string path, string json)
     {
         var temporary = $"{path}.{Guid.NewGuid():n}.tmp";
-        File.WriteAllText(temporary, json);
-        File.Move(temporary, path, overwrite: true);
+        try
+        {
+            File.WriteAllText(temporary, json);
+            File.Move(temporary, path, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(temporary); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
     }
 }

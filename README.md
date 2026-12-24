@@ -26,6 +26,7 @@ Switchyard starts each vendor's own command-line tool and talks to it over stdio
 - `src/Switchyard.Core`: no UI. `Providers/` has one driver per protocol, all emitting the same `AgentEvent`s. `Threads/ThreadController` owns one thread's transcript, session and queue. `Git/` wraps `git` and `gh`.
 - `src/Switchyard.App`: the Avalonia interface.
 - `tests/Switchyard.Tests`: drives real child processes through `Switchyard.FakeAgent`.
+- `tests/Switchyard.WindowTests`: clicks and types in the real window without a display. Name a folder in `SWITCHYARD_SHOTS` to save pictures.
 - `tests/Switchyard.UiCheck`: drives the real window headlessly and saves screenshots.
 
 To add a provider that speaks ACP, add its launch line to `ProviderCatalog`. For another protocol, implement `IAgentDriver`.
@@ -38,6 +39,7 @@ A thread can work in a worktree of its own, on a new branch from the commit or b
 
 ```bash
 dotnet run --project tests/Switchyard.Tests
+dotnet run --project tests/Switchyard.WindowTests
 ```
 
 Set `SWITCHYARD_LIVE_CLAUDE` to a signed-in `claude` executable to include the live tests, which use a little of your plan.
