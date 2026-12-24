@@ -244,7 +244,7 @@ public sealed class ThreadController : IAsyncDisposable
                     Record.NativeSessionId = null;
                     if (Record.Entries.Count > 0) handoff = Handoff();
                 }
-                if (!Record.Entries.Any(e => e.Kind == EntryKind.User) && Record.Title == "New thread") Record.Title = prompt.Text.Length > 0 ? TitleFrom(prompt.Text) : "Image";
+                if (!Record.Entries.Any(e => e.Kind == EntryKind.User) && Record.Title == "New thread") Record.Title = prompt.Text.Length > 0 ? TitleFrom(prompt.Text) : prompt.ImagePaths is [var first, ..] && !Prompt.IsImage(first) ? Path.GetFileName(first) : "Image";
                 if (retry) Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Notice, Text = Restarted });
                 else Add(_turn = new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.User, Text = prompt.Text, Images = prompt.ImagePaths.Count > 0 ? prompt.ImagePaths : null });
             }
@@ -283,7 +283,10 @@ public sealed class ThreadController : IAsyncDisposable
             if (stopped) { Finish(new TurnCompleted(TurnOutcome.Interrupted)); return; }
             Touch();
             await _before;
-            await session.SendAsync(handoff is null ? prompt : prompt with { Text = handoff + prompt.Text });
+            var message = prompt.ForAgent();
+            // A command has to stay as it was typed, so the note waits for the next message.
+            if (_setupNote is { } note && !message.Text.StartsWith('/')) { message = message with { Text = $"{message.Text}\n\n{note}".Trim() }; _setupNote = null; }
+            await session.SendAsync(handoff is null ? message : message with { Text = handoff + message.Text });
         }
         catch (Exception e)
         {
@@ -296,7 +299,9 @@ public sealed class ThreadController : IAsyncDisposable
         }
     }
 
-    /// <summary>Prepares a new worktree. The agent starts even if this fails, and the transcript shows what went wrong.</summary>
+    string? _setupNote;
+
+    /// <summary>Prepares a new worktree. The agent starts even if this fails, and is told what went wrong.</summary>
     async Task SetUpAsync(string command, string folder)
     {
         using var cancel = new CancellationTokenSource();
@@ -324,6 +329,8 @@ public sealed class ThreadController : IAsyncDisposable
             _setup = null;
             entry.Streaming = false;
             entry.Tool = entry.Tool! with { Status = status, Output = Clip(output) };
+            if (status == ToolStatus.Failed)
+                _setupNote = $"(Note from Switchyard: this is a new worktree, and its setup command failed, so something may be missing. The command was: {command}\nIts output ended with:\n{(output.Length > 2000 ? output[^2000..] : output).Trim()})";
         }
         Touch();
     }

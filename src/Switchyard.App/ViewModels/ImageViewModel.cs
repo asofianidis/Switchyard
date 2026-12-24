@@ -17,7 +17,7 @@ public partial class ImageViewModel : ObservableObject
     public string Name => System.IO.Path.GetFileName(Path);
     [ObservableProperty] public partial Bitmap? Preview { get; set; }
 
-    async Task LoadAsync() => Preview = await Task.Run(() =>
+    async Task LoadAsync() => Preview = !Switchyard.Core.Providers.Prompt.IsImage(Path) ? null : await Task.Run(() =>
     {
         try
         {
@@ -27,5 +27,11 @@ public partial class ImageViewModel : ObservableObject
         catch (Exception) { return null; } // Decoders throw many kinds; the name is shown instead.
     });
 
-    [RelayCommand] void Open() => Platform.OpenImage(Path);
+    /// <summary>Other files are only shown in their folder, because opening one could run it.</summary>
+    [RelayCommand]
+    void Open()
+    {
+        if (Switchyard.Core.Providers.Prompt.IsImage(Path)) Platform.OpenImage(Path);
+        else if (System.IO.Path.GetDirectoryName(Path) is { } folder) Platform.OpenFolder(folder);
+    }
 }

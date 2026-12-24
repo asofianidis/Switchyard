@@ -14,6 +14,9 @@ public sealed class TerminalSession(string folder) : IDisposable
     public Screen Screen { get; } = new(80, 24);
     public bool IsRunning { get { lock (_gate) return _pty is not null; } }
 
+    /// <summary>A program is running, not just the shell.</summary>
+    public bool IsBusy { get { lock (_gate) return _pty?.HasProgram == true; } }
+
     /// <summary>There is something new to show. Raised from any thread.</summary>
     public event Action? Changed;
 

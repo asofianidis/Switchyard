@@ -15,6 +15,45 @@ public class ComposerTests
         return view.Requests[0];
     }
 
+    [Fact]
+    public async Task Other_files_are_named_and_images_attached()
+    {
+        await using var host = new TestHost();
+        var (log, image) = (Path.Combine(host.Root, "build.log"), Path.Combine(host.Root, "p.png"));
+        await File.WriteAllTextAsync(log, "x");
+        await File.WriteAllBytesAsync(image, [1]);
+        var thread = host.Thread("acp");
+        thread.Send(new Prompt("look", [log, image]));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Contains(log, Said(thread));
+        Assert.DoesNotContain("Attached file, to be read from disk:\n" + image, Said(thread));
+        Assert.Equal([log, image], thread.Snapshot().Entries[0].Images);
+        Assert.Equal("look", thread.Snapshot().Entries[0].Text);
+    }
+
+    [Theory]
+    [InlineData("src/a b.cs", null)]
+    [InlineData("src/a b.cs:12", 12)]
+    [InlineData("src/a b.cs:12:5", 12)]
+    [InlineData("src/a b.cs:12-20", 12)]
+    [InlineData("src/a b.cs#L3-L9", 3)]
+    public void Mentioned_files_are_found(string text, int? line)
+    {
+        var folder = Directory.CreateTempSubdirectory("switchyard-").FullName;
+        try
+        {
+            var file = Path.Combine(Directory.CreateDirectory(Path.Combine(folder, "src")).FullName, "a b.cs");
+            File.WriteAllText(file, "");
+            Assert.Equal(new FileLink(file, line), FileLink.Find(text, folder));
+            Assert.Equal(new FileLink(file, line), FileLink.FindTarget(text.Replace(" ", "%20"), folder));
+            Assert.Equal(new FileLink(file, 4), FileLink.FindTarget(new Uri(file).AbsoluteUri + "#L4", folder));
+            Assert.Null(FileLink.Find("src", folder));
+            Assert.Null(FileLink.Find("src/none.cs:1", folder));
+            Assert.Null(FileLink.Find("a\nb", folder));
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
     [Theory, InlineData("claude", "echo: image only"), InlineData("codex", "echo: 1 image"), InlineData("acp", "echo: Attached image: ")]
     public async Task An_image_can_be_sent_alone_and_stays_in_the_transcript(string provider, string expected)
     {

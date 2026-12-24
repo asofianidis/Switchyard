@@ -21,7 +21,7 @@ It needs `git`, [`gh`](https://cli.github.com) for pull requests, and at least o
 - **Review.** See uncommitted work, any commit, or what one turn changed, and take a turn back. Select lines to comment on them for the agent, or to commit only those.
 - **Pull requests.** Open, check, comment on and merge them, or start a thread on one.
 - **Terminal.** Your own shell in the thread's folder, with Ctrl+`.
-- **The agents' own features.** Slash commands, plans, questions, forms from MCP servers, images and usage limits.
+- **The agents' own features.** Slash commands, plans, questions, forms from MCP servers, attached images and files, and usage limits. Files named in an answer open in your editor.
 - **Export.** Save a conversation as Markdown. Command output is left out.
 
 ## Providers

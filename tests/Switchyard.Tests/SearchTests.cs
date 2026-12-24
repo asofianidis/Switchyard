@@ -78,6 +78,8 @@ public class SearchTests
                 env["PATH"] = links + Path.PathSeparator + folder;
                 Assert.Equal(Path.Combine(folder, code), Editors.Plan("code", "/p", null, env).Program);
             }
+            Assert.Equal(["/p", "-g", "/p/a b.cs:7"], Editors.Plan("code", "/p", "/p/a b.cs", env, 7).Arguments);
+            Assert.Equal(["+7", "/p/a b.cs"], Editors.Plan("mine +{line} {file}", "/p", "/p/a b.cs", env, 7).Arguments);
             Assert.Throws<FileNotFoundException>(() => Editors.Plan("absent", "/p", null, env));
         }
         finally { Directory.Delete(folder, true); }

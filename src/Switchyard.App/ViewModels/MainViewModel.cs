@@ -478,8 +478,12 @@ public sealed partial class MainViewModel : ObservableObject
     public bool MayQuit(Action quit)
     {
         var working = Workspace.Threads.Count(t => t.IsBusy);
-        if (_quitting || working == 0) return _quitting = true;
-        Ask($"{(working == 1 ? "An agent is" : $"{working} agents are")} still working. Quitting stops the work. Queued messages are kept as drafts.", "Quit", () =>
+        var programs = _quitting ? 0 : _terminals.Values.Count(t => t.IsBusy);
+        if (_quitting || working + programs == 0) return _quitting = true;
+        List<string> why = [];
+        if (working > 0) why.Add($"{(working == 1 ? "An agent is" : $"{working} agents are")} still working. Quitting stops the work. Queued messages are kept as drafts.");
+        if (programs > 0) why.Add(programs == 1 ? "A program is still running in a terminal. Quitting ends it." : $"Programs are still running in {programs} terminals. Quitting ends them.");
+        Ask(string.Join(' ', why), "Quit", () =>
         {
             _quitting = true;
             quit();
@@ -850,6 +854,13 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (Selected is null) return;
         try { await Editors.OpenAsync(Workspace.Settings.Editor, Selected.Controller.WorkingDirectory); }
+        catch (FileNotFoundException e) { Report(e.Message); }
+    }
+
+    /// <summary>Opens a file that an agent mentioned.</summary>
+    public async Task OpenFileAsync(string folder, FileLink file)
+    {
+        try { await Editors.OpenAsync(Workspace.Settings.Editor, folder, file.Path, file.Line); }
         catch (FileNotFoundException e) { Report(e.Message); }
     }
 

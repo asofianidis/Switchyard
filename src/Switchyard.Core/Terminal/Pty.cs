@@ -21,6 +21,9 @@ public abstract class Pty : IDisposable
     public abstract void Write(byte[] data);
     public abstract void Resize(int columns, int rows);
 
+    /// <summary>The shell is running a program that ends with it.</summary>
+    public abstract bool HasProgram { get; }
+
     /// <summary>Ends the shell. Safe to call more than once.</summary>
     public abstract void Dispose();
 

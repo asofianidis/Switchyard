@@ -155,6 +155,8 @@ public class ReviewTests
         if (expected == ToolStatus.Failed) { Assert.Contains("quoted text", setup.Tool.Output); Assert.Contains("exit code 3", setup.Tool.Output); }
         else { Assert.True(File.Exists(Path.Combine(thread.WorkingDirectory, "setup.txt"))); Assert.False(File.Exists(Path.Combine(host.Project.Path, "setup.txt"))); }
         Assert.Contains("hello", Said(thread));
+        Assert.Equal(expected == ToolStatus.Failed, Said(thread).Contains("setup command failed") && Said(thread).Contains("quoted text")); // The agent repeats what it was told.
+        Assert.Equal("hello", entries.First(e => e.Kind == EntryKind.User).Text);
         thread.Send(new Prompt("again", []));
         await WaitAsync(() => !thread.IsBusy);
         Assert.Single(thread.Snapshot().Entries, e => e.Kind == EntryKind.Tool);

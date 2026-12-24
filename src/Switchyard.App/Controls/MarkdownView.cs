@@ -4,6 +4,7 @@ using Avalonia.Controls.Documents;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Markdig;
@@ -11,6 +12,7 @@ using Markdig.Extensions.Tables;
 using Markdig.Extensions.TaskLists;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
+using Switchyard.Core;
 using Inline = Avalonia.Controls.Documents.Inline;
 using MdInline = Markdig.Syntax.Inlines.Inline;
 
@@ -26,9 +28,21 @@ public sealed class MarkdownView : StackPanel
     static readonly FontFamily Mono = new("Menlo, Cascadia Mono, Consolas, DejaVu Sans Mono, monospace");
 
     public static readonly StyledProperty<string?> TextProperty = AvaloniaProperty.Register<MarkdownView, string?>(nameof(Text));
+
+    /// <summary>Where files are looked for. Set on anything around the text; without it, files are not links.</summary>
+    public static readonly AttachedProperty<string?> FolderProperty = AvaloniaProperty.RegisterAttached<MarkdownView, Control, string?>("Folder", inherits: true);
+    public static string? GetFolder(Control control) => control.GetValue(FolderProperty);
+    public static void SetFolder(Control control, string? value) => control.SetValue(FolderProperty, value);
+    string? Folder => GetFolder(this);
+
+    public static readonly RoutedEvent<FileOpenedEventArgs> FileOpenedEvent = RoutedEvent.Register<MarkdownView, FileOpenedEventArgs>("FileOpened", RoutingStrategies.Bubble);
     readonly List<string> _sources = [];
 
-    static MarkdownView() => TextProperty.Changed.AddClassHandler<MarkdownView>((view, _) => view.Update());
+    static MarkdownView()
+    {
+        TextProperty.Changed.AddClassHandler<MarkdownView>((view, _) => view.Update());
+        FolderProperty.Changed.AddClassHandler<MarkdownView>((view, _) => { view._sources.Clear(); view.Children.Clear(); view.Update(); });
+    }
 
     public MarkdownView() => Spacing = 10;
 
@@ -50,7 +64,7 @@ public sealed class MarkdownView : StackPanel
         while (_sources.Count > blocks.Count) { _sources.RemoveAt(_sources.Count - 1); Children.RemoveAt(Children.Count - 1); }
     }
 
-    static Control Build(Block block)
+    Control Build(Block block)
     {
         switch (block)
         {
@@ -80,21 +94,21 @@ public sealed class MarkdownView : StackPanel
         }
     }
 
-    static StackPanel Stack(ContainerBlock blocks, double spacing)
+    StackPanel Stack(ContainerBlock blocks, double spacing)
     {
         var panel = new StackPanel { Spacing = spacing };
         foreach (var block in blocks) panel.Children.Add(Build(block));
         return panel;
     }
 
-    static SelectableTextBlock Paragraph(ContainerInline? inline)
+    SelectableTextBlock Paragraph(ContainerInline? inline)
     {
         var text = new SelectableTextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 22 };
-        if (inline is not null) Fill(text.Inlines!, inline);
+        if (inline is not null) { Fill(text.Inlines!, inline); FollowLinks(text); }
         return text;
     }
 
-    static Control List(ListBlock list)
+    Control List(ListBlock list)
     {
         var panel = new StackPanel { Spacing = 5 };
         var number = int.TryParse(list.OrderedStart, out var start) ? start : 1;
@@ -166,7 +180,7 @@ public sealed class MarkdownView : StackPanel
         Flush();
     }
 
-    static Control TableOf(Table table)
+    Control TableOf(Table table)
     {
         var rows = table.OfType<TableRow>().ToList();
         var columns = rows.Count == 0 ? 0 : rows.Max(r => r.Count);
@@ -190,13 +204,13 @@ public sealed class MarkdownView : StackPanel
         return new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = grid };
     }
 
-    static void Fill(InlineCollection target, ContainerInline source)
+    void Fill(InlineCollection target, ContainerInline source)
     {
         foreach (var inline in source)
             if (Convert(inline) is { } converted) target.Add(converted);
     }
 
-    static Inline? Convert(MdInline inline)
+    Inline? Convert(MdInline inline)
     {
         switch (inline)
         {
@@ -205,7 +219,7 @@ public sealed class MarkdownView : StackPanel
             case CodeInline code:
                 var run = new Run(code.Content) { FontFamily = Mono, FontSize = 12.5 };
                 run[!TextElement.BackgroundProperty] = Application.Current!.GetResourceObservable("CodeInline").ToBinding();
-                return run;
+                return Folder is { } folder && FileLink.Find(code.Content, folder) is { } file ? ToFile(file, run) : run;
             case HtmlInline html: return new Run(html.Tag);
             case HtmlEntityInline entity: return new Run(entity.Transcoded.ToString());
             case AutolinkInline auto: return Link(auto.Url, new Run(auto.Url));
@@ -230,15 +244,72 @@ public sealed class MarkdownView : StackPanel
         }
     }
 
-    static Inline Link(string? url, Inline label)
+    /// <summary>A link stays part of the text, so it can be selected and copied with the rest.</summary>
+    sealed class LinkSpan(string tip, Action<Control> open) : Span
     {
-        // Agents often link to local files; those show as plain text.
-        if (url is null || !url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return label;
-        var text = new TextBlock { Cursor = new Cursor(StandardCursorType.Hand), TextDecorations = TextDecorations.Underline, TextWrapping = TextWrapping.Wrap };
-        text.Inlines!.Add(label);
-        text[!TextBlock.ForegroundProperty] = text.GetResourceObservable("Link").ToBinding();
-        ToolTip.SetTip(text, url);
-        text.PointerReleased += (_, e) => { if (e.InitialPressMouseButton == MouseButton.Left) Platform.OpenLink(url); };
-        return new InlineUIContainer(text) { BaselineAlignment = BaselineAlignment.TextBottom };
+        protected override Type StyleKeyOverride => typeof(Span);
+        public string Tip { get; } = tip;
+        public Action<Control> Open { get; } = open;
     }
+
+    static Inline LinkTo(string tip, Inline label, Action<Control> open)
+    {
+        var link = new LinkSpan(tip, open) { TextDecorations = TextDecorations.Underline };
+        link.Inlines.Add(label);
+        link[!TextElement.ForegroundProperty] = Application.Current!.GetResourceObservable("Link").ToBinding();
+        return link;
+    }
+
+    Inline Link(string? url, Inline label)
+    {
+        if (url is null) return label;
+        if (url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return LinkTo(url, label, _ => Platform.OpenLink(url));
+        return Folder is { } folder && FileLink.FindTarget(url, folder) is { } file ? ToFile(file, label) : label;
+    }
+
+    static Inline ToFile(FileLink file, Inline label) =>
+        LinkTo($"Open {file.Path}{(file.Line is { } line ? $", line {line}" : "")}", label, source => source.RaiseEvent(new FileOpenedEventArgs(file)));
+
+    static void FollowLinks(SelectableTextBlock text)
+    {
+        var links = new List<(int Start, int End, LinkSpan Link)>();
+        int Measure(IEnumerable<Inline> inlines, int at)
+        {
+            foreach (var inline in inlines)
+            {
+                var start = at;
+                at = inline switch { Run run => at + (run.Text?.Length ?? 0), Span span => Measure(span.Inlines, at), _ => at + 1 };
+                if (inline is LinkSpan link) links.Add((start, at, link));
+            }
+            return at;
+        }
+        Measure(text.Inlines!, 0);
+        if (links.Count == 0) return;
+
+        LinkSpan? At(PointerEventArgs e)
+        {
+            var hit = text.TextLayout.HitTestPoint(e.GetPosition(text) - new Point(text.Padding.Left, text.Padding.Top));
+            return hit.IsInside ? links.FirstOrDefault(l => hit.TextPosition >= l.Start && hit.TextPosition < l.End).Link : null;
+        }
+        LinkSpan? pressed = null;
+        text.PointerMoved += (_, e) =>
+        {
+            var link = At(e);
+            text.Cursor = link is null ? null : new Cursor(StandardCursorType.Hand);
+            if (ToolTip.GetTip(text) as string != link?.Tip) ToolTip.SetTip(text, link?.Tip);
+        };
+        text.AddHandler(PointerPressedEvent, (_, e) => pressed = e.GetCurrentPoint(text).Properties.IsLeftButtonPressed ? At(e) : null, RoutingStrategies.Tunnel | RoutingStrategies.Bubble, true);
+        text.AddHandler(PointerReleasedEvent, (_, e) =>
+        {
+            // Not at the end of selecting some of the text.
+            if (pressed is { } link && At(e) == link && text.SelectionStart == text.SelectionEnd) link.Open(text);
+            pressed = null;
+        }, RoutingStrategies.Bubble, true);
+    }
+}
+
+/// <summary>The user clicked a file in an answer.</summary>
+public sealed class FileOpenedEventArgs(FileLink file) : RoutedEventArgs(MarkdownView.FileOpenedEvent)
+{
+    public FileLink File { get; } = file;
 }

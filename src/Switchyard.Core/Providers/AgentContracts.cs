@@ -67,7 +67,26 @@ public sealed record InputRequest(string Id, string Title, string? Detail, strin
 /// </summary>
 public sealed record InputAnswer(string? ChoiceId = null, IReadOnlyDictionary<string, string>? Answers = null, string? Note = null);
 
-public sealed record Prompt(string Text, IReadOnlyList<string> ImagePaths);
+/// <summary>A message with what is attached to it. Agents get images as they are, and other files by name.</summary>
+public sealed record Prompt(string Text, IReadOnlyList<string> ImagePaths)
+{
+    static readonly string[] ImageTypes = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
+    public static bool IsImage(string path) => ImageTypes.Contains(Path.GetExtension(path).ToLowerInvariant());
+
+    /// <summary>Such as "2 images" or "1 file". Empty without attachments.</summary>
+    public static string Describe(IReadOnlyCollection<string> attached)
+    {
+        var noun = attached.All(IsImage) ? "image" : "file";
+        return attached.Count switch { 0 => "", 1 => $"1 {noun}", var n => $"{n} {noun}s" };
+    }
+
+    /// <summary>What an agent gets: only images are attached, and the text names the other files.</summary>
+    public Prompt ForAgent()
+    {
+        var files = ImagePaths.Where(p => !IsImage(p)).ToList();
+        return files.Count == 0 ? this : new($"{Text}\n\nAttached {(files.Count == 1 ? "file" : "files")}, to be read from disk:\n{string.Join('\n', files)}".Trim(), [.. ImagePaths.Where(IsImage)]);
+    }
+}
 
 public sealed record SessionOptions(string WorkingDirectory, string? Model, string? Effort, PermissionMode Mode, string? ResumeId);
 

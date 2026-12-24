@@ -8,6 +8,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Switchyard.App.Controls;
 using Switchyard.App.ViewModels;
 using Switchyard.Core;
 
@@ -15,7 +16,6 @@ namespace Switchyard.App.Views;
 
 public sealed partial class ThreadView : UserControl
 {
-    static readonly string[] Images = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
     bool _follow = true;
 
     public ThreadView()
@@ -24,6 +24,7 @@ public sealed partial class ThreadView : UserControl
         Input.AddHandler(KeyDownEvent, Input_KeyDown, RoutingStrategies.Tunnel);
         Input.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty || e.Property == TextBox.CaretIndexProperty) Suggest(); };
         Composer.AddHandler(DragDrop.DropEvent, Composer_Drop);
+        AddHandler(MarkdownView.FileOpenedEvent, (_, e) => { if (Model is { Selected.Folder: { } folder } pane) _ = pane.Main.OpenFileAsync(folder, e.File); });
         Input.PastingFromClipboard += Input_Pasting;
         // Renaming can start here or from the sidebar's menu, which gives focus back as it closes.
         TitleBox.PropertyChanged += (_, e) =>
@@ -222,8 +223,7 @@ public sealed partial class ThreadView : UserControl
         if (TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage) return;
         var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Attach images", AllowMultiple = true,
-            FileTypeFilter = [new FilePickerFileType("Images") { Patterns = Images.Select(i => "*" + i).ToList(), AppleUniformTypeIdentifiers = ["public.image"] }],
+            Title = "Attach images or files", AllowMultiple = true,
         });
         Attach(files);
     }
@@ -237,7 +237,7 @@ public sealed partial class ThreadView : UserControl
         e.Handled = true; // Decided now, because reading the clipboard takes a moment.
         try
         {
-            var files = (await clipboard.TryGetFilesAsync() ?? []).Select(f => f.TryGetLocalPath()).OfType<string>().Where(IsImage).ToList();
+            var files = (await clipboard.TryGetFilesAsync() ?? []).Select(f => f.TryGetLocalPath()).OfType<string>().ToList();
             if (files.Count > 0) { foreach (var file in files) thread.Attach(file); return; }
             if (string.IsNullOrEmpty(await clipboard.TryGetTextAsync()) && await clipboard.TryGetBitmapAsync() is { } bitmap)
             {
@@ -251,14 +251,12 @@ public sealed partial class ThreadView : UserControl
         finally { _pastingText = false; }
     }
 
-    static bool IsImage(string path) => Images.Contains(Path.GetExtension(path).ToLowerInvariant());
-
     void Composer_Drop(object? sender, DragEventArgs e) => Attach(e.DataTransfer.TryGetFiles() ?? []);
 
     void Attach(IEnumerable<IStorageItem> files)
     {
         foreach (var file in files)
-            if (file.TryGetLocalPath() is { } path && IsImage(path)) Model?.Selected?.Attach(path);
+            if (file.TryGetLocalPath() is { } path) Model?.Selected?.Attach(path);
     }
 }
 
