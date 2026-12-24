@@ -18,6 +18,10 @@
           <SolidColorBrush x:Key="InkFaint" Color="#7C838D" />
           <SolidColorBrush x:Key="Link" Color="#7FB4E8" />
           <SolidColorBrush x:Key="CodeInline" Color="#262A30" />
+          <SolidColorBrush x:Key="CodeKeyword" Color="#C4A7F2" />
+          <SolidColorBrush x:Key="CodeString" Color="#A5D6A0" />
+          <SolidColorBrush x:Key="CodeNumber" Color="#E8B96A" />
+          <SolidColorBrush x:Key="CodeComment" Color="#929AA5" />
           <SolidColorBrush x:Key="Go" Color="#4CC38A" />
           <SolidColorBrush x:Key="Caution" Color="#F0B13B" />
           <SolidColorBrush x:Key="Halt" Color="#F0716A" />
@@ -43,6 +47,10 @@
           <SolidColorBrush x:Key="InkFaint" Color="#6E7580" />
           <SolidColorBrush x:Key="Link" Color="#1F6DB5" />
           <SolidColorBrush x:Key="CodeInline" Color="#EBEDF0" />
+          <SolidColorBrush x:Key="CodeKeyword" Color="#6D3FC0" />
+          <SolidColorBrush x:Key="CodeString" Color="#0A6640" />
+          <SolidColorBrush x:Key="CodeNumber" Color="#8A4A00" />
+          <SolidColorBrush x:Key="CodeComment" Color="#5C6470" />
           <SolidColorBrush x:Key="Go" Color="#1C8A56" />
           <SolidColorBrush x:Key="Caution" Color="#A86C00" />
           <SolidColorBrush x:Key="Halt" Color="#C93A32" />

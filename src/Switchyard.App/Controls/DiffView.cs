@@ -1,18 +1,21 @@
 using System.Globalization;
-using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Media;
+using Switchyard.Core.Git;
 
 namespace Switchyard.App.Controls;
+
+/// <summary>Lines picked in a diff. Text has their +/- column. Where names them as the file numbers them, such as "lines 3 to 5".</summary>
+public sealed record DiffSelection(int First, int Last, string Text, string Where, bool HasChanges);
 
 /// <summary>
 /// Draws a unified diff directly, which stays quick where one control per line would not. Dragging
 /// selects whole lines, and copying leaves out line numbers and the +/- column.
 /// </summary>
-public sealed partial class DiffView : Control
+public sealed class DiffView : Control
 {
     const int MaxLines = 3000;
     const double LineHeight = 18, Inset = 10;
@@ -24,21 +27,32 @@ public sealed partial class DiffView : Control
     public static readonly StyledProperty<IBrush?> RemovedProperty = AvaloniaProperty.Register<DiffView, IBrush?>(nameof(Removed));
     public static readonly StyledProperty<IBrush?> MutedProperty = AvaloniaProperty.Register<DiffView, IBrush?>(nameof(Muted));
 
+    /// <summary>Tells which language to colour. It may hold more than one line; the first counts.</summary>
+    public static readonly StyledProperty<string?> FilePathProperty = AvaloniaProperty.Register<DiffView, string?>(nameof(FilePath));
+    public static readonly StyledProperty<DiffSelection?> SelectionProperty = AvaloniaProperty.Register<DiffView, DiffSelection?>(nameof(Selection), defaultBindingMode: Avalonia.Data.BindingMode.TwoWay);
+
     string[] _lines = [];
     string[] _numbers = [];
     double _gutter;
     int _anchor = -1, _end = -1;
     double _charWidth;
+    IReadOnlyList<Token>?[] _tokens = [];
+    FormattedText?[] _texts = [];
 
     static DiffView()
     {
         FocusableProperty.OverrideDefaultValue<DiffView>(true);
-        TextProperty.Changed.AddClassHandler<DiffView>((view, _) => view._anchor = view._end = -1);
-        AffectsMeasure<DiffView>(TextProperty, FontFamilyProperty);
+        TextProperty.Changed.AddClassHandler<DiffView>((view, _) => { view._anchor = view._end = -1; view.SetCurrentValue(SelectionProperty, null); });
+        SelectionProperty.Changed.AddClassHandler<DiffView>((view, change) => { if (change.NewValue is null && view._anchor >= 0) { view._anchor = view._end = -1; view.InvalidateVisual(); } });
+        ForegroundProperty.Changed.AddClassHandler<DiffView>((view, _) => view._texts = new FormattedText?[view._lines.Length]); // Also when the theme changes.
+        MutedProperty.Changed.AddClassHandler<DiffView>((view, _) => view._texts = new FormattedText?[view._lines.Length]);
+        AffectsMeasure<DiffView>(TextProperty, FontFamilyProperty, FilePathProperty);
         AffectsRender<DiffView>(TextProperty, ForegroundProperty, AddedProperty, RemovedProperty, MutedProperty);
     }
 
     public string? Text { get => GetValue(TextProperty); set => SetValue(TextProperty, value); }
+    public string? FilePath { get => GetValue(FilePathProperty); set => SetValue(FilePathProperty, value); }
+    public DiffSelection? Selection { get => GetValue(SelectionProperty); set => SetValue(SelectionProperty, value); }
     public IBrush? Foreground { get => GetValue(ForegroundProperty); set => SetValue(ForegroundProperty, value); }
     public FontFamily FontFamily { get => GetValue(FontFamilyProperty); set => SetValue(FontFamilyProperty, value); }
     public IBrush? Added { get => GetValue(AddedProperty); set => SetValue(AddedProperty, value); }
@@ -49,14 +63,16 @@ public sealed partial class DiffView : Control
 
     protected override Size MeasureOverride(Size availableSize)
     {
-        var all = (Text ?? "").ReplaceLineEndings("\n").TrimEnd('\n').Split('\n');
+        var all = DiffPart.Split(Text);
         _lines = all.Length <= MaxLines ? all : [.. all[..MaxLines], $"@@ {all.Length - MaxLines} more lines @@"];
         for (var i = 0; i < _lines.Length; i++)
         {
-            var line = _lines[i].Replace("\t", "    ");
+            var line = _lines[i].TrimEnd('\r').Replace("\t", "    ");
             _lines[i] = line.Length > 600 ? line[..600] + "…" : line;
         }
         _numbers = Numbers(_lines);
+        _tokens = Colour(_lines, _numbers, Highlighter.For(FilePath?.Split('\n')[0]));
+        _texts = new FormattedText?[_lines.Length];
         _charWidth = Format("MMMMMMMMMM", null).Width / 10;
         _gutter = _numbers.Max(n => n.Length) is > 0 and var digits ? (digits + 2) * _charWidth : 0;
         return new Size(_gutter + _lines.Max(l => l.Length) * _charWidth + Inset * 2, _lines.Length * LineHeight);
@@ -73,9 +89,7 @@ public sealed partial class DiffView : Control
             numbers[i] = "";
             if (beforeLeft <= 0 && afterLeft <= 0)
             {
-                if (Header().Match(line) is not { Success: true } hunk) continue;
-                int Part(int group, int missing) => hunk.Groups[group].Success ? int.Parse(hunk.Groups[group].Value, CultureInfo.InvariantCulture) : missing;
-                (before, beforeLeft, after, afterLeft) = (Part(1, 0), Part(2, 1), Part(3, 0), Part(4, 1));
+                if (DiffPart.ParseHeader(line) is { } hunk) (before, beforeLeft, after, afterLeft) = hunk;
             }
             else if (line.StartsWith('\\')) continue;
             else if (line.StartsWith('-')) { numbers[i] = $"{before++}"; beforeLeft--; }
@@ -85,8 +99,34 @@ public sealed partial class DiffView : Control
         return numbers;
     }
 
-    [GeneratedRegex(@"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")]
-    private static partial Regex Header();
+    static IReadOnlyList<Token>?[] Colour(string[] lines, string[] numbers, Highlighter? highlighter)
+    {
+        var tokens = new IReadOnlyList<Token>?[lines.Length];
+        if (highlighter is null) return tokens;
+        bool before = false, after = false; // Whether a comment is still open, in the old and in the new file.
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (numbers[i].Length == 0) { if (lines[i].StartsWith('@')) before = after = false; continue; }
+            if (lines[i].Length < 2) continue;
+            tokens[i] = lines[i][0] == '-' ? highlighter.Scan(lines[i][1..], ref before) : highlighter.Scan(lines[i][1..], ref after);
+            if (lines[i][0] == ' ') before = after;
+        }
+        return tokens;
+    }
+
+    /// <summary>The part of the selection that is in the file, for whoever shows this.</summary>
+    void PublishSelection()
+    {
+        var all = DiffPart.Split(Text);
+        var picked = _anchor < 0 ? [] : Enumerable.Range(Math.Min(_anchor, _end), Math.Abs(_end - _anchor) + 1).Where(i => i < _numbers.Length && i < all.Length && _numbers[i].Length > 0).ToList();
+        if (picked.Count == 0) { SetCurrentValue(SelectionProperty, null); return; }
+        // A removed line has its number in the old file, so prefer lines that still exist.
+        var numbered = picked.Where(i => !all[i].StartsWith('-')).ToList();
+        var from = numbered.Count > 0 ? numbered : picked;
+        var (first, last) = (_numbers[from[0]], _numbers[from[^1]]);
+        var where = $"{(numbered.Count == 0 ? "removed " : "")}{(first == last ? $"line {first}" : $"lines {first} to {last}")}";
+        SetCurrentValue(SelectionProperty, new DiffSelection(picked[0], picked[^1], string.Join('\n', picked.Select(i => all[i].TrimEnd('\r'))), where, picked.Any(i => all[i].StartsWith('+') || all[i].StartsWith('-'))));
+    }
 
     int LineAt(PointerEventArgs e) => Math.Clamp((int)(e.GetPosition(this).Y / LineHeight), 0, Math.Max(0, _lines.Length - 1));
 
@@ -110,13 +150,13 @@ public sealed partial class DiffView : Control
         InvalidateVisual();
     }
 
-    protected override void OnPointerReleased(PointerReleasedEventArgs e) { base.OnPointerReleased(e); e.Pointer.Capture(null); }
+    protected override void OnPointerReleased(PointerReleasedEventArgs e) { base.OnPointerReleased(e); if (e.Pointer.Captured != this) return; e.Pointer.Capture(null); PublishSelection(); }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
         var keys = Application.Current?.PlatformSettings?.HotkeyConfiguration;
-        if (keys?.SelectAll.Any(g => g.Matches(e)) == true) { (_anchor, _end) = (0, _lines.Length - 1); InvalidateVisual(); e.Handled = true; }
+        if (keys?.SelectAll.Any(g => g.Matches(e)) == true) { (_anchor, _end) = (0, _lines.Length - 1); PublishSelection(); InvalidateVisual(); e.Handled = true; }
         else if (keys?.Copy.Any(g => g.Matches(e)) == true && SelectedText is { } text) { _ = TopLevel.GetTopLevel(this)?.Clipboard?.SetTextAsync(text); e.Handled = true; }
     }
 
@@ -127,9 +167,17 @@ public sealed partial class DiffView : Control
         {
             if (_anchor < 0) return null;
             var (first, last) = (Math.Min(_anchor, _end), Math.Max(_anchor, _end));
-            var all = (Text ?? "").ReplaceLineEndings("\n").Split('\n');
+            var all = DiffPart.Split(Text).Select(l => l.TrimEnd('\r')).ToArray();
             return string.Join('\n', Enumerable.Range(first, last - first + 1).Where(i => i < all.Length && i < _numbers.Length).Select(i => _numbers[i].Length > 0 && all[i].Length > 0 ? all[i][1..] : all[i]));
         }
+    }
+
+    FormattedText TextOf(int line, IBrush? brush)
+    {
+        var text = Format(_lines[line], brush);
+        foreach (var token in _tokens[line] ?? [])
+            if (this.TryFindResource($"Code{token.Kind}", ActualThemeVariant, out var found) && found is IBrush colour) text.SetForegroundBrush(colour, token.Start + 1, token.Length);
+        return text;
     }
 
     public override void Render(DrawingContext context)
@@ -146,7 +194,7 @@ public sealed partial class DiffView : Control
             if (background is not null) context.FillRectangle(background, new Rect(0, y, Bounds.Width, LineHeight));
             if (selected && Muted is { } muted) using (context.PushOpacity(0.25)) context.FillRectangle(muted, new Rect(0, y, Bounds.Width, LineHeight));
             if (_numbers[i].Length > 0) context.DrawText(Format(_numbers[i], Muted), new Point(Inset + _gutter - (_numbers[i].Length + 2) * _charWidth, y + 1.5));
-            context.DrawText(Format(line, brush), new Point(Inset + _gutter, y + 1.5));
+            context.DrawText(_texts[i] ??= TextOf(i, brush), new Point(Inset + _gutter, y + 1.5));
         }
     }
 }

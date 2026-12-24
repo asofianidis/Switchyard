@@ -54,6 +54,7 @@
                     <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center" MaxWidth="190" TextTrimming="CharacterEllipsis" />
                     <TextBlock Grid.Column="3" Text="{Binding Folder}" Classes="faint" FontSize="11" Margin="8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                     <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <Button Classes="small" Padding="6,0" FontSize="11" Content="{Binding PartLabel}" Command="{Binding WholeFileCommand}" IsVisible="{Binding PartLabel, Converter={x:Static ObjectConverters.IsNotNull}}" ToolTip.Tip="Only these lines will be committed. Click to commit the whole file" />
                       <TextBlock Classes="mono" FontSize="11" Foreground="{DynamicResource Go}" Text="{Binding Change.Added, StringFormat='+{0}'}" />
                       <TextBlock Classes="mono" FontSize="11" Foreground="{DynamicResource Halt}" Text="{Binding Change.Removed, StringFormat='−{0}'}" />
                     </StackPanel>
@@ -62,9 +63,20 @@
               </ListBox.ItemTemplate>
             </ListBox>
             <Border Grid.Row="2" Background="{DynamicResource Sunken}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1" Margin="0,8,0,0" IsVisible="{Binding Diff, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <DockPanel>
+              <StackPanel DockPanel.Dock="Bottom" Margin="14,8" Spacing="8" IsVisible="{Binding Selection, Converter={x:Static ObjectConverters.IsNotNull}}">
+                <TextBox x:Name="LineComment" Text="{Binding LineComment}" PlaceholderText="{Binding CommentHint}" TextWrapping="Wrap" MaxHeight="100">
+                  <TextBox.KeyBindings><KeyBinding Gesture="Enter" Command="{Binding AddCommentCommand}" /></TextBox.KeyBindings>
+                </TextBox>
+                <WrapPanel ItemSpacing="8" LineSpacing="8">
+                  <Button Classes="small" Content="Add to message" Command="{Binding AddCommentCommand}" ToolTip.Tip="Puts these lines and your comment into the message box. Nothing is sent yet" />
+                  <Button Classes="small" Content="{Binding PickLabel}" Command="{Binding PickLinesCommand}" IsVisible="{Binding CanPickLines}" ToolTip.Tip="The rest of the file stays as it is, uncommitted" />
+                </WrapPanel>
+              </StackPanel>
               <ScrollViewer HorizontalScrollBarVisibility="Auto" Padding="0,8">
-                <c:DiffView Text="{Binding Diff}" FontFamily="{StaticResource Mono}" Added="{DynamicResource AddedWash}" Removed="{DynamicResource RemovedWash}" Muted="{DynamicResource InkFaint}" />
+                <c:DiffView x:Name="Changes" FilePath="{Binding DiffPath}" Selection="{Binding Selection}" Text="{Binding Diff}" FontFamily="{StaticResource Mono}" Added="{DynamicResource AddedWash}" Removed="{DynamicResource RemovedWash}" Muted="{DynamicResource InkFaint}" />
               </ScrollViewer>
+              </DockPanel>
             </Border>
             <StackPanel Grid.Row="3" Margin="14,12" Spacing="8" IsVisible="{Binding ShowsUncommitted}">
               <TextBox Text="{Binding CommitMessage}" PlaceholderText="Commit message" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="120" IsVisible="{Binding HasChanges}" />

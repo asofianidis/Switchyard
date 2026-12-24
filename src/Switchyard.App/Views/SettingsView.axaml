@@ -89,6 +89,21 @@
       <CheckBox IsChecked="{Binding SendWithModifier}" Content="{Binding SendWithModifierLabel}" />
       <CheckBox IsChecked="{Binding WorktreeByDefault}" Content="Start new threads in a worktree of their own, in projects that use git" />
 
+      <StackPanel IsVisible="{Binding HasProjects}" Spacing="6" Margin="0,12,0,0">
+        <TextBlock Text="Preparing worktrees" FontSize="16" FontWeight="SemiBold" />
+        <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="21" Text="A command to run in every new worktree before the agent starts, such as: npm install. It does not run for pull requests, whose code may not be yours." />
+        <ItemsControl ItemsSource="{Binding Projects}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ProjectViewModel">
+              <Grid ColumnDefinitions="180,*" Margin="0,3">
+                <TextBlock Text="{Binding Project.Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding Project.Path}" />
+                <TextBox Grid.Column="1" Classes="mono" Text="{Binding SetupCommand, UpdateSourceTrigger=LostFocus}" PlaceholderText="No command" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+
       <TextBlock Text="Editor" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
       <Grid ColumnDefinitions="Auto,*">
         <ComboBox ItemsSource="{Binding EditorChoices}" SelectedItem="{Binding ChosenEditor}" MinWidth="200" AutomationProperties.Name="Editor">

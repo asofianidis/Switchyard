@@ -34,7 +34,7 @@ public class SavingTests
         Assert.Null(reports[1]);
         Assert.True(File.Exists(settings));
         Assert.Contains("hello", File.ReadAllText(Path.Combine(threads, thread.Record.Id + ".json")));
-        Assert.Empty(Directory.GetFiles(home, "*.tmp", SearchOption.AllDirectories));
+        await WaitAsync(() => Directory.GetFiles(home, "*.tmp", SearchOption.AllDirectories).Length == 0); // Another save may be under way.
     }
 
     [Fact]

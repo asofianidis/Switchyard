@@ -12,8 +12,10 @@ using Switchyard.Core.Threads;
 
 namespace Switchyard.App.ViewModels;
 
-public sealed partial class ProjectViewModel(Project project) : ObservableObject
+public sealed partial class ProjectViewModel(Project project, Workspace workspace) : ObservableObject
 {
+    public string SetupCommand { get => Project.SetupCommand ?? ""; set { workspace.SetSetupCommand(Project, value); OnPropertyChanged(); } }
+
     public Project Project { get; } = project;
     public ObservableCollection<ThreadViewModel> Threads { get; } = [];
     [ObservableProperty] public partial bool Expanded { get; set; } = true;
@@ -149,7 +151,7 @@ public sealed partial class MainViewModel : ObservableObject
         workspace.ProviderChanged += id => _dirtyProviders[id] = true;
         foreach (var project in workspace.Projects)
         {
-            var view = new ProjectViewModel(project);
+            var view = new ProjectViewModel(project, Workspace);
             Projects.Add(view);
             foreach (var thread in workspace.Threads.Where(t => t.Record.ProjectId == project.Id && !t.Record.Archived).OrderByDescending(t => t.Record.UpdatedAt))
                 view.Threads.Add(Track(thread));
@@ -415,7 +417,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         var project = Workspace.AddProject(path);
         var view = Projects.FirstOrDefault(p => p.Project.Id == project.Id);
-        if (view is null) Projects.Add(view = new ProjectViewModel(project));
+        if (view is null) Projects.Add(view = new ProjectViewModel(project, Workspace));
         HasProjects = true;
         NewThread(view);
     }

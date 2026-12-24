@@ -1,3 +1,6 @@
+using Avalonia;
+using Avalonia.Headless;
+using Switchyard.App.Controls;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
@@ -185,6 +188,52 @@ public class WindowTests
         clicks[0]();
         await w.PumpAsync();
         Assert.Same(third, w.Thread);
+    });
+
+    [Fact]
+    public Task Lines_can_be_commented_on_and_committed_alone() => WindowHost.RunAsync(async w =>
+    {
+        await w.SendAsync("hello");
+        await w.UntilAsync(() => w.Thread is { IsBusy: false, Entries.Count: 2 }, "an answer");
+        var file = Path.Combine(w.Repo, "code.cs");
+        File.WriteAllText(file, string.Concat(Enumerable.Range(1, 20).Select(i => $"var x{i} = {i}; // number\n")));
+        Assert.True((await ProcessRunner.RunAsync("git", ["add", "."], w.Repo)).Ok);
+        Assert.True((await ProcessRunner.RunAsync("git", ["commit", "-m", "code"], w.Repo)).Ok);
+        File.WriteAllText(file, File.ReadAllText(file).Replace("x2 = 2", "x2 = \"two\"").Replace("x18 = 18", "x18 = \"late\""));
+        await w.Model.Repository.RefreshAsync(force: true);
+        w.Model.Repository.SelectedFile = w.Model.Repository.Files.Single();
+        await w.UntilAsync(() => w.Model.Repository.Diff?.Contains("late") == true, "the diff");
+        var diff = w.Named<DiffView>("Changes");
+        async Task Pick(int first, int last)
+        {
+            var top = diff.TranslatePoint(new Point(80, 0), w.Window)!.Value;
+            w.Window.MouseDown(top + new Point(0, first * 18 + 9), MouseButton.Left);
+            w.Window.MouseMove(top + new Point(0, last * 18 + 9));
+            w.Window.MouseUp(top + new Point(0, last * 18 + 9), MouseButton.Left);
+            await w.PumpAsync();
+        }
+        await Pick(2, 3); // The hunk's head, x1, then the old and new x2.
+        Assert.Equal("line 2", w.Model.Repository.Selection!.Where);
+        w.Named<TextBox>("LineComment").Focus();
+        await w.TypeAsync("why text?");
+        w.Shot("comment");
+        await w.PressAsync(PhysicalKey.Enter);
+        Assert.Equal("code.cs, line 2:\n```diff\n-var x2 = 2; // number\n+var x2 = \"two\"; // number\n```\nwhy text?", w.Thread.Draft);
+        Assert.Null(w.Model.Repository.Selection);
+        Assert.Null(diff.SelectedText);
+
+        await Pick(2, 3);
+        await w.ClickAsync(w.Button("Commit only these lines"));
+        Assert.Equal("2 lines", w.Model.Repository.Files.Single().PartLabel);
+        w.Shot("part");
+        w.Model.Repository.CommitMessage = "two";
+        await w.ClickAsync(w.Button("Commit"));
+        await w.UntilAsync(() => w.Model.Repository.Diff?.Contains("two") == false, "the rest");
+        var committed = (await ProcessRunner.RunAsync("git", ["show", "HEAD:code.cs"], w.Repo)).Output;
+        Assert.Contains("two", committed);
+        Assert.DoesNotContain("late", committed);
+        Assert.Contains("late", File.ReadAllText(file));
+        Assert.Null(w.Model.Repository.Files.Single().Part);
     });
 
     [Fact]
