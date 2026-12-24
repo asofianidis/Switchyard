@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:Switchyard.App.ViewModels" xmlns:v="using:Switchyard.App.Views" xmlns:core="using:Switchyard.Core" xmlns:c="using:Switchyard.App.Controls"
         x:Class="Switchyard.App.Views.MainWindow" x:DataType="vm:MainViewModel" x:Name="Root"
-        Title="Switchyard" Width="1360" Height="860" MinWidth="820" MinHeight="520" WindowStartupLocation="CenterScreen">
+        Title="Switchyard" Icon="/Assets/icon.png" Width="1360" Height="860" MinWidth="820" MinHeight="520" WindowStartupLocation="CenterScreen">
   <LayoutTransformControl LayoutTransform="{Binding Scale}">
   <Grid ColumnDefinitions="264,*">
     <Border Background="{DynamicResource Rail}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
@@ -89,6 +89,7 @@
          </StackPanel>
         </ScrollViewer>
         <StackPanel Grid.Row="3" Margin="8" Spacing="2">
+          <Button Classes="row" Command="{Binding OpenUpdateCommand}" IsVisible="{Binding Update, Converter={x:Static ObjectConverters.IsNotNull}}" ToolTip.Tip="Opens the download page"><TextBlock Text="{Binding Update.Name, StringFormat='Version {0} is available', FallbackValue=''}" Foreground="{DynamicResource Link}" /></Button>
           <Button Classes="row" Click="AddProject_Click"><TextBlock Text="Add project" Classes="soft" /></Button>
           <Button Classes="row" Command="{Binding ToggleSettingsCommand}" HotKey="{OnPlatform 'Ctrl+OemComma', macOS='Meta+OemComma'}"><TextBlock Text="Providers and settings" Classes="soft" /></Button>
         </StackPanel>

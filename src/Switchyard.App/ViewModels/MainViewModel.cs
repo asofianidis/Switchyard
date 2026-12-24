@@ -853,6 +853,42 @@ public sealed partial class MainViewModel : ObservableObject
         catch (FileNotFoundException e) { Report(e.Message); }
     }
 
+    /// <summary>A version later than this one, once GitHub has told of it.</summary>
+    [ObservableProperty] public partial NewVersion? Update { get; set; }
+    [ObservableProperty] public partial string UpdateStatus { get; set; } = "";
+    public string VersionLabel => $"Switchyard {Updates.Current}";
+    [RelayCommand] void OpenUpdate() => Platform.OpenLink(Update?.Url);
+
+    public bool CheckForUpdates
+    {
+        get => Workspace.Settings.CheckForUpdates;
+        set { Workspace.Settings.CheckForUpdates = value; Workspace.SaveSettings(); OnPropertyChanged(); if (value) _ = FindUpdate(); }
+    }
+
+    [RelayCommand]
+    async Task FindUpdate()
+    {
+        UpdateStatus = "Checking…";
+        try
+        {
+            Update = await new Updates().FindAsync(Updates.Current);
+            UpdateStatus = Update is null ? "This is the latest version." : $"Version {Update.Name} is available.";
+        }
+        catch (HttpRequestException e)
+        {
+            UpdateStatus = "GitHub could not be reached.";
+            Log.Write($"Could not check for a new version: {e.Message}");
+        }
+    }
+
+    /// <summary>Looks now and then once a day, for as long as the setting is on.</summary>
+    public void WatchForUpdates()
+    {
+        void Look() { if (CheckForUpdates) _ = FindUpdate(); }
+        Look();
+        new DispatcherTimer(TimeSpan.FromDays(1), DispatcherPriority.Background, (_, _) => Look()).Start();
+    }
+
     [RelayCommand] void TogglePanel() => ShowPanel = !ShowPanel;
 
     readonly Dictionary<string, TerminalSession> _terminals = [];

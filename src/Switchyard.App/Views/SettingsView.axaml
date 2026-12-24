@@ -147,6 +147,14 @@
         </ItemsControl>
       </StackPanel>
 
+      <TextBlock Text="{Binding VersionLabel}" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
+      <CheckBox IsChecked="{Binding CheckForUpdates}" Content="Ask GitHub once a day whether there is a newer version" />
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button Classes="small" Content="Check now" Command="{Binding FindUpdateCommand}" />
+        <Button Classes="small" Content="Open the download page" Command="{Binding OpenUpdateCommand}" IsVisible="{Binding Update, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <TextBlock Text="{Binding UpdateStatus}" Classes="faint" VerticalAlignment="Center" />
+      </StackPanel>
+
       <Button Classes="small" Content="Open the log folder" Command="{Binding OpenLogCommand}" HorizontalAlignment="Left" Margin="0,12,0,0" ToolTip.Tip="Errors are written there. Your conversations are not" />
 
       <TextBlock Text="Shortcuts" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Switchyard
+Comment=Run coding agents side by side
+Exec=/opt/switchyard/Switchyard
+Icon=switchyard
+Terminal=false
+Categories=Development;
