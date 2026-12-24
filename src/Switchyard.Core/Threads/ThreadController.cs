@@ -283,7 +283,7 @@ public sealed class ThreadController : IAsyncDisposable
         catch (GitException e)
         {
             _noSnapshots = true; // Too slow or not possible here, so do not hold up every message.
-            System.Diagnostics.Trace.TraceWarning($"Could not record the files: {e.Message}");
+            Log.Write($"Could not record the files: {e.Message}");
             return null;
         }
         finally { _files.Release(); }
@@ -629,10 +629,11 @@ public sealed class ThreadController : IAsyncDisposable
     async Task SaveSoonAsync()
     {
         await Task.Delay(700);
-        if (!_disposed) Save();
+        while (!_disposed && !Save()) await Task.Delay(_workspace.SaveRetry);
     }
 
-    void Save()
+    /// <summary>False when it has to be tried again. The workspace tells the user.</summary>
+    bool Save()
     {
         lock (_saveGate) // One writer at a time keeps the newest version last.
         {
@@ -642,8 +643,7 @@ public sealed class ThreadController : IAsyncDisposable
                 _saveScheduled = false;
                 json = AppStore.SerializeThread(Record);
             }
-            try { _workspace.Store.SaveThread(Record.Id, json); }
-            catch (IOException e) { System.Diagnostics.Trace.TraceError($"Could not save a thread: {e.Message}"); }
+            return _workspace.TrySave(Record.Id, () => _workspace.Store.SaveThread(Record.Id, json));
         }
     }
 
@@ -675,6 +675,6 @@ public sealed class ThreadController : IAsyncDisposable
     {
         _disposed = true;
         await CloseSessionAsync();
-        lock (_saveGate) _workspace.Store.DeleteThread(Record.Id);
+        lock (_saveGate) _workspace.TryDelete(Record.Id);
     }
 }

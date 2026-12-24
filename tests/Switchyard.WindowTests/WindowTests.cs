@@ -1,0 +1,140 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Threading;
+using Switchyard.App;
+using Switchyard.App.ViewModels;
+using Switchyard.App.Views;
+using Switchyard.Core;
+using Switchyard.Core.Git;
+
+namespace Switchyard.WindowTests;
+
+public class WindowTests
+{
+    [Fact]
+    public Task A_message_is_sent_and_answered() => WindowHost.RunAsync(async w =>
+    {
+        await w.SendAsync("hello");
+        await w.UntilAsync(() => w.Thread.Entries.Count == 2, "an answer");
+        Assert.Equal("", w.Thread.Draft);
+        Assert.Equal("hello", w.Thread.Title);
+        w.Shot("answered");
+    });
+
+    [Fact]
+    public Task Picking_a_branch_switches_to_it() => WindowHost.RunAsync(async w =>
+    {
+        await w.UntilAsync(() => w.Model.Repository.BranchName == "main", "the branch");
+        await w.ClickAsync(w.All<Button>().First(b => ToolTip.GetTip(b) as string == "Switch or create a branch"));
+        await w.UntilAsync(() => w.All<Button>().Any(b => b.DataContext is Branch { Name: "other" }), "the list of branches");
+        await w.ClickAsync(w.All<Button>().First(b => b.DataContext is Branch { Name: "other" }));
+        await w.UntilAsync(() => w.Model.Repository.BranchName == "other", "the other branch");
+        Assert.DoesNotContain(w.All<Button>(), b => b.DataContext is Branch);
+    });
+
+    [Fact]
+    public Task Search_opens_the_message_that_matches() => WindowHost.RunAsync(async w =>
+    {
+        await w.SendAsync("find the needle");
+        await w.UntilAsync(() => w.Thread.Entries.Count == 2, "an answer");
+        w.Thread.Controller.Rename("Talk");
+        var talk = w.Thread;
+        w.Model.NewThreadCommand.Execute(null);
+        await w.PressAsync(PhysicalKey.K, command: true);
+        Assert.Equal("SearchBox", w.Focused);
+        await w.TypeAsync("needle");
+        await w.UntilAsync(() => w.Model.SearchHits.Count == 1, "a search result");
+        await w.PressAsync(PhysicalKey.Enter);
+        Assert.Same(talk, w.Thread);
+        Assert.True(talk.IsFinding);
+        await w.PressAsync(PhysicalKey.F, command: true);
+        Assert.Equal("FindBox", w.Focused);
+        await w.PressAsync(PhysicalKey.Escape);
+        Assert.False(talk.IsFinding);
+    });
+
+    [Fact]
+    public Task Keys_and_clicks_go_to_the_side_they_are_meant_for() => WindowHost.RunAsync(async w =>
+    {
+        await w.SendAsync("left");
+        await w.UntilAsync(() => w.Thread.Entries.Count == 2, "an answer");
+        var left = w.Thread;
+        await w.PressAsync(PhysicalKey.D, command: true);
+        await w.UntilAsync(() => w.Focused == "Input" && w.Thread != left, "the new side");
+        await w.TypeAsync("for the right");
+        Assert.Equal("for the right", w.Thread.Draft);
+        await w.ClickAsync(w.All<ScrollViewer>().First(s => s.Name == "Scroller"));
+        Assert.Same(left, w.Thread);
+        await w.TypeAsync("for the left");
+        Assert.Equal("for the left", left.Draft);
+        w.Shot("split");
+        await w.PressAsync(PhysicalKey.W, command: true);
+        Assert.Single(w.Model.Panes);
+        Assert.Equal("for the right", w.Thread.Draft);
+    });
+
+    [Fact]
+    public Task Suggestions_are_picked_with_the_keyboard() => WindowHost.RunAsync(async w =>
+    {
+        w.Named<TextBox>("Input").Focus();
+        await w.TypeAsync("see @");
+        await w.UntilAsync(() => w.Thread.Suggestions.Count == 2, "files");
+        Assert.Equal(0, w.Named<ListBox>("SuggestionList").SelectedIndex);
+        await w.PressAsync(PhysicalKey.ArrowDown);
+        await w.PressAsync(PhysicalKey.Enter);
+        Assert.Equal("see @b.txt ", w.Thread.Draft);
+        Assert.False(w.Thread.IsBusy);
+    });
+
+    [Fact]
+    public Task One_task_goes_to_two_models() => WindowHost.RunAsync(async w =>
+    {
+        w.Named<TextBox>("Input").Focus();
+        await w.TypeAsync("compare");
+        await w.ClickAsync(w.Button("Several…"));
+        await w.UntilAsync(() => w.All<CheckBox>().Count(c => c.DataContext is AgentOption) > 1, "the agents");
+        await w.ClickAsync(w.All<CheckBox>().First(c => c.DataContext is AgentOption { Chosen: false }));
+        await w.ClickAsync(w.Button("Send to these"));
+        await w.UntilAsync(() => w.Model.Panes.Count == 2 && w.Model.Panes.All(p => p.Selected is { IsBusy: false, Entries.Count: >= 2 }), "two answers");
+    });
+
+    [Fact]
+    public Task Changes_are_undone_and_redone() => WindowHost.RunAsync(async w =>
+    {
+        var made = Path.Combine(w.Repo, "made.txt");
+        await w.SendAsync("slow");
+        await w.UntilAsync(() => w.Thread.Entries.Count == 2, "work to begin");
+        File.WriteAllText(made, "x");
+        await w.ClickAsync(w.Button("Stop"));
+        await w.UntilAsync(() => w.Thread.LastChanges is not null, "the changes");
+        await w.ClickAsync(w.Button("Undo changes"));
+        await w.UntilAsync(() => !File.Exists(made), "the undo");
+        await w.ClickAsync(w.Button("Redo changes"));
+        await w.UntilAsync(() => File.Exists(made), "the redo");
+    });
+
+    [Fact]
+    public Task An_unexpected_error_is_shown_and_the_app_goes_on() => WindowHost.RunAsync(async w =>
+    {
+        var log = Path.Combine(Log.Start(w.Workspace.Store.Home), "switchyard.log");
+        Safety.WatchWindow(w.Model.Report);
+        Dispatcher.UIThread.Post(() => throw new InvalidOperationException("a surprise"));
+        await w.PumpAsync();
+        Assert.Contains("a surprise", w.Model.Message);
+        Assert.Contains("a surprise", File.ReadAllText(log));
+        await w.SendAsync("still here");
+        await w.UntilAsync(() => w.Thread.Entries.Count == 2, "an answer afterwards");
+    });
+
+    [Fact]
+    public Task Settings_open_and_close() => WindowHost.RunAsync(async w =>
+    {
+        w.Model.ToggleSettingsCommand.Execute(null);
+        await w.PumpAsync(500);
+        Assert.Single(w.All<SettingsView>());
+        w.Shot("settings");
+        w.Model.Theme = AppTheme.Dark;
+        await w.ClickAsync(w.Button("Done"));
+        Assert.Empty(w.All<SettingsView>());
+    });
+}

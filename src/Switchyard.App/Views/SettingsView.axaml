@@ -132,6 +132,8 @@
         </ItemsControl>
       </StackPanel>
 
+      <Button Classes="small" Content="Open the log folder" Command="{Binding OpenLogCommand}" HorizontalAlignment="Left" Margin="0,12,0,0" ToolTip.Tip="Errors are written there. Your conversations are not" />
+
       <TextBlock Text="Shortcuts" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
       <SelectableTextBlock Text="{Binding Shortcuts}" Classes="mono" LineHeight="20" />
     </StackPanel>

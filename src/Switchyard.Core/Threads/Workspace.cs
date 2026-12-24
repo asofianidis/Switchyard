@@ -44,7 +44,7 @@ public sealed class Workspace : IAsyncDisposable
         if (_projects.FirstOrDefault(p => p.Path == path) is { } existing) return existing;
         var project = new Project { Name = Path.GetFileName(path) is { Length: > 0 } n ? n : path, Path = path };
         _projects.Add(project);
-        Store.SaveProjects(_projects);
+        SaveProjects();
         return project;
     }
 
@@ -53,7 +53,7 @@ public sealed class Workspace : IAsyncDisposable
     {
         foreach (var thread in Threads.Where(t => t.Record.ProjectId == id).ToList()) await DeleteThreadAsync(thread);
         _projects.RemoveAll(p => p.Id == id);
-        Store.SaveProjects(_projects);
+        SaveProjects();
     }
 
     public ThreadController CreateThread(string projectId, string providerId, string? model, string? effort, PermissionMode mode, bool useWorktree, string? worktreePath = null, string? title = null)
@@ -225,7 +225,47 @@ public sealed class Workspace : IAsyncDisposable
         ProviderChanged?.Invoke(providerId);
     }
 
-    public void SaveSettings() => Store.SaveSettings(Settings);
+    public void SaveSettings() => SaveOrRetry("settings", () => Store.SaveSettings(Settings));
+    void SaveProjects() => SaveOrRetry("projects", () => Store.SaveProjects([.. _projects]));
+
+    readonly HashSet<string> _unsaved = [];
+    internal TimeSpan SaveRetry { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>Something could not be saved (the reason), or everything is saved again (null). Raised from any thread.</summary>
+    public event Action<string?>? SavingChanged;
+
+    internal bool TrySave(string what, Action save)
+    {
+        try { save(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            bool first;
+            lock (_unsaved) first = _unsaved.Add(what) && _unsaved.Count == 1;
+            if (first) { Log.Write("Could not save", e); SavingChanged?.Invoke(e.Message); }
+            return false;
+        }
+        bool last;
+        lock (_unsaved) last = _unsaved.Remove(what) && _unsaved.Count == 0;
+        if (last) SavingChanged?.Invoke(null);
+        return true;
+    }
+
+    void SaveOrRetry(string what, Action save)
+    {
+        bool waiting;
+        lock (_unsaved) waiting = _unsaved.Contains(what);
+        if (!TrySave(what, save) && !waiting) _ = RetryAsync();
+        async Task RetryAsync() { do await Task.Delay(SaveRetry); while (!_disposed && !TrySave(what, save)); }
+    }
+
+    internal void TryDelete(string threadId)
+    {
+        lock (_unsaved) _unsaved.Remove(threadId);
+        try { Store.DeleteThread(threadId); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write("Could not delete a thread", e); }
+    }
+
+    volatile bool _disposed;
 
     public void AddCustomAgent(string name, string command, IEnumerable<string> arguments)
     {
@@ -266,6 +306,7 @@ public sealed class Workspace : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
         await _reaper.DisposeAsync();
         await Task.WhenAll(Threads.Select(t => t.DisposeAsync().AsTask()));
         SaveSettings();

@@ -59,7 +59,7 @@ public sealed class AgentProcess : IAsyncDisposable
                 catch (Exception e) when (e is InvalidOperationException or FormatException or KeyNotFoundException)
                 {
                     // One message with an unexpected shape must not end the session.
-                    Trace.TraceWarning($"Ignored an agent message: {e.Message}");
+                    Log.Write($"Ignored an agent message: {e.GetType().Name}"); // Its text could quote the conversation.
                 }
             }
         }
