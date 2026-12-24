@@ -70,6 +70,24 @@ public class UndoTests
     }
 
     [Fact]
+    public async Task Nothing_is_undone_under_another_agent_at_work()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var (folder, thread, turn) = await EditedAsync(host);
+        var other = host.Thread("acp");
+        other.Send(new Prompt("slow", []));
+        await WaitAsync(() => Said(other) == "working");
+        var error = await Assert.ThrowsAsync<GitException>(() => thread.ToggleChangesAsync(turn));
+        Assert.Contains("slow", error.Message);
+        Assert.Equal("agent\n", File.ReadAllText(Path.Combine(folder, "a.txt")));
+        await other.StopAsync();
+        await WaitAsync(() => !other.IsBusy);
+        await thread.ToggleChangesAsync(turn);
+        Assert.True(turn.Changes!.Undone);
+    }
+
+    [Fact]
     public async Task Ignored_files_survive_a_changed_gitignore()
     {
         await using var host = new TestHost();

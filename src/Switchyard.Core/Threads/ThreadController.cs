@@ -309,6 +309,8 @@ public sealed class ThreadController : IAsyncDisposable
         await _files.WaitAsync();
         try
         {
+            if (_workspace.Threads.FirstOrDefault(t => t != this && t.IsBusy && t.WorkingDirectory == WorkingDirectory) is { } other)
+                throw new GitException($"“{other.Record.Title}” is working in the same folder. Wait until it has finished, or stop it first.");
             TurnChanges changes;
             lock (_gate)
             {
