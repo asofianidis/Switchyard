@@ -46,6 +46,29 @@ static class Platform
         }
     }
 
+    // The text comes from agents and users, so it travels as arguments or variables, never as part of a script.
+    const string WindowsToast = """
+        $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+        $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
+        $lines = $xml.GetElementsByTagName('text')
+        $null = $lines.Item(0).AppendChild($xml.CreateTextNode($env:SWITCHYARD_TITLE))
+        $null = $lines.Item(1).AppendChild($xml.CreateTextNode($env:SWITCHYARD_TEXT))
+        $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+        [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($xml))
+        """;
+
+    /// <summary>Shows a system notification through what each system already has. Does nothing where that is missing.</summary>
+    public static void Notify(string title, string text)
+    {
+        var info = OperatingSystem.IsMacOS()
+            ? new ProcessStartInfo("osascript", ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", "--", title, text])
+            : OperatingSystem.IsWindows()
+                ? new ProcessStartInfo("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WindowsToast]) { CreateNoWindow = true }
+                : new ProcessStartInfo("notify-send", ["--app-name=Switchyard", "--", title, text]);
+        if (OperatingSystem.IsWindows()) (info.Environment["SWITCHYARD_TITLE"], info.Environment["SWITCHYARD_TEXT"]) = (title, text);
+        TryStart(info);
+    }
+
     static bool TryStart(ProcessStartInfo info)
     {
         try { Process.Start(info)?.Dispose(); return true; }

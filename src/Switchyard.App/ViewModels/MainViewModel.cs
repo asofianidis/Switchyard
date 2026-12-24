@@ -167,8 +167,31 @@ public sealed partial class MainViewModel : ObservableObject
 
     IEnumerable<ThreadViewModel> AllThreads => Projects.SelectMany(p => p.Threads);
 
+    readonly HashSet<ThreadController> _tracked = [];
+
+    /// <summary>Shows a system notification: title, then text.</summary>
+    public Action<string, string> Notify { get; set; } = Platform.Notify;
+
+    public bool Notifications
+    {
+        get => Workspace.Settings.Notifications;
+        set { Workspace.Settings.Notifications = value; Workspace.SaveSettings(); OnPropertyChanged(); }
+    }
+
+    void NotifyAway(ThreadController controller, string text)
+    {
+        if (!WindowActive && Notifications && !controller.Record.Archived) Notify(controller.Record.Title, text);
+    }
+
     ThreadViewModel Track(ThreadController controller)
     {
+        if (!_tracked.Add(controller)) return new ThreadViewModel(Workspace, controller); // Restored from the archive.
+        controller.InputNeeded += (c, request) => Dispatcher.UIThread.Post(() => NotifyAway(c, request.Questions.Count > 0 ? request.Title : request.IsPlan ? "A plan is ready for review." : $"Needs your approval: {request.Title}"));
+        controller.TurnEnded += (c, outcome) => Dispatcher.UIThread.Post(() =>
+        {
+            if (outcome == TurnOutcome.Interrupted || c.IsBusy) return; // The user stopped it, or a queued message is next.
+            NotifyAway(c, outcome == TurnOutcome.Failed ? "The agent ran into a problem." : "The agent has finished.");
+        });
         controller.Changed += c => _dirty[c] = true;
         controller.TurnEnded += (c, outcome) => Dispatcher.UIThread.Post(() => { if (Selected?.Controller == c) _ = Repository.RefreshAsync(forceGitHub: true); });
         return new ThreadViewModel(Workspace, controller);
