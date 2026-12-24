@@ -31,7 +31,7 @@
                                 Command="{Binding #Root.((vm:MainViewModel)DataContext).SelectCommand}" CommandParameter="{Binding}">
                           <Button.ContextMenu>
                             <ContextMenu>
-                              <MenuItem Header="Rename" Command="{Binding BeginRenameCommand}" />
+                              <MenuItem Header="Rename" Command="{Binding #Root.((vm:MainViewModel)DataContext).RenameThreadCommand}" CommandParameter="{Binding}" />
                               <MenuItem Header="Archive" Command="{Binding #Root.((vm:MainViewModel)DataContext).ArchiveThreadCommand}" CommandParameter="{Binding}" />
                               <MenuItem Header="Delete…" Command="{Binding #Root.((vm:MainViewModel)DataContext).DeleteThreadCommand}" CommandParameter="{Binding}" />
                             </ContextMenu>
@@ -83,7 +83,7 @@
           <TextBlock Text="{Binding ConfirmText}" TextWrapping="Wrap" LineHeight="20" />
           <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
             <Button Content="Cancel" Command="{Binding CancelConfirmCommand}" IsCancel="{Binding ConfirmText, Converter={x:Static ObjectConverters.IsNotNull}}" />
-            <Button Classes="primary" Content="Remove" Command="{Binding ConfirmCommand}" />
+            <Button Classes="primary" Content="{Binding ConfirmAction}" Command="{Binding ConfirmCommand}" />
           </StackPanel>
         </StackPanel>
       </Border>

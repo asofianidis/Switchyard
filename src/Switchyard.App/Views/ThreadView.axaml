@@ -95,7 +95,7 @@
           <Grid ColumnDefinitions="*,Auto" Margin="20,0,12,0">
             <Panel VerticalAlignment="Center">
               <TextBlock Text="{Binding Selected.Title}" Classes="title" FontSize="14" TextTrimming="CharacterEllipsis" IsVisible="{Binding !Selected.IsRenaming, FallbackValue=False}" DoubleTapped="Title_DoubleTapped" ToolTip.Tip="Double-click to rename" />
-              <TextBox x:Name="TitleBox" Text="{Binding Selected.Title}" IsVisible="{Binding Selected.IsRenaming, FallbackValue=False}" LostFocus="Title_LostFocus" KeyDown="Title_KeyDown" MaxWidth="420" HorizontalAlignment="Left" MinWidth="280" />
+              <TextBox x:Name="TitleBox" Text="{Binding Selected.RenameText}" IsVisible="{Binding Selected.IsRenaming, FallbackValue=False}" LostFocus="Title_LostFocus" KeyDown="Title_KeyDown" MaxWidth="420" HorizontalAlignment="Left" MinWidth="280" />
             </Panel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
               <Button Classes="quiet small" Command="{Binding OpenPullRequestTabCommand}" IsVisible="{Binding Repository.PullRequest, Converter={x:Static ObjectConverters.IsNotNull}}" ToolTip.Tip="{Binding Repository.PullRequest.ChecksLabel, FallbackValue={x:Null}}">

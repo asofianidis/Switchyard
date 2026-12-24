@@ -47,9 +47,17 @@ sealed partial class AcpSession : IAgentSession
     readonly string? _authMethod;
     readonly Action<AgentEvent> _emit;
     readonly ConcurrentDictionary<string, JsonNode> _permissions = new();
+    volatile PermissionMode _mode;
+    JsonObject? _modeOption;
+    List<string> _modes = [];
+    volatile string? _currentMode;
+    string? _modeBeforePlan;
+    volatile bool _ready;
     string _sessionId = "";
     bool _images;
     volatile bool _replaying;
+    /// <summary>Segments restart at zero with each process, and a resumed session keeps its id, so messages need a prefix of their own.</summary>
+    readonly string _run = Guid.NewGuid().ToString("n")[..8];
     int _segment;
     char _lastChunk;
 
@@ -58,10 +66,11 @@ sealed partial class AcpSession : IAgentSession
         _process = process;
         _peer = new JsonRpcPeer(process, versioned: true);
         _options = options;
+        _mode = options.Mode;
         _info = info;
         _authMethod = authMethod;
         _emit = emit;
-        _peer.OnNotification = (method, p) => { if (method == "session/update" && !_replaying) OnUpdate(p.Obj("update") ?? []); };
+        _peer.OnNotification = (method, p) => { if (method == "session/update") OnUpdate(p.Obj("update") ?? []); };
         _peer.OnRequest = OnRequest;
         _peer.OnExit = reason => emit(new SessionExited(reason));
         process.OnPlainText = line => { if (Url().Match(line) is { Success: true } url) emit(new Notice($"{info.Name} printed a link: {url.Value}")); };
@@ -94,6 +103,7 @@ sealed partial class AcpSession : IAgentSession
         catch (RpcException e) when (e.Code == AuthRequired) { throw SignInNeeded(e.Message); }
         _emit(new SessionStarted(_sessionId));
         await ConfigureAsync(session, ct);
+        _ready = true;
     }
 
     AgentException SignInNeeded(string reason) =>
@@ -139,13 +149,57 @@ sealed partial class AcpSession : IAgentSession
         }
         if (_options.Effort is { Length: > 0 } level && efforts.Contains(level)) await SetOptionAsync(effort!, level, ct);
 
-        if (_options.Mode != PermissionMode.Plan) return;
-        static bool IsPlan(string? id) => id is not null && (id.Equals("plan", StringComparison.OrdinalIgnoreCase) || id.EndsWith("#plan", StringComparison.OrdinalIgnoreCase));
-        var modeOption = Category("mode");
-        if (Values(modeOption).Select(v => v.Str("value")).FirstOrDefault(IsPlan) is { } value) await SetOptionAsync(modeOption!, value, ct);
-        else if (session.Obj("modes").Items("availableModes").Select(m => m.Str("id")).FirstOrDefault(IsPlan) is { } mode)
-            await _peer.RequestAsync("session/set_mode", new JsonObject { ["sessionId"] = _sessionId, ["modeId"] = mode }, TimeSpan.FromSeconds(30), ct);
-        else throw new AgentException($"{_info.Name} does not offer a plan mode. Choose another permission mode.");
+        _modeOption = Category("mode");
+        _modes = Values(_modeOption).Select(v => v.Str("value")).OfType<string>().ToList();
+        if (_modes.Count == 0)
+        {
+            _modeOption = null;
+            _modes = session.Obj("modes").Items("availableModes").Select(m => m.Str("id")).OfType<string>().ToList();
+        }
+        _currentMode = _modeOption.Str("currentValue") ?? session.Obj("modes").Str("currentModeId") ?? _currentMode;
+        await ApplyPlanAsync(_mode == PermissionMode.Plan, ct);
+    }
+
+    static bool IsPlan(string? id) => IsMode(id, "plan");
+    static bool IsMode(string? id, string name) => id is not null && (id.Equals(name, StringComparison.OrdinalIgnoreCase) || id.EndsWith("#" + name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Plan is the only mode the agent itself has to know about. A resumed session can still be in it.</summary>
+    async Task ApplyPlanAsync(bool plan, CancellationToken ct = default)
+    {
+        if (IsPlan(_currentMode) == plan) return;
+        string target;
+        if (plan)
+        {
+            target = _modes.FirstOrDefault(IsPlan) ?? throw new AgentException($"{_info.Name} does not offer a plan mode. Choose another permission mode.");
+            _modeBeforePlan = _currentMode;
+        }
+        else
+        {
+            // Only well-known working modes: guessing could land in one that skips approvals.
+            target = _modeBeforePlan ?? ((string[])["default", "agent", "code", "build"]).Select(name => _modes.FirstOrDefault(m => IsMode(m, name))).FirstOrDefault(m => m is not null)
+                ?? throw new AgentException($"{_info.Name} could not leave its plan mode.");
+        }
+        if (_modeOption is not null) await SetOptionAsync(_modeOption, target, ct);
+        else await _peer.RequestAsync("session/set_mode", new JsonObject { ["sessionId"] = _sessionId, ["modeId"] = target }, TimeSpan.FromSeconds(30), ct);
+        _currentMode = target;
+    }
+
+    public async Task<bool> SetModeAsync(PermissionMode mode)
+    {
+        var before = _mode;
+        _mode = mode; // The other modes are answered here, in OnRequest, so they apply at once.
+        try { await ApplyPlanAsync(mode == PermissionMode.Plan); }
+        catch { _mode = before; throw; }
+        return true;
+    }
+
+    void OnAgentMode(string? id)
+    {
+        if (id is null) return;
+        _currentMode = id;
+        if (!_ready || IsPlan(id) == (_mode == PermissionMode.Plan)) return;
+        _mode = IsPlan(id) ? PermissionMode.Plan : PermissionMode.Ask;
+        _emit(new ModeChanged(_mode));
     }
 
     Task SetOptionAsync(JsonObject option, string value, CancellationToken ct) => _peer.RequestAsync("session/set_config_option",
@@ -219,7 +273,7 @@ sealed partial class AcpSession : IAgentSession
         })).ToList();
 
         // ACP has no permission levels, so the client answers for the user in the modes that allow it.
-        var automatic = _options.Mode == PermissionMode.FullAccess || (_options.Mode == PermissionMode.AutoEdit && call.Str("kind") == "edit" && InsideWorkspace(call));
+        var automatic = _mode == PermissionMode.FullAccess || (_mode == PermissionMode.AutoEdit && call.Str("kind") == "edit" && InsideWorkspace(call));
         if (automatic && options.FirstOrDefault(o => o.Kind == ChoiceKind.Allow) is { } allow)
         {
             _ = _peer.ReplyAsync(id, new JsonObject { ["outcome"] = new JsonObject { ["outcome"] = "selected", ["optionId"] = allow.Id } });
@@ -241,13 +295,16 @@ sealed partial class AcpSession : IAgentSession
     void OnUpdate(JsonObject update)
     {
         var kind = update.Str("sessionUpdate");
+        if (kind == "current_mode_update") OnAgentMode(update.Str("currentModeId"));
+        else if (kind == "config_option_update") OnAgentMode(update.Items("configOptions").FirstOrDefault(o => o.Str("category") == "mode").Str("currentValue"));
+        if (_replaying) return;
         switch (kind)
         {
             case "agent_message_chunk" or "agent_thought_chunk":
                 // Chunks carry no required id, so a run of the same kind is one message.
                 if (_lastChunk != kind[6]) { _segment++; _lastChunk = kind[6]; }
                 var text = update.Obj("content").Str("text") ?? "";
-                _emit(kind == "agent_message_chunk" ? new TextDelta($"{_sessionId}:{_segment}:m", text) : new ReasoningDelta($"{_sessionId}:{_segment}:t", text));
+                _emit(kind == "agent_message_chunk" ? new TextDelta($"{_run}:{_segment}:m", text) : new ReasoningDelta($"{_run}:{_segment}:t", text));
                 break;
             case "tool_call" or "tool_call_update":
                 if (kind == "tool_call") _lastChunk = default;

@@ -8,6 +8,7 @@
     <PackageReference Include="xunit.v3" Version="4.0.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
     <ProjectReference Include="../../src/Switchyard.Core/Switchyard.Core.csproj" />
+    <ProjectReference Include="../../src/Switchyard.App/Switchyard.App.csproj" />
     <ProjectReference Include="../Switchyard.FakeAgent/Switchyard.FakeAgent.csproj" />
   </ItemGroup>
 </Project>

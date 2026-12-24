@@ -32,7 +32,7 @@
                     <TextBox Text="{Binding ExecutablePath}" Classes="mono" PlaceholderText="Use a different copy (optional)" />
                     <Button Grid.Column="1" Content="Apply" Command="{Binding CheckCommand}" Margin="8,0,0,0" />
                   </Grid>
-                  <CheckBox FontSize="12" IsChecked="{Binding UseKeys}" Content="Use API keys from my shell (may bill the key instead of your plan)" />
+                  <CheckBox FontSize="12" IsChecked="{Binding UseKeys}" Content="Use API keys and cloud accounts from my shell (may bill them instead of your plan)" />
                 </StackPanel>
               </StackPanel>
             </Border>

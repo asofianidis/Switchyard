@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Switchyard.Core.Providers;
 
 namespace Switchyard.Core;
 
@@ -73,6 +74,16 @@ public sealed class ThreadRecord
     public bool Archived { get; set; }
     public TokenUsage? Usage { get; set; }
     public List<ThreadEntry> Entries { get; set; } = [];
+
+    /// <summary>Messages waiting for the current turn to end.</summary>
+    public List<Prompt> Queue { get; set; } = [];
+
+    /// <summary>Queued messages that will not be sent on their own any more, for the composer to pick up.</summary>
+    public List<Prompt> Returned { get; set; } = [];
+
+    /// <summary>What the user has typed but not sent.</summary>
+    public string Draft { get; set; } = "";
+    public List<string> DraftImages { get; set; } = [];
 }
 
 public sealed class ProviderSettings

@@ -55,4 +55,84 @@ public class LiveClaudeTests
         Assert.Equal(ThreadStatus.Idle, thread.Status);
         Assert.Single(thread.Snapshot().Entries, e => e.Kind == EntryKind.Notice && e.Text.StartsWith("The earlier session"));
     }
+
+    static async Task WithClaudeAsync(string model, PermissionMode mode, Func<ThreadController, Task> test)
+    {
+        var executable = Environment.GetEnvironmentVariable("SWITCHYARD_LIVE_CLAUDE");
+        Assert.SkipWhen(string.IsNullOrEmpty(executable), "SWITCHYARD_LIVE_CLAUDE is not set.");
+        await using var host = new TestHost();
+        var settings = new AppSettings();
+        settings.For("claude").ExecutablePath = executable;
+        await using var workspace = new Workspace(new AppStore(Path.Combine(host.Root, "live")), new ProviderCatalog([new ClaudeDriver(settings)]));
+        var thread = workspace.CreateThread(workspace.AddProject(host.Project.Path).Id, "claude", model, "low", mode, false);
+        await test(thread);
+        if (TestContext.Current.TestOutputHelper is { } output)
+            foreach (var e in thread.Snapshot().Entries) output.WriteLine($"{e.Kind}: {e.Text} {e.Tool?.Title} {e.Tool?.Detail} {e.Tool?.Status} {(e.Plan is null ? "" : string.Join("; ", e.Plan))}");
+    }
+
+    static bool RunningCommand(ThreadController t) => t.Snapshot().Entries.Any(e => e.Tool is { Kind: ToolKind.Execute, Status: ToolStatus.Running, Detail: not null });
+    static bool Paused(ThreadController t) => t.Status == ThreadStatus.NeedsInput || !t.IsBusy;
+
+    [Fact]
+    public Task Leaving_full_access_mid_turn_makes_the_next_action_ask() => WithClaudeAsync("haiku", PermissionMode.FullAccess, async thread =>
+    {
+        thread.Send(new Prompt("Do these two steps strictly one after the other, never in parallel. 1: run the shell command `sleep 8` in the foreground. 2: after it has finished, use the Write tool to create after.txt containing hi.", []));
+        await WaitAsync(() => RunningCommand(thread) || !thread.IsBusy, 90);
+        Assert.True(thread.IsBusy);
+        thread.Configure("claude", "haiku", "low", PermissionMode.Ask);
+        await WaitAsync(() => Paused(thread), 90);
+        Assert.Equal(ThreadStatus.NeedsInput, thread.Status);
+        Assert.False(File.Exists(Path.Combine(thread.WorkingDirectory, "after.txt")));
+        Assert.DoesNotContain(thread.Snapshot().Entries, e => e.Kind == EntryKind.Notice);
+        await thread.StopAsync();
+        Assert.Equal(PermissionMode.Ask, thread.Record.Mode);
+    });
+
+    [Fact]
+    public Task Full_access_waits_for_the_next_message() => WithClaudeAsync("haiku", PermissionMode.Ask, async thread =>
+    {
+        thread.Send(new Prompt("Count from 1 to 400 in words, one per line, without tools.", []));
+        await WaitAsync(() => thread.Snapshot().Entries[^1] is { Kind: EntryKind.Assistant, Text.Length: > 20 }, 90);
+        thread.Configure("claude", "haiku", "low", PermissionMode.FullAccess);
+        await WaitAsync(() => thread.Snapshot().Entries.Any(e => e.Kind == EntryKind.Notice), 20);
+        Assert.Contains("starts with your next message", thread.Snapshot().Entries.First(e => e.Kind == EntryKind.Notice).Text);
+        await thread.StopAsync();
+        thread.Send(new Prompt("Use the Write tool to create full.txt containing hi.", []));
+        await WaitAsync(() => Paused(thread), 90);
+        Assert.Equal(ThreadStatus.Idle, thread.Status);
+        Assert.True(File.Exists(Path.Combine(thread.WorkingDirectory, "full.txt")));
+        Assert.Equal(PermissionMode.FullAccess, thread.Record.Mode);
+    });
+
+    [Fact]
+    public Task An_approved_plan_stays_and_edits_ask_first() => WithClaudeAsync("haiku", PermissionMode.Plan, async thread =>
+    {
+        thread.Send(new Prompt("Plan this and nothing more: use the Write tool to create planned.txt containing hi. Do not explore or ask questions. Present the plan for approval with ExitPlanMode straight away, and once it is approved carry it out.", []));
+        await WaitAsync(() => Paused(thread), 120);
+        // Newer versions may write the plan to a file of their own first.
+        var plan = Assert.Single(thread.Snapshot().Requests);
+        Assert.True(plan.IsPlan, plan.Title);
+        Assert.False(string.IsNullOrWhiteSpace(plan.Detail));
+        await thread.AnswerAsync(plan.Id, new InputAnswer("allow"));
+        await WaitAsync(() => Paused(thread), 120);
+        Assert.Equal(PermissionMode.Ask, thread.Record.Mode);
+        Assert.Contains(thread.Snapshot().Entries, e => e.Kind == EntryKind.Assistant && e.Text == $"**Approved plan**\n\n{plan.Detail}");
+        Assert.DoesNotContain(thread.Snapshot().Entries, e => e.Tool?.Title is "Tool" or "ExitPlanMode");
+        var write = Assert.Single(thread.Snapshot().Requests);
+        Assert.Contains("+hi", write.Diff);
+        await thread.AnswerAsync(write.Id, new InputAnswer("allow"));
+        await WaitAsync(() => Paused(thread), 120);
+        Assert.True(File.Exists(Path.Combine(thread.WorkingDirectory, "planned.txt")));
+    });
+
+    [Fact]
+    public Task Task_tools_fill_the_checklist() => WithClaudeAsync("claude-haiku-4-5", PermissionMode.Ask, async thread =>
+    {
+        thread.Send(new Prompt("Use your task tools: create two tasks with the subjects alpha and beta, then mark alpha as completed. Do nothing else.", []));
+        await WaitAsync(() => Paused(thread), 120);
+        var plan = thread.Snapshot().Entries.LastOrDefault(e => e.Kind == EntryKind.Plan)?.Plan;
+        Assert.NotNull(plan);
+        Assert.Equal([new PlanStep("alpha", StepStatus.Completed), new PlanStep("beta", StepStatus.Pending)], plan);
+        Assert.DoesNotContain(thread.Snapshot().Entries, e => e.Tool?.Title.StartsWith("Task") == true);
+    });
 }

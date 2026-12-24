@@ -18,7 +18,13 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
     };
 
     protected override IReadOnlyList<string> Commands => ["claude"];
-    protected override IReadOnlyList<string> ApiKeyVariables => ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+    protected override IReadOnlyList<string> ApiKeyVariables =>
+    [
+        "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+        // These send usage to a cloud account instead of the plan.
+        "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+        "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+    ];
 
     protected override async Task<ProviderStatus> InspectAsync(ProviderStatus status, Dictionary<string, string> env, CancellationToken ct)
     {
@@ -40,13 +46,7 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
         [
             "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--include-partial-messages", "--permission-prompt-tool", "stdio",
-            "--permission-mode", options.Mode switch
-            {
-                PermissionMode.AutoEdit => "acceptEdits",
-                PermissionMode.Plan => "plan",
-                PermissionMode.FullAccess => "bypassPermissions",
-                _ => "default",
-            },
+            "--permission-mode", ModeName(options.Mode),
         ];
         if (options.Model is { Length: > 0 } model and not "default") args.AddRange(["--model", model]);
         if (options.Effort is { Length: > 0 } effort) args.AddRange(["--effort", effort]);
@@ -66,6 +66,14 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
         }
     }
 
+    internal static string ModeName(PermissionMode mode) => mode switch
+    {
+        PermissionMode.AutoEdit => "acceptEdits",
+        PermissionMode.Plan => "plan",
+        PermissionMode.FullAccess => "bypassPermissions",
+        _ => "default",
+    };
+
     internal static byte[] ReadImage(string path) => File.ReadAllBytes(path);
     internal static string ImageType(string path) => MimeType(path);
 }
@@ -78,6 +86,8 @@ sealed class ClaudeSession : IAgentSession
     readonly ConcurrentDictionary<string, JsonObject> _permissions = new();
     readonly HashSet<string> _streamed = [];
     readonly Dictionary<long, string> _blocks = [];
+    readonly Dictionary<string, (string Name, JsonObject Input)> _hidden = [];
+    readonly List<(string Id, PlanStep Step)> _tasks = [];
     string _messageId = "";
     string? _sessionId;
     long _context;
@@ -148,6 +158,13 @@ sealed class ClaudeSession : IAgentSession
         await ControlAsync(new JsonObject { ["subtype"] = "interrupt" });
     }
 
+    public async Task<bool> SetModeAsync(PermissionMode mode)
+    {
+        // Claude Code refuses a late change to bypassPermissions, which surfaces as an AgentException.
+        await ControlAsync(new JsonObject { ["subtype"] = "set_permission_mode", ["mode"] = ClaudeDriver.ModeName(mode) });
+        return true;
+    }
+
     public async Task AnswerAsync(string requestId, InputAnswer answer)
     {
         if (!_permissions.TryRemove(requestId, out var request)) return;
@@ -158,6 +175,8 @@ sealed class ClaudeSession : IAgentSession
             if (answer.Answers is { } answers)
                 input["answers"] = new JsonObject(answers.Select(a => KeyValuePair.Create<string, JsonNode?>(a.Key, a.Value)));
             decision = new JsonObject { ["behavior"] = "allow", ["updatedInput"] = input };
+            if (request.Str("tool_name") == "ExitPlanMode")
+                decision["updatedPermissions"] = new JsonArray(new JsonObject { ["type"] = "setMode", ["mode"] = "default", ["destination"] = "session" });
             if (answer.ChoiceId == "always")
             {
                 var updates = new JsonArray();
@@ -178,6 +197,7 @@ sealed class ClaudeSession : IAgentSession
             ["type"] = "control_response",
             ["response"] = new JsonObject { ["subtype"] = "success", ["request_id"] = requestId, ["response"] = decision },
         });
+        if (request.Str("tool_name") == "ExitPlanMode" && decision.Str("behavior") == "allow") _emit(new ModeChanged(PermissionMode.Ask));
     }
 
     void Receive(JsonObject message)
@@ -230,7 +250,7 @@ sealed class ClaudeSession : IAgentSession
         if (name == "ExitPlanMode")
         {
             _emit(new InputRequested(new InputRequest(id, "Plan ready for review", input.Str("plan"), null,
-                [new("allow", "Approve plan", ChoiceKind.Allow), new("deny", "Keep planning", ChoiceKind.Deny)], [])));
+                [new("allow", "Approve plan", ChoiceKind.Allow), new("deny", "Keep planning", ChoiceKind.Deny)], []) { IsPlan = true }));
             return;
         }
         var view = ClaudeTools.Describe(name, input);
@@ -242,6 +262,8 @@ sealed class ClaudeSession : IAgentSession
 
     void OnSystem(JsonObject message)
     {
+        if (message.Str("subtype") is "init" or "status" && message.Str("permissionMode") is { } name
+            && Enum.GetValues<PermissionMode>().Where(m => ClaudeDriver.ModeName(m) == name).ToList() is [var mode]) _emit(new ModeChanged(mode));
         switch (message.Str("subtype"))
         {
             case "init" when message.Str("session_id") is { } id && id != _sessionId:
@@ -297,8 +319,9 @@ sealed class ClaudeSession : IAgentSession
             var input = block.Obj("input") ?? [];
             var view = ClaudeTools.Describe(name, input);
             if (parent is not null) _emit(new ToolOutputDelta(parent, $"{view.Title}\n"));
-            else if (name == "TodoWrite") _emit(new PlanUpdated(input.Items("todos").Select(t => new PlanStep(t.Str("content") ?? "", PlanStatus(t.Str("status")))).ToList()));
-            else if (!ClaudeTools.IsHidden(name)) _emit(new ToolUpdated(block.Str("id")!, view.Kind, view.Title, view.Detail, Diff: view.Diff));
+            else if (ClaudeTools.IsHidden(name) && block.Str("id") is { } hidden) _hidden[hidden] = (name, input);
+            else _emit(new ToolUpdated(block.Str("id")!, view.Kind, view.Title, view.Detail, Diff: view.Diff));
+            if (parent is null && name == "TodoWrite") _emit(new PlanUpdated(input.Items("todos").Select(t => new PlanStep(t.Str("content") ?? "", PlanStatus(t.Str("status")))).ToList()));
         }
     }
 
@@ -310,9 +333,44 @@ sealed class ClaudeSession : IAgentSession
         foreach (var block in message.Obj("message").Items("content"))
         {
             if (block.Str("type") != "tool_result" || block.Str("tool_use_id") is not { } id) continue;
+            var failed = block.Flag("is_error");
+            string? title = null;
+            if (_hidden.Remove(id, out var hidden))
+            {
+                if (hidden.Name.StartsWith("Task", StringComparison.Ordinal) && !failed) OnTask(hidden.Name, hidden.Input, message.Obj("tool_use_result"));
+                if (hidden.Name != "AskUserQuestion") continue;
+                title = failed ? "Question skipped" : "Question answered"; // The card is gone, so this row keeps the answer.
+            }
             var output = block.Str("content") ?? string.Join('\n', block.Items("content").Select(c => c.Str("text")).Where(t => t is not null));
-            _emit(new ToolUpdated(id, Output: output, Status: block.Flag("is_error") ? ToolStatus.Failed : ToolStatus.Completed));
+            _emit(new ToolUpdated(id, Title: title, Output: output, Status: failed ? ToolStatus.Failed : ToolStatus.Completed));
         }
+    }
+
+    /// <summary>The task tools change one task at a time, so the whole list is kept here.</summary>
+    void OnTask(string tool, JsonObject input, JsonObject? result)
+    {
+        switch (tool)
+        {
+            case "TaskCreate":
+                var created = result.Obj("task").Str("id") ?? $"new-{_tasks.Count}";
+                _tasks.RemoveAll(t => t.Id == created);
+                _tasks.Add((created, new PlanStep(input.Str("subject") ?? result.Obj("task").Str("subject") ?? "", StepStatus.Pending)));
+                break;
+            case "TaskUpdate":
+                if (input.Str("taskId") is not { } id || result is not null && !result.Flag("success")) return;
+                var at = _tasks.FindIndex(t => t.Id == id);
+                if (input.Str("status") == "deleted") { if (at < 0) return; _tasks.RemoveAt(at); break; }
+                var step = at < 0 ? new PlanStep($"Task {id}", StepStatus.Pending) : _tasks[at].Step; // Made before this session was reopened.
+                step = new PlanStep(input.Str("subject") ?? step.Text, input.Str("status") is { } status ? PlanStatus(status) : step.Status);
+                if (at < 0) _tasks.Add((id, step)); else _tasks[at] = (id, step);
+                break;
+            case "TaskList" when result is not null && result["tasks"] is JsonArray:
+                _tasks.Clear();
+                _tasks.AddRange(result.Items("tasks").Select(t => (t.Str("id") ?? "", new PlanStep(t.Str("subject") ?? "", PlanStatus(t.Str("status"))))));
+                break;
+            default: return;
+        }
+        if (_tasks.Count > 0) _emit(new PlanUpdated(_tasks.Select(t => t.Step).ToList()));
     }
 
     void OnLimits(JsonObject? info)
@@ -348,7 +406,7 @@ sealed class ClaudeSession : IAgentSession
 static class ClaudeTools
 {
     /// <summary>These appear as cards of their own (a question, a plan) rather than as tool rows.</summary>
-    public static bool IsHidden(string? name) => name is "AskUserQuestion" or "ExitPlanMode" or "TodoWrite";
+    public static bool IsHidden(string? name) => name is "AskUserQuestion" or "ExitPlanMode" or "TodoWrite" or "TaskCreate" or "TaskUpdate" or "TaskList" or "TaskGet";
 
     public static ToolKind KindOf(string? name) => name switch
     {

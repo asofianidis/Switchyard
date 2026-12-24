@@ -3,11 +3,16 @@ using System.Text.Json.Nodes;
 // Speaks just enough of each protocol to test the drivers over real pipes.
 // The prompt text picks the behaviour: "write", "slow", "crash", or anything else to be echoed.
 if (args is ["--version"]) { Console.WriteLine("fake 1.0"); return; }
+if (args.Contains("-p")) { FakeClaude.Run(args); return; }
 var codex = args is ["app-server"];
 var pending = new Dictionary<long, TaskCompletionSource<JsonNode?>>();
 var cancel = new TaskCompletionSource();
 var gate = new object();
 long next = 100;
+// Real agents keep a session's mode across processes, so this one does too.
+const string modeFile = ".fake-mode";
+string Mode() => File.Exists(modeFile) ? File.ReadAllText(modeFile) : "agent";
+JsonObject Modes() => new() { ["currentModeId"] = Mode(), ["availableModes"] = new JsonArray(new JsonObject { ["id"] = "yolo" }, new JsonObject { ["id"] = "agent" }, new JsonObject { ["id"] = "plan" }) };
 
 void Out(JsonObject m) { if (!codex) m["jsonrpc"] = "2.0"; lock (gate) { Console.Out.WriteLine(m.ToJsonString()); Console.Out.Flush(); } }
 void Notify(string method, JsonObject p) => Out(new JsonObject { ["method"] = method, ["params"] = p });
@@ -28,6 +33,7 @@ void Say(string text)
 async Task<string> Turn(string text)
 {
     if (text.EndsWith("crash")) { Console.Error.WriteLine("boom from stderr"); Environment.Exit(3); }
+    if (text.EndsWith("which mode")) { Say(Mode()); return "end_turn"; }
     if (text.EndsWith("slow")) { Say("working"); await cancel.Task; return "cancelled"; }
     if (text.EndsWith("write"))
     {
@@ -68,10 +74,11 @@ while (Console.In.ReadLine() is { } line)
         case "initialize":
             Reply(new JsonObject { ["protocolVersion"] = 1, ["agentCapabilities"] = new JsonObject { ["loadSession"] = true }, ["authMethods"] = new JsonArray() });
             break;
-        case "session/new": Reply(new JsonObject { ["sessionId"] = "s1", ["models"] = new JsonObject { ["currentModelId"] = "a", ["availableModels"] = new JsonArray(new JsonObject { ["modelId"] = "a", ["name"] = "Model A" }) } }); break;
+        case "session/new": Reply(new JsonObject { ["sessionId"] = "s1", ["modes"] = Modes(), ["models"] = new JsonObject { ["currentModelId"] = "a", ["availableModels"] = new JsonArray(new JsonObject { ["modelId"] = "a", ["name"] = "Model A" }) } }); break;
         case "session/load":
             if (Environment.GetEnvironmentVariable("FAKE_NO_RESUME") == "1") { Fail(-32002, "unknown session"); break; }
-            Say("REPLAYED"); Reply(new JsonObject()); break;
+            Say("REPLAYED"); Reply(new JsonObject { ["modes"] = Modes() }); break;
+        case "session/set_mode": File.WriteAllText(modeFile, p!["modeId"]!.GetValue<string>()); Reply(new JsonObject()); break;
         case "session/cancel": cancel.TrySetResult(); break;
         case "session/prompt":
             _ = Task.Run(async () => Reply(new JsonObject { ["stopReason"] = await Turn(p!["prompt"]![0]!["text"]!.GetValue<string>()) }));

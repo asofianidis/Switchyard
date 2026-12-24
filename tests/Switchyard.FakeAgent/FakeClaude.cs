@@ -1,0 +1,69 @@
+using System.Text.Json.Nodes;
+
+/// <summary>Speaks enough of Claude Code's streaming JSON to test its driver. The prompt text picks the behaviour.</summary>
+static class FakeClaude
+{
+    static void Out(JsonObject m) { Console.Out.WriteLine(m.ToJsonString()); Console.Out.Flush(); }
+    static void Assistant(JsonObject block) => Out(new JsonObject { ["type"] = "assistant", ["message"] = new JsonObject { ["id"] = Guid.NewGuid().ToString(), ["content"] = new JsonArray(block) } });
+    static void Say(string text) => Assistant(new JsonObject { ["type"] = "text", ["text"] = text });
+    static void Use(string id, string tool, JsonObject input) => Assistant(new JsonObject { ["type"] = "tool_use", ["id"] = id, ["name"] = tool, ["input"] = input });
+    static void Done(string id, string text, JsonObject? structured = null) => Out(new JsonObject
+    {
+        ["type"] = "user", ["tool_use_result"] = structured,
+        ["message"] = new JsonObject { ["content"] = new JsonArray(new JsonObject { ["type"] = "tool_result", ["tool_use_id"] = id, ["content"] = text }) },
+    });
+    static void Result(bool failed = false) => Out(new JsonObject { ["type"] = "result", ["subtype"] = failed ? "error" : "success", ["is_error"] = failed, ["result"] = failed ? "limit reached" : "" });
+    static void Ask(string tool, JsonObject input) => Out(new JsonObject { ["type"] = "control_request", ["request_id"] = tool, ["request"] = new JsonObject { ["subtype"] = "can_use_tool", ["tool_name"] = tool, ["input"] = input } });
+
+    public static void Run(string[] args)
+    {
+        var started = args[Array.IndexOf(args, "--permission-mode") + 1];
+        var mode = started;
+        while (Console.In.ReadLine() is { } line)
+        {
+            var m = (JsonObject)JsonNode.Parse(line)!;
+            switch (m["type"]!.GetValue<string>())
+            {
+                case "control_request":
+                    var request = m["request"]!;
+                    var wanted = request["mode"]?.GetValue<string>();
+                    var refused = wanted == "bypassPermissions" && started != wanted;
+                    if (wanted is not null && !refused) mode = wanted;
+                    Out(new JsonObject { ["type"] = "control_response", ["response"] = new JsonObject { ["subtype"] = refused ? "error" : "success", ["request_id"] = m["request_id"]!.DeepClone(), ["error"] = refused ? "refused" : null, ["response"] = new JsonObject() } });
+                    if (wanted is not null && !refused) Say("now " + mode);
+                    if (request["subtype"]!.GetValue<string>() == "interrupt") Result();
+                    break;
+                case "control_response":
+                    var answer = m["response"]!["response"]!;
+                    if (answer["updatedPermissions"]?[0]?["mode"] is { } next) mode = next.GetValue<string>();
+                    Done("c1", "answered");
+                    Result();
+                    break;
+                case "user":
+                    Out(new JsonObject { ["type"] = "system", ["subtype"] = "init", ["session_id"] = "s1", ["permissionMode"] = mode });
+                    var plan = new JsonObject { ["plan"] = "1. Do the thing" };
+                    var questions = new JsonObject { ["questions"] = new JsonArray(new JsonObject { ["question"] = "Which?", ["options"] = new JsonArray(new JsonObject { ["label"] = "A" }) }) };
+                    switch (m["message"]!["content"]!.AsArray()[^1]!["text"]!.GetValue<string>())
+                    {
+                        case "plan": Use("c1", "ExitPlanMode", plan); Ask("ExitPlanMode", (JsonObject)plan.DeepClone()); break;
+                        case "question": Use("c1", "AskUserQuestion", questions); Ask("AskUserQuestion", (JsonObject)questions.DeepClone()); break;
+                        case "tasks":
+                            foreach (var id in (string[])["1", "2"])
+                            {
+                                Use("t" + id, "TaskCreate", new JsonObject { ["subject"] = "step " + id });
+                                Done("t" + id, "created", new JsonObject { ["task"] = new JsonObject { ["id"] = id, ["subject"] = "step " + id } });
+                            }
+                            Use("t3", "TaskUpdate", new JsonObject { ["taskId"] = "1", ["status"] = "completed" });
+                            Done("t3", "updated", new JsonObject { ["success"] = true, ["taskId"] = "1" });
+                            Result();
+                            break;
+                        case "slow": Say("working"); break;
+                        case "fail later": Say("working"); Thread.Sleep(500); Result(failed: true); break;
+                        case "which mode": Say(mode); Result(); break;
+                        case var other: Say("echo: " + other); Result(); break;
+                    }
+                    break;
+            }
+        }
+    }
+}

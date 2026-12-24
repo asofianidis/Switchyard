@@ -1,0 +1,151 @@
+using Switchyard.App.ViewModels;
+using Switchyard.Core;
+using Switchyard.Core.Providers;
+using Switchyard.Core.Threads;
+using static Switchyard.Tests.TestHost;
+
+namespace Switchyard.Tests;
+
+/// <summary>The mode on screen has to be the mode in force.</summary>
+public class ModeTests
+{
+    static string LastSaid(ThreadController t) => t.Snapshot().Entries.Last(e => e.Kind == EntryKind.Assistant).Text;
+    static IEnumerable<string> Notices(ThreadController t) => t.Snapshot().Entries.Where(e => e.Kind == EntryKind.Notice).Select(e => e.Text);
+
+    static async Task<string> AskMode(ThreadController thread)
+    {
+        thread.Send(new Prompt("which mode", []));
+        await WaitAsync(() => !thread.IsBusy);
+        return LastSaid(thread);
+    }
+
+    [Fact]
+    public async Task Claude_leaves_full_access_during_the_turn()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("claude", PermissionMode.FullAccess);
+        thread.Send(new Prompt("slow", []));
+        await WaitAsync(() => Said(thread) == "working");
+        thread.Configure("claude", null, null, PermissionMode.Ask);
+        await WaitAsync(() => LastSaid(thread) == "now default");
+        Assert.True(thread.IsBusy);
+        Assert.Empty(Notices(thread));
+        await thread.StopAsync();
+        Assert.Equal("default", await AskMode(thread));
+        Assert.Equal(PermissionMode.Ask, thread.Record.Mode);
+    }
+
+    [Theory, InlineData("codex", PermissionMode.FullAccess, PermissionMode.Ask), InlineData("claude", PermissionMode.Ask, PermissionMode.FullAccess)]
+    public async Task A_change_that_has_to_wait_says_so(string provider, PermissionMode from, PermissionMode to)
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread(provider, from);
+        thread.Send(new Prompt("slow", []));
+        await WaitAsync(() => Said(thread) == "working");
+        thread.Configure(provider, null, null, to);
+        await WaitAsync(() => Notices(thread).Any());
+        Assert.Contains("starts with your next message", Assert.Single(Notices(thread)));
+        thread.Configure(provider, null, null, from);
+        await WaitAsync(() => Notices(thread).Single().StartsWith("This turn stays in"));
+        await thread.StopAsync();
+    }
+
+    [Fact]
+    public async Task Acp_answers_by_the_new_mode_at_once()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("acp", PermissionMode.FullAccess);
+        thread.Send(new Prompt("slow", []));
+        await WaitAsync(() => Said(thread) == "working");
+        thread.Configure("acp", null, null, PermissionMode.Plan);
+        await WaitAsync(() => File.Exists(Path.Combine(host.Project.Path, ".fake-mode")));
+        Assert.Empty(Notices(thread));
+        await thread.StopAsync();
+        Assert.Equal("plan", await AskMode(thread));
+    }
+
+    [Fact]
+    public async Task Acp_leaves_plan_mode_when_the_session_resumes()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("acp", PermissionMode.Plan);
+        Assert.Equal("plan", await AskMode(thread));
+        await thread.CloseSessionAsync();
+        thread.Configure("acp", null, null, PermissionMode.Ask);
+        Assert.Equal("agent", await AskMode(thread)); // Not "yolo", which this agent lists first.
+        Assert.Empty(Notices(thread));
+    }
+
+    [Fact]
+    public async Task A_mode_picked_while_the_agent_starts_is_used()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("claude", PermissionMode.FullAccess);
+        thread.Send(new Prompt("which mode", []));
+        thread.Configure("claude", null, null, PermissionMode.Ask);
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Equal("default", LastSaid(thread));
+        Assert.Empty(Notices(thread));
+    }
+
+    [Fact]
+    public async Task Approving_a_plan_keeps_it_and_leaves_plan_mode()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("claude", PermissionMode.Plan);
+        var view = new ThreadViewModel(host.Workspace, thread);
+        thread.Send(new Prompt("plan", []));
+        await WaitAsync(() => thread.Status == ThreadStatus.NeedsInput);
+        await thread.AnswerAsync(thread.Snapshot().Requests[0].Id, new InputAnswer("allow"));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Equal("**Approved plan**\n\n1. Do the thing", Said(thread));
+        Assert.DoesNotContain(thread.Snapshot().Entries, e => e.Kind == EntryKind.Tool);
+        Assert.Equal(PermissionMode.Ask, thread.Record.Mode);
+        view.Sync(true);
+        Assert.Equal(PermissionMode.Ask, view.Mode.Mode);
+        Assert.Equal("default", await AskMode(thread));
+        await thread.CloseSessionAsync();
+        Assert.Equal("default", await AskMode(thread));
+    }
+
+    [Fact]
+    public async Task Declining_a_plan_keeps_it_and_stays_in_plan_mode()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("claude", PermissionMode.Plan);
+        thread.Send(new Prompt("plan", []));
+        await WaitAsync(() => thread.Status == ThreadStatus.NeedsInput);
+        await thread.AnswerAsync(thread.Snapshot().Requests[0].Id, new InputAnswer("deny"));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.StartsWith("**Plan, not approved**", Said(thread));
+        Assert.Equal(PermissionMode.Plan, thread.Record.Mode);
+    }
+
+    [Fact]
+    public async Task Claude_tasks_become_a_checklist_and_answers_keep_a_named_row()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("claude");
+        thread.Send(new Prompt("tasks", []));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.DoesNotContain(thread.Snapshot().Entries, e => e.Kind == EntryKind.Tool);
+        Assert.Equal([new PlanStep("step 1", StepStatus.Completed), new PlanStep("step 2", StepStatus.Pending)], Assert.Single(thread.Snapshot().Entries, e => e.Kind == EntryKind.Plan).Plan!);
+
+        thread.Send(new Prompt("question", []));
+        await WaitAsync(() => thread.Status == ThreadStatus.NeedsInput);
+        await thread.AnswerAsync(thread.Snapshot().Requests[0].Id, new InputAnswer(Answers: new Dictionary<string, string> { ["Which?"] = "A" }));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Equal("Question answered", Assert.Single(thread.Snapshot().Entries, e => e.Kind == EntryKind.Tool).Tool!.Title);
+    }
+
+    [Fact]
+    public void Claude_settings_from_the_shell_stay_unless_another_agent_set_them()
+    {
+        var own = new Dictionary<string, string> { ["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = "1" };
+        ShellEnvironment.RemoveParentAgent(own);
+        Assert.Single(own);
+        var nested = new Dictionary<string, string> { ["CLAUDECODE"] = "1", ["CLAUDE_CODE_SESSION_ID"] = "x", ["HOME"] = "h" };
+        ShellEnvironment.RemoveParentAgent(nested);
+        Assert.Equal(["HOME"], nested.Keys);
+    }
+}

@@ -25,11 +25,12 @@ sealed class TestHost : IAsyncDisposable
     {
         var store = new AppStore(Path.Combine(Root, "home"));
         var settings = store.LoadSettings();
-        settings.For("codex").ExecutablePath = FakeAgent;
+        settings.For("codex").ExecutablePath = settings.For("claude").ExecutablePath = FakeAgent;
         return new Workspace(store, new ProviderCatalog(
         [
             new AcpDriver(new DriverInfo("acp", "Fake", "", ""), new AcpLaunch([FakeAgent], ["acp"], null, []), settings),
             new CodexDriver(settings),
+            new ClaudeDriver(settings),
         ]));
     }
 

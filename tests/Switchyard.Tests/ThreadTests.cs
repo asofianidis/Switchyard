@@ -124,7 +124,7 @@ public class ThreadTests
         restored.Send(new Prompt("more", []));
         await WaitAsync(() => !restored.IsBusy);
         Assert.DoesNotContain("REPLAYED", Said(restored));
-        Assert.EndsWith("echo: more", Said(restored));
+        Assert.Equal("echo: hello|echo: more", Said(restored)); // A message of its own, not added to the old one.
         Assert.DoesNotContain(restored.Snapshot().Entries, e => e.Kind is EntryKind.Notice or EntryKind.Error);
     }
 

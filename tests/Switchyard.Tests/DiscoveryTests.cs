@@ -40,7 +40,7 @@ public sealed class DiscoveryTests : IDisposable
         await using var host = new TestHost();
         host.Workspace.Settings.For("acp").Enabled = true;
         await host.Workspace.ProbeAllAsync();
-        Assert.Equal(["acp", "codex"], host.Workspace.AvailableProviders().Select(p => p.Id));
+        Assert.Equal(["acp", "codex", "claude"], host.Workspace.AvailableProviders().Select(p => p.Id));
 
         var settings = new AppSettings();
         await using var other = new Core.Threads.Workspace(new AppStore(Path.Combine(_root, "home")), new ProviderCatalog(
