@@ -46,6 +46,7 @@ public sealed class App : Application
             closing = true;
             e.Cancel = true;
             window.Hide();
+            model.CloseTerminals();
             await Task.WhenAny(workspace.DisposeAsync().AsTask(), Task.Delay(5000));
             desktop.Shutdown();
         };

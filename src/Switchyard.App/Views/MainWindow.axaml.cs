@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Switchyard.App.Controls;
 using Switchyard.App.ViewModels;
@@ -34,6 +35,10 @@ public sealed partial class MainWindow : Window
         {
             if (e.Property == ColumnDefinition.WidthProperty && Model is { ShowPanel: true, Selected: not null } model && Layout.ColumnDefinitions[2].Width is { IsAbsolute: true, Value: >= 280 } width) model.Workspace.Settings.PanelWidth = width.Value;
         };
+        Layout.RowDefinitions[2].PropertyChanged += (_, e) =>
+        {
+            if (e.Property == RowDefinition.HeightProperty && Model is { Terminal: not null } model && Layout.RowDefinitions[2].Height is { IsAbsolute: true, Value: >= 80 } height) model.Workspace.Settings.TerminalHeight = height.Value;
+        };
         Activated += (_, _) => SetActive(true);
         Deactivated += (_, _) => SetActive(false);
         AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel);
@@ -47,12 +52,21 @@ public sealed partial class MainWindow : Window
         if (Model is not { } model) return;
         ShowPanel(model);
         model.PropertyChanged += (_, change) => { if (change.PropertyName is nameof(MainViewModel.ShowPanel) or nameof(MainViewModel.Selected)) ShowPanel(model); };
+        ShowTerminal(model);
+        model.PropertyChanged += (_, change) => { if (change.PropertyName == nameof(MainViewModel.Terminal)) ShowTerminal(model); };
         model.ShowWindowRequested += () => { if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); };
         model.Panes.CollectionChanged += (_, _) => FitPanel();
     }
 
     void ShowPanel(MainViewModel model) =>
         Layout.ColumnDefinitions[2].Width = new GridLength(model is { ShowPanel: true, Selected: not null } ? Math.Max(280, model.Workspace.Settings.PanelWidth) : 0);
+
+    void ShowTerminal(MainViewModel model)
+    {
+        var open = model.Terminal is not null;
+        if (open != Layout.RowDefinitions[2].Height.Value > 0 || !open) Layout.RowDefinitions[2].Height = new GridLength(open ? Math.Clamp(model.Workspace.Settings.TerminalHeight, 80, Math.Max(80, ClientSize.Height - 300)) : 0);
+        Layout.RowDefinitions[2].MinHeight = open ? 80 : 0;
+    }
 
     /// <summary>Where the side panel would squeeze the conversations, it steps aside until there is room again.</summary>
     void FitPanel()
@@ -79,7 +93,17 @@ public sealed partial class MainWindow : Window
     void OnKey(object? sender, KeyEventArgs e)
     {
         var command = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
-        if (e.KeyModifiers != command || Model is not { } model) return;
+        if (Model is not { } model) return;
+        if (e is { KeyModifiers: KeyModifiers.Control, Key: Key.OemTilde } && !model.ShowSettings)
+        {
+            model.ToggleTerminalCommand.Execute(null);
+            if (model.ShowTerminal) Dispatcher.UIThread.Post(() => Shell.Focus(), DispatcherPriority.Background);
+            else model.ActivePane.Focus();
+            e.Handled = true;
+            return;
+        }
+        if (e.KeyModifiers != command) return;
+        if (!OperatingSystem.IsMacOS() && Shell.IsFocused) return; // The shell uses the same keys, such as Ctrl+D and Ctrl+W.
         switch (e.Key)
         {
             case Key.N: model.NewThread(null); break;

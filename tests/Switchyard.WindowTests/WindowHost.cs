@@ -57,7 +57,7 @@ sealed class WindowHost
                 var host = new WindowHost { Repo = repo, Workspace = workspace, Model = model, Window = window };
                 try { await host.PumpAsync(); await test(host); }
                 catch when (Environment.GetEnvironmentVariable("SWITCHYARD_SHOTS") is { Length: > 0 }) { host.Shot("failed"); throw; }
-                finally { window.Close(); await workspace.DisposeAsync(); }
+                finally { model.CloseTerminals(); window.Close(); await workspace.DisposeAsync(); }
                 return 0;
             }, CancellationToken.None).WaitAsync(TimeSpan.FromMinutes(2));
         }

@@ -8,6 +8,7 @@ using CommunityToolkit.Mvvm.Input;
 using Switchyard.Core;
 using Switchyard.Core.Git;
 using Switchyard.Core.Providers;
+using Switchyard.Core.Terminal;
 using Switchyard.Core.Threads;
 
 namespace Switchyard.App.ViewModels;
@@ -177,6 +178,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         if (last is not null) Select(last);
         else if (Projects.Count > 0) NewThread(Projects[0]);
+        ShowTerminal = workspace.Settings.ShowTerminal;
 
         // Agents can produce hundreds of events a second; the screen takes them in batches.
         new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_, _) => Flush()).Start();
@@ -319,7 +321,7 @@ public sealed partial class MainViewModel : ObservableObject
             _dirty.TryRemove(controller, out _); // Cleared first, so a change made during the sync is seen next time.
             if (AllThreads.FirstOrDefault(t => t.Controller == controller) is { } view) { view.Sync(view.IsShown); changed = true; }
         }
-        if (changed) Arrange();
+        if (changed) { Arrange(); FollowTerminal(); } // A worktree can have been made.
         if (_dirtyProviders.IsEmpty) return;
         foreach (var id in _dirtyProviders.Keys)
         {
@@ -376,6 +378,7 @@ public sealed partial class MainViewModel : ObservableObject
         Workspace.Settings.LastThreadId = pane.Selected?.Controller.Record.Id;
         if (Selected == pane.Selected) return;
         Selected = pane.Selected;
+        FollowTerminal();
         Arrange();
         _ = Repository.ShowAsync(Selected);
     }
@@ -513,6 +516,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     async Task<bool> RemoveWorktreeAsync(Project project, string path)
     {
+        if (AllThreads.All(t => t.Controller.WorkingDirectory != path)) await CloseTerminalAsync(path);
         try { await Workspace.Git.RemoveWorktreeAsync(project.Path, path); return true; }
         catch (GitException e) { Report($"The worktree at {path} was kept. {e.Message}"); return false; }
     }
@@ -553,9 +557,11 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     void RemoveProject(ProjectViewModel project) => Ask($"Remove {project.Project.Name} and its threads from Switchyard? The folder itself is not touched.", "Remove", async () =>
     {
+        var folders = project.Threads.Select(t => t.Controller.WorkingDirectory).Append(project.Project.Path).Distinct().ToList();
         foreach (var thread in project.Threads.ToList()) Remove(thread);
         Projects.Remove(project);
         HasProjects = Projects.Count > 0;
+        foreach (var folder in folders) await CloseTerminalAsync(folder);
         await Workspace.RemoveProjectAsync(project.Project.Id);
     });
 
@@ -678,6 +684,7 @@ public sealed partial class MainViewModel : ObservableObject
                 var worktree = Workspace.CanRemoveWorktree(record) ? record.WorktreePath : null;
                 Remove(other);
                 await Workspace.DeleteThreadAsync(other.Controller);
+                if (worktree is not null) await CloseTerminalAsync(worktree);
                 try { if (worktree is not null) await Workspace.Git.DiscardWorktreeAsync(Workspace.GetProject(record.ProjectId).Path, worktree); }
                 catch (GitException e) { Report($"The worktree at {worktree} was kept. {e.Message}"); }
             }
@@ -791,7 +798,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         ("N", "New thread"), ("K", "Search all threads"), ("F", "Find in this thread"), ("E", "Open in editor"), ("D", "New thread beside this one"), ("1 to 4", "Go to a thread shown side by side"), ("W", "Close a thread shown side by side"), ("J", "Show or hide the side panel"),
         (".", "Stop the agent"), (",", "Settings"), ("+  -  0", "Text size"),
-    }.Select(s => $"{Modifier} {s.Item1}   {s.Item2}"));
+    }.Select(s => $"{Modifier} {s.Item1}   {s.Item2}").Append("Ctrl `   Show or hide the terminal"));
 
     public bool SendWithModifier
     {
@@ -847,6 +854,32 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand] void TogglePanel() => ShowPanel = !ShowPanel;
+
+    readonly Dictionary<string, TerminalSession> _terminals = [];
+    [ObservableProperty] public partial bool ShowTerminal { get; set; }
+
+    /// <summary>The terminal of the folder that the selected thread works in. Every folder has its own.</summary>
+    [ObservableProperty] public partial TerminalSession? Terminal { get; set; }
+    [RelayCommand] void ToggleTerminal() => ShowTerminal = !ShowTerminal;
+    partial void OnShowTerminalChanged(bool value) { Workspace.Settings.ShowTerminal = value; FollowTerminal(); }
+
+    void FollowTerminal()
+    {
+        if (!ShowTerminal || Selected?.Controller.WorkingDirectory is not { } folder) { Terminal = null; return; }
+        if (!_terminals.TryGetValue(folder, out var terminal)) _terminals[folder] = terminal = new TerminalSession(folder);
+        Terminal = terminal;
+    }
+
+    /// <summary>Ends the shell of a folder that is about to go away.</summary>
+    async Task CloseTerminalAsync(string folder)
+    {
+        if (!_terminals.Remove(folder, out var terminal)) return;
+        terminal.Dispose();
+        FollowTerminal();
+        if (OperatingSystem.IsWindows()) await Task.Delay(1000); // The folder stays in use until the shell has gone.
+    }
+
+    public void CloseTerminals() { foreach (var terminal in _terminals.Values) terminal.Dispose(); _terminals.Clear(); }
     [RelayCommand] void OpenPullRequestTab() { ShowPanel = true; Repository.Tab = 1; }
 
     [RelayCommand]
