@@ -508,6 +508,16 @@ public sealed partial class MainViewModel : ObservableObject
         foreach (var thread in Workspace.Threads.Where(t => t.Record.Archived).OrderByDescending(t => t.Record.UpdatedAt)) Archived.Add(new ThreadViewModel(Workspace, thread));
     }
 
+    /// <summary>Undoes or redoes what a turn changed on disk; without a message, the latest one.</summary>
+    public async Task ToggleChangesAsync(ThreadViewModel thread, ThreadEntry? message = null)
+    {
+        message ??= thread.Controller.Snapshot().Entries.LastOrDefault(e => e.Kind == EntryKind.User);
+        if (message is null) return;
+        try { await thread.Controller.ToggleChangesAsync(message); }
+        catch (GitException e) { Report(e.Message); return; }
+        if (Selected == thread) await Repository.RefreshAsync(force: true);
+    }
+
     /// <summary>Goes on from an earlier message in a new thread, and leaves this one as it is.</summary>
     public void Fork(ThreadViewModel thread, ThreadEntry message)
     {

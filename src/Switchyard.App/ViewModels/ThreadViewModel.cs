@@ -301,6 +301,7 @@ public sealed partial class ThreadViewModel : ObservableObject
         Age = AgeOf(Controller.Record.UpdatedAt);
         IsBusy = Controller.IsBusy;
         IsEmpty = entries.Count == 0;
+        LastChanges = IsBusy ? null : entries.LastOrDefault(e => e.Kind == EntryKind.User)?.Changes;
         CanRetry = !IsBusy && entries is [.., { Kind: EntryKind.Error }] && entries.Any(e => e.Kind == EntryKind.User);
         CanChooseWorktree = IsEmpty && Controller.Record.WorktreePath is null;
         QueueLabel = queued.Count == 0 ? null : queued.Count == 1 ? "Sends when this turn ends" : $"{queued.Count} messages send in order when this turn ends";
@@ -428,6 +429,13 @@ public sealed partial class ThreadViewModel : ObservableObject
         Draft = Draft[..token.Start] + text + rest;
         return token.Start + suggestion.Text.Length + 1;
     }
+
+    /// <summary>What the latest turn changed on disk.</summary>
+    [ObservableProperty] public partial TurnChanges? LastChanges { get; set; }
+    public string? LastChangesLabel => LastChanges is null ? null : $"{UserEntry.Files(LastChanges.Count)} changed{(LastChanges.Undone ? ", then undone" : "")}";
+    public string? LastChangesAction => UserEntry.ActionFor(LastChanges);
+    public string? LastChangesTip => UserEntry.TipFor(LastChanges);
+    partial void OnLastChangesChanged(TurnChanges? value) { OnPropertyChanged(nameof(LastChangesLabel)); OnPropertyChanged(nameof(LastChangesAction)); OnPropertyChanged(nameof(LastChangesTip)); }
 
     [ObservableProperty] public partial bool CanRetry { get; set; }
     [RelayCommand] void Retry() => Controller.Retry();

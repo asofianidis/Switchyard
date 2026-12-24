@@ -30,6 +30,7 @@
         </StackPanel>
       </Border>
       <StackPanel Classes="actions" Orientation="Horizontal" HorizontalAlignment="Right">
+        <Button Classes="quiet small" Content="{Binding ChangesAction}" Click="Changes_Click" ToolTip.Tip="{Binding ChangesTip}" IsVisible="{Binding ChangesAction, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <Button Classes="quiet small" Content="Use again" Click="UseAgain_Click" ToolTip.Tip="Copy it into the message box" />
         <Button Classes="quiet small" Content="Fork" Click="Fork_Click" ToolTip.Tip="Change it and go on from here in a new thread. Files stay as they are now" />
       </StackPanel>
@@ -192,6 +193,10 @@
               <TextBlock Text="{Binding Selected.Controller.WorkingDirectory, FallbackValue=''}" Classes="mono faint" TextWrapping="Wrap" />
             </StackPanel>
             <ItemsControl x:Name="Transcript" ItemsSource="{Binding Selected.Entries}" />
+            <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,6" IsVisible="{Binding Selected.LastChangesLabel, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}">
+              <TextBlock Text="{Binding Selected.LastChangesLabel, FallbackValue=''}" Classes="faint" VerticalAlignment="Center" />
+              <Button Classes="quiet small" Content="{Binding Selected.LastChangesAction, FallbackValue=''}" Click="Changes_Click" ToolTip.Tip="{Binding Selected.LastChangesTip, FallbackValue={x:Null}}" />
+            </StackPanel>
             <Button Content="Try again" HorizontalAlignment="Left" Margin="0,6" Command="{Binding Selected.RetryCommand}" IsVisible="{Binding Selected.CanRetry, FallbackValue=False}" ToolTip.Tip="Send your last message again" />
             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8" IsVisible="{Binding Selected.Status, Converter={x:Static v:Is.Working}, FallbackValue=False}">
               <Ellipse Classes="lamp go pulse">

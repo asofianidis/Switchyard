@@ -27,6 +27,10 @@ public sealed class ThreadController : IAsyncDisposable
     int _epoch;
     int _attempt;
     bool _busy;
+    readonly SemaphoreSlim _files = new(1, 1);
+    ThreadEntry? _turn;
+    Task<string?> _before = Task.FromResult<string?>(null);
+    bool _noSnapshots;
     bool _stopping;
     bool _saveScheduled;
     volatile bool _disposed;
@@ -227,7 +231,7 @@ public sealed class ThreadController : IAsyncDisposable
                 }
                 if (!Record.Entries.Any(e => e.Kind == EntryKind.User) && Record.Title == "New thread") Record.Title = prompt.Text.Length > 0 ? TitleFrom(prompt.Text) : "Image";
                 if (retry) Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Notice, Text = Restarted });
-                else Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.User, Text = prompt.Text, Images = prompt.ImagePaths.Count > 0 ? prompt.ImagePaths : null });
+                else Add(_turn = new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.User, Text = prompt.Text, Images = prompt.ImagePaths.Count > 0 ? prompt.ImagePaths : null });
             }
             if (retry) await CloseSessionAsync();
             Touch();
@@ -237,6 +241,7 @@ public sealed class ThreadController : IAsyncDisposable
                 var path = await _workspace.CreateWorktreeAsync(Record);
                 lock (_gate) Record.WorktreePath = path;
             }
+            if (!retry) lock (_gate) _before = SnapshotAsync(); // Alongside the agent, which is starting.
             var fresh = handoff is not null || Record.NativeSessionId is null;
             IAgentSession session;
             bool stopped;
@@ -256,6 +261,7 @@ public sealed class ThreadController : IAsyncDisposable
             }
             if (stopped) { Finish(new TurnCompleted(TurnOutcome.Interrupted)); return; }
             Touch();
+            await _before;
             await session.SendAsync(handoff is null ? prompt : prompt with { Text = handoff + prompt.Text });
         }
         catch (Exception e)
@@ -267,6 +273,57 @@ public sealed class ThreadController : IAsyncDisposable
             await CloseSessionAsync();
             Finish(new TurnCompleted(TurnOutcome.Failed, e.Message));
         }
+    }
+
+    /// <summary>Null when there is nothing to go back to, such as outside a repository. That never stops a turn.</summary>
+    async Task<string?> SnapshotAsync()
+    {
+        await _files.WaitAsync();
+        try { return _noSnapshots ? null : await _workspace.Git.SnapshotAsync(WorkingDirectory); }
+        catch (GitException e)
+        {
+            _noSnapshots = true; // Too slow or not possible here, so do not hold up every message.
+            System.Diagnostics.Trace.TraceWarning($"Could not record the files: {e.Message}");
+            return null;
+        }
+        finally { _files.Release(); }
+    }
+
+    async Task RecordChangesAsync(ThreadEntry turn, Task<string?> earlier)
+    {
+        var after = SnapshotAsync(); // In line before the next turn's.
+        if (await earlier is not { } before || await after is not { } now || before == now) return;
+        try
+        {
+            var files = await _workspace.Git.CompareSnapshotsAsync(WorkingDirectory, before, now);
+            if (files.Count == 0) return;
+            lock (_gate) turn.Changes = new TurnChanges(before, now, files.Count, [.. files.Take(10).Select(f => f.Path)]);
+            Touch();
+        }
+        catch (GitException) { }
+    }
+
+    /// <summary>Takes back what changed on disk during a turn, or puts it back again. Commits stay as they are.</summary>
+    public async Task ToggleChangesAsync(ThreadEntry turn)
+    {
+        await _files.WaitAsync();
+        try
+        {
+            if (_workspace.Threads.FirstOrDefault(t => t != this && t.IsBusy && t.WorkingDirectory == WorkingDirectory) is { } other)
+                throw new GitException($"“{other.Record.Title}” is working in the same folder. Wait until it has finished, or stop it first.");
+            TurnChanges changes;
+            lock (_gate)
+            {
+                if (_busy) throw new GitException("Wait until the agent has finished, or stop it first.");
+                if (turn.Changes is not { } found) return;
+                changes = found;
+            }
+            var (from, to) = changes.Undone ? (changes.Before, changes.After) : (changes.After, changes.Before);
+            await _workspace.Git.RestoreSnapshotAsync(WorkingDirectory, from, to);
+            lock (_gate) turn.Changes = changes with { Undone = !changes.Undone };
+        }
+        finally { _files.Release(); }
+        Touch();
     }
 
     async Task<(IAgentSession Session, string? LostHistory)> EnsureSessionAsync(bool freshStart)
@@ -542,6 +599,8 @@ public sealed class ThreadController : IAsyncDisposable
             next = Record.Queue.FirstOrDefault();
             if (next is not null) Record.Queue.RemoveAt(0);
             _busy = next is not null;
+            if (_turn is { } turn) _ = RecordChangesAsync(turn, _before);
+            _turn = null;
             Status = next is not null ? ThreadStatus.Starting : result.Outcome == TurnOutcome.Failed ? ThreadStatus.Failed : ThreadStatus.Idle;
         }
         Touch();

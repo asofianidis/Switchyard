@@ -29,18 +29,19 @@ public sealed class GitService
     static readonly Dictionary<string, string> Quiet = new() { ["GIT_TERMINAL_PROMPT"] = "0", ["GIT_OPTIONAL_LOCKS"] = "0", ["LC_ALL"] = "C" };
     readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
 
-    /// <summary>File names are never patterns. Stash is the exception: it takes no names here, and with this flag it silently skips new files.</summary>
-    static string[] Literal(IEnumerable<string> args) => args.First() == "stash" ? [] : ["--literal-pathspecs"];
+    /// <summary>File names are never patterns. Stash takes no names here, and with this flag it silently skips new files; check-ignore refuses the flag.</summary>
+    static string[] Literal(IEnumerable<string> args) => args.First() is "stash" or "check-ignore" ? [] : ["--literal-pathspecs"];
 
-    static async Task<ProcessResult> TryAsync(string path, IEnumerable<string> args, TimeSpan? timeout = null, string? input = null)
+    static async Task<ProcessResult> TryAsync(string path, IEnumerable<string> args, TimeSpan? timeout = null, string? input = null, string? index = null)
     {
-        try { return await ProcessRunner.RunAsync("git", [.. Literal(args), .. args], path, Quiet, timeout: timeout, input: input); }
+        var env = index is null ? Quiet : new(Quiet) { ["GIT_INDEX_FILE"] = index };
+        try { return await ProcessRunner.RunAsync("git", [.. Literal(args), .. args], path, env, timeout: timeout, input: input); }
         catch (Exception e) when (e is FileNotFoundException or TimeoutException or System.ComponentModel.Win32Exception or DirectoryNotFoundException) { throw new GitException(e.Message); }
     }
 
-    static async Task<string> RunAsync(string path, IEnumerable<string> args, TimeSpan? timeout = null, string? input = null)
+    static async Task<string> RunAsync(string path, IEnumerable<string> args, TimeSpan? timeout = null, string? input = null, string? index = null)
     {
-        var result = await TryAsync(path, args, timeout, input);
+        var result = await TryAsync(path, args, timeout, input, index);
         return result.Ok ? result.Output : throw new GitException(result.Message);
     }
 
@@ -275,6 +276,82 @@ public sealed class GitService
         try { File.Delete(Path.Combine(root, file.Path)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new GitException(e.Message); }
         return "";
+    });
+
+    /// <summary>Works on a copy of the index, so what the user has staged is never touched.</summary>
+    static async Task<T> WithIndexCopyAsync<T>(string root, Func<string, Task<T>> action)
+    {
+        var folder = Directory.CreateTempSubdirectory("switchyard-index-").FullName;
+        try
+        {
+            var original = Path.GetFullPath((await RunAsync(root, ["rev-parse", "--git-path", "index"])).TrimEnd('\n', '\r'), root);
+            var copy = Path.Combine(folder, "index");
+            if (File.Exists(original)) File.Copy(original, copy); // It knows which files are unchanged, which makes this quick.
+            return await action(copy);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new GitException(e.Message); }
+        finally { try { Directory.Delete(folder, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
+    }
+
+    /// <summary>
+    /// Records every file that is not ignored, and returns the id of the tree. Leaves no trace in branches, history or the
+    /// index; git removes the record by itself after some weeks. Null when the folder is not in a repository.
+    /// </summary>
+    public async Task<string?> SnapshotAsync(string path)
+    {
+        if (!await IsRepositoryAsync(path)) return null;
+        var root = await GetRootAsync(path);
+        return await WithIndexCopyAsync(root, async index =>
+        {
+            await RunAsync(root, ["add", "--all"], TimeSpan.FromSeconds(15), index: index);
+            return (await RunAsync(root, ["write-tree"], index: index)).Trim();
+        });
+    }
+
+    /// <summary>The files that differ between two snapshots, with whether each exists in the second.</summary>
+    public async Task<IReadOnlyList<(string Path, bool Exists)>> CompareSnapshotsAsync(string path, string from, string to)
+    {
+        var fields = (await RunAsync(path, ["diff-tree", "-r", "-z", "--no-renames", "--ignore-submodules=all", "--name-status", from, to])).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        return [.. fields.Chunk(2).Select(f => (f[1], f[0] != "D"))];
+    }
+
+    /// <summary>
+    /// Takes the files that differ between two snapshots from the first state to the second. Does nothing at all when one
+    /// of them is no longer as it was in the first.
+    /// </summary>
+    public Task RestoreSnapshotAsync(string path, string from, string to) => LockedAsync(path, async () =>
+    {
+        var root = await GetRootAsync(path);
+        foreach (var tree in (string[])[from, to])
+            if (!(await TryAsync(root, ["cat-file", "-e", tree])).Ok) throw new GitException("Git no longer has the earlier versions of these files.");
+        var files = await CompareSnapshotsAsync(root, from, to);
+        var now = await SnapshotAsync(root) ?? throw new GitException("The repository is gone.");
+        var changed = (await CompareSnapshotsAsync(root, from, now)).Select(f => f.Path).ToHashSet();
+        if (files.Select(f => f.Path).Where(changed.Contains).ToList() is { Count: > 0 } later)
+            throw new GitException($"Nothing was changed, because these files were edited since then:\n{string.Join('\n', later.Take(10))}{(later.Count > 10 ? $"\nand {later.Count - 10} more" : "")}");
+
+        return await WithIndexCopyAsync(root, async index =>
+        {
+            await RunAsync(root, ["read-tree", to], index: index);
+            var known = (await RunAsync(root, ["ls-tree", "-r", "-z", "--name-only", from])).Split('\0').ToHashSet();
+            // A file on disk that the first state left out was ignored then. It is not ours to overwrite.
+            var write = files.Where(f => f.Exists && (known.Contains(f.Path) || !Path.Exists(Path.Combine(root, f.Path)))).Select(f => f.Path + '\0').ToList();
+            if (write.Count > 0) await RunAsync(root, ["checkout-index", "--force", "-z", "--stdin"], input: string.Concat(write), index: index);
+
+            var gone = files.Where(f => !f.Exists).Select(f => f.Path).ToList();
+            if (gone.Count == 0) return "";
+            // The same the other way: ignored in the second state means that it may well have existed.
+            var ignored = await TryAsync(root, ["check-ignore", "--no-index", "-z", "--stdin"], input: string.Concat(gone.Select(g => $"./{g}\0")), index: index); // The dot keeps a leading colon from being special.
+            if (ignored.ExitCode is not (0 or 1)) throw new GitException(ignored.Message);
+            var kept = ignored.Output.Split('\0').ToHashSet();
+            foreach (var file in gone.Where(g => !kept.Contains("./" + g)))
+            {
+                var full = Path.Combine(root, file);
+                File.Delete(full);
+                for (var parent = Path.GetDirectoryName(full); parent is not null && parent.Length > root.Length && Directory.Exists(parent) && !Directory.EnumerateFileSystemEntries(parent).Any(); parent = Path.GetDirectoryName(parent)) Directory.Delete(parent);
+            }
+            return "";
+        });
     });
 
     public Task StashAsync(string path, string? message) => LockedAsync(path, () =>

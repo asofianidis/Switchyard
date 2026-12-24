@@ -150,6 +150,11 @@ public sealed partial class ThreadView : UserControl
         return true;
     }
 
+    async void Changes_Click(object? sender, RoutedEventArgs e)
+    {
+        if (Model is { Selected: { } thread } pane) await pane.Main.ToggleChangesAsync(thread, ((sender as Control)?.DataContext as UserEntry)?.Entry);
+    }
+
     void UseAgain_Click(object? sender, RoutedEventArgs e)
     {
         if ((sender as Control)?.DataContext is not UserEntry message || Model?.Selected is not { } thread) return;
