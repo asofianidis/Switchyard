@@ -175,6 +175,13 @@ public sealed class ThreadController : IAsyncDisposable
         Changed?.Invoke(this);
     }
 
+    /// <summary>The comparison is over for this thread.</summary>
+    public void LeaveGroup()
+    {
+        lock (_gate) { Record.GroupId = null; ScheduleSave(); }
+        Changed?.Invoke(this);
+    }
+
     public void SetArchived(bool archived)
     {
         lock (_gate) Record.Archived = archived;

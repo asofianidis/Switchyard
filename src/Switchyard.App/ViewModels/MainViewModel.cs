@@ -253,8 +253,8 @@ public sealed partial class MainViewModel : ObservableObject
 
     readonly HashSet<ThreadController> _tracked = [];
 
-    /// <summary>Shows a system notification: title, then text.</summary>
-    public Action<string, string> Notify { get; set; } = Platform.Notify;
+    /// <summary>Shows a system notification: title, text, and what a click does where the system tells us about it.</summary>
+    public Action<string, string, Action> Notify { get; set; } = Platform.Notify;
 
     public bool Notifications
     {
@@ -264,7 +264,9 @@ public sealed partial class MainViewModel : ObservableObject
 
     void NotifyAway(ThreadController controller, string text)
     {
-        if (!WindowActive && Notifications && !controller.Record.Archived) Notify(controller.Record.Title, text);
+        if (WindowActive || controller.Record.Archived) return;
+        NoteAway(controller, text);
+        if (Notifications) Notify(controller.Record.Title, text, () => Dispatcher.UIThread.Post(() => { ShowWindowRequested?.Invoke(); OpenThread(controller); }));
     }
 
     ThreadViewModel Track(ThreadController controller)
@@ -292,6 +294,8 @@ public sealed partial class MainViewModel : ObservableObject
         foreach (var project in Projects) project.Sort();
         foreach (var t in AllThreads)
             t.IsListed = t.IsSelected && Filter.Filter != ThreadFilter.All ? t.IsListed || Matches(t) : Matches(t); // What was just opened stays until the user moves on.
+        foreach (var t in AllThreads)
+            t.GroupLabel = t.Controller.Record.GroupId is { } group && AllThreads.Count(o => o.Controller.Record.GroupId == group) is > 1 and var count ? $"One of {count} agents on this task" : null;
         NothingListed = Filter.Filter != ThreadFilter.All && !AllThreads.Any(t => t.IsListed);
 
         bool Matches(ThreadViewModel t) => Filter.Filter switch
@@ -366,6 +370,7 @@ public sealed partial class MainViewModel : ObservableObject
         foreach (var t in AllThreads) (t.IsShown, t.IsSelected) = (Panes.Any(p => p.Selected == t), pane.Selected == t);
         Workspace.Settings.OpenThreadIds = [.. Panes.Select(p => p.Selected?.Controller.Record.Id).OfType<string>()];
         SavePaneWeights();
+        ShowAway();
         Workspace.Settings.LastThreadId = pane.Selected?.Controller.Record.Id;
         if (Selected == pane.Selected) return;
         Selected = pane.Selected;
@@ -636,6 +641,8 @@ public sealed partial class MainViewModel : ObservableObject
             threads.Add(view);
         }
         if (from.WorktreePath is null) from.UseWorktree = thread.UseWorktree = true;
+        var group = Guid.NewGuid().ToString("n");
+        foreach (var view in threads) view.Controller.Record.GroupId = group;
         foreach (var (view, option) in threads.Zip(chosen))
         {
             view.RemembersChoices = false;
@@ -648,6 +655,60 @@ public sealed partial class MainViewModel : ObservableObject
         }
         Select(thread);
     }
+
+    /// <summary>Ends a comparison: one thread stays, and the others go to the archive or away for good.</summary>
+    [RelayCommand]
+    void KeepThread(ThreadViewModel thread)
+    {
+        if (thread.Controller.Record.GroupId is not { } group) return;
+        List<ThreadViewModel> Others() => [.. AllThreads.Where(t => t != thread && t.Controller.Record.GroupId == group)];
+        var others = Others();
+        var working = others.Count(t => t.IsBusy);
+        Ask($"Keep “{thread.Title}” and move the others to the archive?{(working > 0 ? $" {(working == 1 ? "One of them is" : $"{working} of them are")} still working and will be stopped." : "")}\n\n{string.Join('\n', others.Select(t => t.Title))}", "Keep this one", async () =>
+        {
+            var delete = ConfirmOptionChosen;
+            thread.Controller.LeaveGroup();
+            foreach (var other in Others())
+            {
+                other.Controller.LeaveGroup();
+                if (!delete) { ArchiveThread(other); continue; }
+                var record = other.Controller.Record;
+                var worktree = Workspace.CanRemoveWorktree(record) ? record.WorktreePath : null;
+                Remove(other);
+                await Workspace.DeleteThreadAsync(other.Controller);
+                try { if (worktree is not null) await Workspace.Git.DiscardWorktreeAsync(Workspace.GetProject(record.ProjectId).Path, worktree); }
+                catch (GitException e) { Report($"The worktree at {worktree} was kept. {e.Message}"); }
+            }
+            Select(thread);
+            Arrange();
+        });
+        ConfirmOption = "Delete them instead, with their worktrees and branches. Their changes and commits are lost.";
+    }
+
+    // What happened while the user was in another app.
+    [ObservableProperty] public partial string? AwayText { get; set; }
+    readonly List<(ThreadController Thread, string Text)> _away = [];
+
+    void NoteAway(ThreadController controller, string text)
+    {
+        _away.RemoveAll(a => a.Thread == controller);
+        if (AllThreads.FirstOrDefault(t => t.Controller == controller) is { IsShown: false }) _away.Add((controller, text));
+        ShowAway();
+    }
+
+    void ShowAway()
+    {
+        _away.RemoveAll(a => AllThreads.FirstOrDefault(t => t.Controller == a.Thread) is not { IsShown: false });
+        AwayText = _away.Count == 0 ? null : $"“{_away[^1].Thread.Record.Title}”: {_away[^1].Text}{(_away.Count > 1 ? $" (and {_away.Count - 1} more)" : "")}";
+    }
+
+    [RelayCommand] void OpenAway() { if (_away.Count > 0) OpenThread(_away[^1].Thread); }
+    [RelayCommand] void DismissAway() { _away.Clear(); ShowAway(); }
+
+    void OpenThread(ThreadController controller) { if (AllThreads.FirstOrDefault(t => t.Controller == controller) is { } view) Select(view); }
+
+    /// <summary>The user clicked a notification.</summary>
+    public event Action? ShowWindowRequested;
 
     [RelayCommand]
     void RestoreThread(ThreadViewModel thread)

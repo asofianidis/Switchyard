@@ -476,6 +476,40 @@ public sealed class GitService
         return directory;
     });
 
+    /// <summary>Removes a worktree with everything in it, also what was never committed, and its branch when Switchyard made that.</summary>
+    public Task DiscardWorktreeAsync(string repository, string directory) => LockedAsync(repository, async () =>
+    {
+        var branch = Directory.Exists(directory) && await TryAsync(directory, ["symbolic-ref", "--quiet", "--short", "HEAD"]) is { Ok: true } head ? head.Output.Trim() : null;
+        await RunAsync(repository, ["worktree", "remove", "--force", directory], TimeSpan.FromMinutes(2));
+        if (branch?.StartsWith("switchyard/", StringComparison.Ordinal) == true) await RunAsync(repository, ["branch", "-D", "--", branch]);
+        return directory;
+    });
+
+    /// <summary>
+    /// Copies what a worktree changed since it left the other folder's branch, committed or not, into that folder's
+    /// files. All of it or, when something does not fit, nothing. Returns how many files that were.
+    /// </summary>
+    public Task<int> CopyChangesAsync(string worktree, string target) => LockedAsync(target, async () =>
+    {
+        var root = await GetRootAsync(target);
+        var head = (await RunAsync(root, ["rev-parse", "HEAD"])).Trim();
+        if (await TryAsync(worktree, ["merge-base", "HEAD", head]) is not { Ok: true } shared) throw new GitException("The two folders have no history in common.");
+        var now = await SnapshotAsync(worktree) ?? throw new GitException("The worktree is gone.");
+        var start = $"{shared.Output.Trim()}^{{tree}}";
+        var files = await CompareSnapshotsAsync(worktree, start, now);
+        if (files.Count == 0) throw new GitException("There is nothing to copy.");
+        var folder = Directory.CreateTempSubdirectory("switchyard-copy-").FullName;
+        try
+        {
+            var patch = Path.Combine(folder, "changes.patch"); // Through a file, because not every file is valid text.
+            await RunAsync(worktree, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--binary", "--full-index", "--no-renames", $"--output={patch}", start, now], TimeSpan.FromMinutes(2));
+            var applied = await TryAsync(root, ["apply", "--whitespace=nowarn", patch], TimeSpan.FromMinutes(2));
+            if (!applied.Ok) throw new GitException($"Nothing was copied, because the changes do not fit onto the files in {root}:\n{applied.Message}");
+        }
+        finally { Directory.Delete(folder, true); }
+        return files.Count;
+    });
+
     /// <summary>Subjects of the commits on this branch that the base branch does not have.</summary>
     public async Task<IReadOnlyList<string>> GetBranchCommitsAsync(string path, string baseBranch, string? remote = "origin")
     {

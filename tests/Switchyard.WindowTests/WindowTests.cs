@@ -6,6 +6,7 @@ using Switchyard.App.ViewModels;
 using Switchyard.App.Views;
 using Switchyard.Core;
 using Switchyard.Core.Git;
+using Switchyard.Core.Providers;
 
 namespace Switchyard.WindowTests;
 
@@ -96,6 +97,12 @@ public class WindowTests
         await w.ClickAsync(w.All<CheckBox>().First(c => c.DataContext is AgentOption { Chosen: false }));
         await w.ClickAsync(w.Button("Send to these"));
         await w.UntilAsync(() => w.Model.Panes.Count == 2 && w.Model.Panes.All(p => p.Selected is { IsBusy: false, Entries.Count: >= 2 }), "two answers");
+        w.Shot("several");
+        var kept = w.Thread;
+        await w.ClickAsync(w.All<Button>().First(b => b.Content as string == "Keep this one…"));
+        await w.ClickAsync(w.Button("Keep this one"));
+        await w.UntilAsync(() => w.Model.Panes.Count == 1 && w.Model.Projects[0].Threads.Count == 1, "one thread");
+        Assert.Same(kept, w.Thread);
     });
 
     [Fact]
@@ -146,6 +153,38 @@ public class WindowTests
         await w.DragAsync(w.All<Border>().First(b => b.Name == "Divider"), -2000);
         Assert.InRange(Width(), 305, 320);
         w.Shot("resized");
+    });
+
+    [Fact]
+    public Task A_note_leads_to_what_finished_while_away() => WindowHost.RunAsync(async w =>
+    {
+        var clicks = new List<Action>();
+        w.Model.Notify = (_, _, clicked) => clicks.Add(clicked);
+        await w.SendAsync("slow");
+        var first = w.Thread;
+        w.Model.NewThreadCommand.Execute(null);
+        await w.SendAsync("slow");
+        var second = w.Thread;
+        w.Model.NewThreadCommand.Execute(null);
+        await w.SendAsync("here");
+        var third = w.Thread;
+        await w.UntilAsync(() => third is { IsBusy: false, Entries.Count: 2 }, "an answer");
+        w.Model.WindowActive = false;
+        third.Controller.Send(new Prompt("again", [])); // On screen, so it gets a notification but no note.
+        await w.UntilAsync(() => clicks.Count == 1, "a notification");
+        Assert.Null(w.Model.AwayText);
+        w.Model.Select(first);
+        third.Controller.Send(new Prompt("once more", []));
+        await w.UntilAsync(() => w.Model.AwayText is not null, "a note");
+        Assert.Contains("here", w.Model.AwayText);
+        w.Shot("away");
+        await w.ClickAsync(w.Button("Open thread"));
+        Assert.Same(third, w.Thread);
+        Assert.Null(w.Model.AwayText);
+        w.Model.Select(second);
+        clicks[0]();
+        await w.PumpAsync();
+        Assert.Same(third, w.Thread);
     });
 
     [Fact]

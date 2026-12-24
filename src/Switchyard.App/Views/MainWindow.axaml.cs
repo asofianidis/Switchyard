@@ -7,6 +7,7 @@ using Avalonia.VisualTree;
 using Switchyard.App.Controls;
 using Switchyard.App.ViewModels;
 using Switchyard.Core;
+using Switchyard.Core.Git;
 
 namespace Switchyard.App.Views;
 
@@ -46,6 +47,7 @@ public sealed partial class MainWindow : Window
         if (Model is not { } model) return;
         ShowPanel(model);
         model.PropertyChanged += (_, change) => { if (change.PropertyName is nameof(MainViewModel.ShowPanel) or nameof(MainViewModel.Selected)) ShowPanel(model); };
+        model.ShowWindowRequested += () => { if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); };
         model.Panes.CollectionChanged += (_, _) => FitPanel();
     }
 
@@ -104,6 +106,27 @@ public sealed partial class MainWindow : Window
         else if (e.Key == Key.Enter && model.SearchHits.Count > 0) model.OpenHitCommand.Execute(model.SearchHits[0]);
         else return;
         e.Handled = true;
+    }
+
+    async void Export_Click(object? sender, RoutedEventArgs e) { if ((sender as Control)?.DataContext is ThreadViewModel thread) await ExportAsync(thread); }
+
+    /// <summary>Asks where to save a conversation as Markdown.</summary>
+    public async Task ExportAsync(ThreadViewModel thread)
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export the conversation", SuggestedFileName = GitService.Slug(thread.Title), DefaultExtension = "md",
+            FileTypeChoices = [new FilePickerFileType("Markdown") { Patterns = ["*.md"], MimeTypes = ["text/markdown"], AppleUniformTypeIdentifiers = ["net.daringfireball.markdown"] }],
+        });
+        if (file is null) return;
+        try
+        {
+            await using var stream = await file.OpenWriteAsync();
+            stream.SetLength(0); // The file may have been longer before.
+            await using var writer = new StreamWriter(stream);
+            await writer.WriteAsync(thread.ToMarkdown());
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { Model?.Report($"The conversation could not be saved. {x.Message}"); }
     }
 
     static PaneGrid? GridOf(object? divider) => (divider as Control)?.FindAncestorOfType<PaneGrid>();
