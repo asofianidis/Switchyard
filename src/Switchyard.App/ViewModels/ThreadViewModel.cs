@@ -218,9 +218,8 @@ public sealed partial class ThreadViewModel : ObservableObject
     partial void OnUseWorktreeChanged(bool value)
     {
         CanChooseBase = CanChooseWorktree && value;
-        if (_loading) return;
-        Controller.Record.UseWorktree = value;
-        if (value) _ = LoadBasesAsync();
+        if (value && Controller.Record.WorktreePath is null) _ = LoadBasesAsync(); // Also when loading, to show a saved choice.
+        if (!_loading) Controller.Record.UseWorktree = value;
     }
 
     partial void OnCanChooseWorktreeChanged(bool value) => CanChooseBase = value && UseWorktree;

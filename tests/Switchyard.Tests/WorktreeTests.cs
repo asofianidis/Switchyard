@@ -37,6 +37,12 @@ public class WorktreeTests
         await view.LoadBasesAsync();
         Assert.Equal(["From current commit", "From other", "From main"], view.Bases.Select(b => b.Name).OrderBy(n => n switch { "From current commit" => 0, "From other" => 1, _ => 2 }));
 
+        var saved = host.Thread("codex", worktree: true);
+        saved.Record.WorktreeBase = "refs/heads/other";
+        var reopened = new ThreadViewModel(host.Workspace, saved);
+        await WaitAsync(() => reopened.Base?.Name == "From other");
+        Assert.Equal("refs/heads/other", saved.Record.WorktreeBase);
+
         var thread = await StartAsync(host, "refs/heads/other");
         Assert.True(File.Exists(Path.Combine(thread.WorkingDirectory, "other.txt")));
         Assert.Null((await git.GetStatusAsync(thread.WorkingDirectory)).Upstream);
