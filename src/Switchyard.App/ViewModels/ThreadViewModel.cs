@@ -142,6 +142,7 @@ public sealed partial class ThreadViewModel : ObservableObject
 
     /// <summary>Unsent text of the side panel, kept while another thread is shown.</summary>
     public string CommitDraft { get; set; } = "";
+    public string CommentDraft { get; set; } = "";
     public (string Title, string Body, bool Draft)? PullRequestDraft { get; set; }
 
     public ThreadController Controller { get; }
@@ -157,6 +158,9 @@ public sealed partial class ThreadViewModel : ObservableObject
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StopCommand))] public partial bool IsBusy { get; set; }
     [ObservableProperty] public partial bool IsEmpty { get; set; } = true;
     [ObservableProperty] public partial bool IsSelected { get; set; }
+
+    /// <summary>Visible in a pane, whether or not that pane is the active one.</summary>
+    [ObservableProperty] public partial bool IsShown { get; set; }
     [ObservableProperty] public partial bool Unread { get; set; }
     [ObservableProperty] public partial bool HasEarlier { get; set; }
     [ObservableProperty] public partial string? QueueLabel { get; set; }
@@ -291,7 +295,7 @@ public sealed partial class ThreadViewModel : ObservableObject
             _loading = false;
         }
         var status = Controller.Status;
-        if (Status != status && !IsSelected && status is ThreadStatus.Idle or ThreadStatus.Failed && IsBusy) Unread = true;
+        if (Status != status && !IsShown && status is ThreadStatus.Idle or ThreadStatus.Failed && IsBusy) Unread = true;
         Status = status;
         StatusLabel = status switch { ThreadStatus.Starting => "Starting", ThreadStatus.Running => "Working", ThreadStatus.NeedsInput => "Needs you", ThreadStatus.Failed => "Failed", _ => "" };
         Age = AgeOf(Controller.Record.UpdatedAt);

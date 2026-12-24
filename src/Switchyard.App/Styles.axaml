@@ -41,6 +41,7 @@
   <Style Selector="Button.quiet"><Setter Property="BorderThickness" Value="0" /><Setter Property="Foreground" Value="{DynamicResource InkSoft}" /><Setter Property="Padding" Value="8,4" /></Style>
   <Style Selector="Button.small"><Setter Property="FontSize" Value="12" /><Setter Property="MinHeight" Value="24" /><Setter Property="Padding" Value="8,2" /></Style>
   <Style Selector="Button.row"><Setter Property="BorderThickness" Value="0" /><Setter Property="Padding" Value="10,6" /><Setter Property="HorizontalAlignment" Value="Stretch" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /></Style>
+  <Style Selector="Button.row.shown"><Setter Property="Background" Value="{DynamicResource Hover}" /></Style>
   <Style Selector="Button.row.selected"><Setter Property="Background" Value="{DynamicResource Active}" /></Style>
   <Style Selector="Button:focus-visible /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="BorderBrush" Value="{DynamicResource Link}" /></Style>
 

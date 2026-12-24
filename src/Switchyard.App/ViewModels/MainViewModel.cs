@@ -87,6 +87,29 @@ public sealed partial class ProviderViewModel(Workspace workspace, IAgentDriver 
     [RelayCommand] void OpenDocs() => Platform.OpenLink(Info.DocsUrl);
 }
 
+/// <summary>One of the threads shown side by side.</summary>
+public sealed partial class PaneViewModel(MainViewModel main) : ObservableObject
+{
+    public MainViewModel Main { get; } = main;
+    [ObservableProperty] public partial ThreadViewModel? Selected { get; set; }
+    [ObservableProperty] public partial bool IsActive { get; set; }
+    [ObservableProperty] public partial bool IsSplit { get; set; }
+
+    public event Action? FocusRequested;
+    public event Action? FindRequested;
+    public void Focus() => FocusRequested?.Invoke();
+
+    public void Find()
+    {
+        if (Selected is null) return;
+        Selected.IsFinding = true;
+        FindRequested?.Invoke();
+    }
+
+    public void Activate() => Main.Activate(this);
+    [RelayCommand] void Close() => Main.ClosePane(this);
+}
+
 public sealed partial class MainViewModel : ObservableObject
 {
     readonly ConcurrentDictionary<ThreadController, bool> _dirty = new();
@@ -111,6 +134,17 @@ public sealed partial class MainViewModel : ObservableObject
         Scale.ScaleX = Scale.ScaleY = workspace.Settings.Zoom;
         HasProjects = Projects.Count > 0;
         var last = Projects.SelectMany(p => p.Threads).FirstOrDefault(t => t.Controller.Record.Id == workspace.Settings.LastThreadId) ?? Projects.SelectMany(p => p.Threads).FirstOrDefault();
+        var open = workspace.Settings.OpenThreadIds.Distinct().Select(id => AllThreads.FirstOrDefault(t => t.Controller.Record.Id == id)).OfType<ThreadViewModel>().Take(MostPanes).ToList();
+        Panes.Add(ActivePane = new PaneViewModel(this));
+        if (last is not null && open.Contains(last))
+        {
+            foreach (var thread in open)
+            {
+                if (thread != open[0]) Panes.Add(new PaneViewModel(this));
+                thread.Sync(true);
+                Panes[^1].Selected = thread;
+            }
+        }
         if (last is not null) Select(last);
         else if (Projects.Count > 0) NewThread(Projects[0]);
 
@@ -158,6 +192,7 @@ public sealed partial class MainViewModel : ObservableObject
         _ = Workspace.RescanAsync();
     }
 
+    /// <summary>The thread in the active pane. The side panel and the shortcuts follow it.</summary>
     [ObservableProperty] public partial ThreadViewModel? Selected { get; set; }
     [ObservableProperty] public partial bool HasProjects { get; set; }
     [ObservableProperty] public partial bool ShowSettings { get; set; }
@@ -223,7 +258,7 @@ public sealed partial class MainViewModel : ObservableObject
         foreach (var controller in _dirty.Keys)
         {
             _dirty.TryRemove(controller, out _); // Cleared first, so a change made during the sync is seen next time.
-            AllThreads.FirstOrDefault(t => t.Controller == controller)?.Sync(Selected?.Controller == controller);
+            if (AllThreads.FirstOrDefault(t => t.Controller == controller) is { } view) view.Sync(view.IsShown);
         }
         if (_dirtyProviders.IsEmpty) return;
         foreach (var id in _dirtyProviders.Keys)
@@ -249,14 +284,68 @@ public sealed partial class MainViewModel : ObservableObject
     {
         ShowSettings = false;
         if (Selected == thread) return;
-        Selected?.EndRenameCommand.Execute(null);
-        if (Selected is not null) Selected.IsSelected = false;
-        thread.IsSelected = true;
+        if (Panes.FirstOrDefault(p => p.Selected == thread) is { } pane) Activate(pane);
+        else Put(thread, ActivePane);
+        ActivePane.Focus();
+    }
+
+    // Threads side by side.
+    public const int MostPanes = 4;
+    public ObservableCollection<PaneViewModel> Panes { get; } = [];
+    public PaneViewModel ActivePane { get; private set; }
+
+    void Put(ThreadViewModel thread, PaneViewModel pane)
+    {
+        pane.Selected?.EndRenameCommand.Execute(null);
         thread.Unread = false;
         thread.Sync(true);
-        Selected = thread;
-        Workspace.Settings.LastThreadId = thread.Controller.Record.Id;
-        _ = Repository.ShowAsync(thread);
+        pane.Selected = thread;
+        Activate(pane);
+    }
+
+    public void Activate(PaneViewModel pane)
+    {
+        if (!Panes.Contains(pane)) return; // Its last events can arrive while it closes.
+        if (pane != ActivePane) ActivePane.Selected?.EndRenameCommand.Execute(null);
+        ActivePane = pane;
+        foreach (var p in Panes) (p.IsActive, p.IsSplit) = (p == pane, Panes.Count > 1);
+        foreach (var t in AllThreads) (t.IsShown, t.IsSelected) = (Panes.Any(p => p.Selected == t), pane.Selected == t);
+        Workspace.Settings.OpenThreadIds = [.. Panes.Select(p => p.Selected?.Controller.Record.Id).OfType<string>()];
+        Workspace.Settings.LastThreadId = pane.Selected?.Controller.Record.Id;
+        if (Selected == pane.Selected) return;
+        Selected = pane.Selected;
+        _ = Repository.ShowAsync(Selected);
+    }
+
+    [RelayCommand]
+    public void OpenBeside(ThreadViewModel thread)
+    {
+        if (thread.IsShown || Selected is null) { Select(thread); return; }
+        if (Panes.Count >= MostPanes) { Report($"Up to {MostPanes} threads fit side by side. Close one first."); return; }
+        ShowSettings = false;
+        var pane = new PaneViewModel(this);
+        Panes.Insert(Panes.IndexOf(ActivePane) + 1, pane);
+        Put(thread, pane);
+        Dispatcher.UIThread.Post(pane.Focus, DispatcherPriority.Background); // Once it is on screen.
+    }
+
+    /// <summary>Opens a new thread of the same project beside the active one.</summary>
+    [RelayCommand]
+    public void Split()
+    {
+        if (Projects.FirstOrDefault(p => Selected is not null && p.Threads.Contains(Selected)) is not { } project) return;
+        if (Panes.Count >= MostPanes) { Report($"Up to {MostPanes} threads fit side by side. Close one first."); return; }
+        OpenBeside(project.Threads.FirstOrDefault(t => t is { IsEmpty: true, IsBusy: false, IsShown: false }) ?? Add(project, CreateThread(project)));
+    }
+
+    public void ClosePane(PaneViewModel pane)
+    {
+        var at = Panes.IndexOf(pane);
+        if (at < 0 || Panes.Count == 1) return;
+        pane.Selected?.EndRenameCommand.Execute(null);
+        Panes.RemoveAt(at);
+        Activate(pane == ActivePane ? Panes[Math.Max(0, at - 1)] : ActivePane);
+        ActivePane.Focus();
     }
 
     public void AddProject(string path)
@@ -274,8 +363,11 @@ public sealed partial class MainViewModel : ObservableObject
         project ??= Projects.FirstOrDefault(p => Selected is not null && p.Threads.Contains(Selected)) ?? Projects.FirstOrDefault();
         if (project is null) return;
         if (project.Threads.FirstOrDefault(t => t.IsEmpty && !t.IsBusy) is { } unused) { Select(unused); return; }
-        Open(project, Workspace.CreateThread(project.Project.Id, DefaultProvider(), null, null, Workspace.Settings.LastMode, Workspace.Settings.WorktreeByDefault && GitService.LooksLikeRepository(project.Project.Path)));
+        Open(project, CreateThread(project));
     }
+
+    ThreadController CreateThread(ProjectViewModel project) =>
+        Workspace.CreateThread(project.Project.Id, DefaultProvider(), null, null, Workspace.Settings.LastMode, Workspace.Settings.WorktreeByDefault && GitService.LooksLikeRepository(project.Project.Path));
 
     string DefaultProvider()
     {
@@ -285,12 +377,14 @@ public sealed partial class MainViewModel : ObservableObject
             ?? available.FirstOrDefault() ?? Workspace.Catalog.Drivers[0].Info).Id;
     }
 
-    void Open(ProjectViewModel project, ThreadController controller)
+    void Open(ProjectViewModel project, ThreadController controller) => Select(Add(project, controller));
+
+    ThreadViewModel Add(ProjectViewModel project, ThreadController controller)
     {
         var view = Track(controller);
         project.Expanded = true;
         project.Threads.Insert(0, view);
-        Select(view);
+        return view;
     }
 
     async Task StartOnPullRequestAsync(PullRequest pr)
@@ -376,10 +470,11 @@ public sealed partial class MainViewModel : ObservableObject
     {
         var project = Projects.FirstOrDefault(p => p.Threads.Contains(thread));
         project?.Threads.Remove(thread);
-        if (Selected != thread) return;
-        Selected = null;
+        if (Panes.FirstOrDefault(p => p.Selected == thread) is not { } pane) return;
+        if (Panes.Count > 1) { ClosePane(pane); return; }
+        pane.Selected = null;
         if (AllThreads.FirstOrDefault() is { } next) Select(next);
-        else _ = Repository.ShowAsync(null);
+        else Activate(pane);
     }
 
     [RelayCommand]
@@ -481,7 +576,7 @@ public sealed partial class MainViewModel : ObservableObject
     public string ComposerHint => SendWithModifier ? $"Describe a task. {Modifier}+Enter sends" : "Describe a task. Enter sends, Shift+Enter adds a line";
     public string Shortcuts => string.Join("\n", new[]
     {
-        ("N", "New thread"), ("K", "Search all threads"), ("F", "Find in this thread"), ("E", "Open in editor"), ("J", "Show or hide the side panel"),
+        ("N", "New thread"), ("K", "Search all threads"), ("F", "Find in this thread"), ("E", "Open in editor"), ("D", "New thread beside this one"), ("1 to 4", "Go to a thread shown side by side"), ("W", "Close a thread shown side by side"), ("J", "Show or hide the side panel"),
         (".", "Stop the agent"), (",", "Settings"), ("+  -  0", "Text size"),
     }.Select(s => $"{Modifier} {s.Item1}   {s.Item2}"));
 

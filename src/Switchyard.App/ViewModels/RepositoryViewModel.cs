@@ -62,7 +62,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     string? _path;
     string? _pullRequestBranch;
     DateTimeOffset _pullRequestAt;
-    bool _refreshing;
+    string? _refreshing; // The folder being read, so that switching threads never waits for the last one.
     IReadOnlyList<Branch> _allBranches = [];
     (string Title, string Body) _suggested = ("", "");
 
@@ -115,10 +115,12 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         if (_thread is { } previous)
         {
             previous.CommitDraft = CommitMessage;
+            previous.CommentDraft = NewComment;
             // A suggestion the user did not touch is made again from the latest commits.
             previous.PullRequestDraft = (NewTitle, NewBody) == _suggested ? null : (NewTitle, NewBody, NewDraft);
         }
         _thread = thread;
+        if (_path != thread?.Controller.WorkingDirectory) (BranchName, SyncLabel) = ("", null);
         _path = thread?.Controller.WorkingDirectory;
         HasFolder = _path is not null;
         _pullRequestBranch = null;
@@ -127,7 +129,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         SelectedFile = null;
         ConfirmingMerge = false;
         Amend = false;
-        NewComment = "";
+        NewComment = thread?.CommentDraft ?? "";
         NewBase = null;
         Stashes = [];
         _sourcesFor = default;
@@ -143,8 +145,8 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     public async Task RefreshAsync(bool forceGitHub = false)
     {
         if (_thread?.Controller.WorkingDirectory is { } current && current != _path) _path = current; // Its worktree now exists.
-        if (_path is not { } path || (_refreshing && !forceGitHub)) return;
-        _refreshing = true;
+        if (_path is not { } path || (_refreshing == path && !forceGitHub)) return;
+        _refreshing = path;
         try
         {
             if (!await workspace.Git.IsRepositoryAsync(path)) { if (path == _path) { IsRepository = false; Status = null; BranchName = ""; HasChanges = false; ChangesLabel = "Changes"; } return; }
@@ -164,7 +166,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
             }
         }
         catch (GitException e) { if (path == _path) report(e.Message); }
-        finally { _refreshing = false; }
+        finally { if (_refreshing == path) _refreshing = null; }
     }
 
     void Show(RepoStatus status)
@@ -401,10 +403,12 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     Task Comment()
     {
         if (NewComment.Trim() is not { Length: > 0 } text) return Task.CompletedTask;
+        var thread = _thread;
         return OnPullRequest(async (path, number) =>
         {
             await workspace.GitHub.CommentAsync(path, number, text);
-            if (path == _path && NewComment.Trim() == text) NewComment = "";
+            if (thread != _thread) { if (thread?.CommentDraft.Trim() == text) thread.CommentDraft = ""; } // The user moved on while it was sent.
+            else if (NewComment.Trim() == text) NewComment = "";
         });
     }
 

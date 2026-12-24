@@ -123,6 +123,9 @@ public sealed class AppSettings
     public PermissionMode LastMode { get; set; } = PermissionMode.Ask;
     public string? LastThreadId { get; set; }
 
+    /// <summary>The threads shown side by side, from left to right.</summary>
+    public List<string> OpenThreadIds { get; set; } = [];
+
     /// <summary>Tell the user when an agent finishes or needs them while they are in another app.</summary>
     public bool Notifications { get; set; } = true;
 
