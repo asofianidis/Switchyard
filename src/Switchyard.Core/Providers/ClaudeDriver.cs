@@ -117,6 +117,8 @@ sealed class ClaudeSession : IAgentSession
                 (m["supportedEffortLevels"] as JsonArray)?.Select(e => e!.GetValue<string>()).ToList() ?? [], m.Str("description")))
             .ToList();
         if (models.Count > 0) _emit(new ModelsUpdated(models));
+        var commands = response.Items("commands").Where(c => c.Str("name") is not null).Select(c => new AgentCommand(c.Str("name")!, c.Str("description"))).ToList();
+        if (commands.Count > 0) _emit(new CommandsUpdated(commands));
     }
 
     async Task<JsonNode?> ControlAsync(JsonObject request, CancellationToken ct = default)

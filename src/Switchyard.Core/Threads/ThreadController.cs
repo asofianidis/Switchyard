@@ -181,6 +181,18 @@ public sealed class ThreadController : IAsyncDisposable
         Touch();
     }
 
+    /// <summary>Sends the last message again, after a turn that failed.</summary>
+    public void Retry()
+    {
+        Prompt prompt;
+        lock (_gate)
+        {
+            if (_busy || Record.Entries.LastOrDefault(e => e.Kind == EntryKind.User) is not { } last) return;
+            prompt = new Prompt(last.Text, last.Images ?? []);
+        }
+        Send(prompt);
+    }
+
     /// <summary>Takes one message out of the queue. False when it has already been sent.</summary>
     public bool Unqueue(Prompt prompt)
     {
@@ -344,7 +356,7 @@ public sealed class ThreadController : IAsyncDisposable
             .AppendJoin('\n', kept).Append("</transcript>\n\nThe user's new message:\n\n").ToString();
     }
 
-    static string TitleFrom(string text)
+    public static string TitleFrom(string text)
     {
         var line = text.Trim().Split('\n')[0].Trim();
         return line.Length == 0 ? "New thread" : line.Length <= 60 ? line : line[..57].TrimEnd() + "...";
@@ -460,6 +472,7 @@ public sealed class ThreadController : IAsyncDisposable
                     break;
                 case UsageUpdated u: Record.Usage = u.Usage with { ContextWindow = u.Usage.ContextWindow ?? Record.Usage?.ContextWindow, CostUsd = u.Usage.CostUsd ?? Record.Usage?.CostUsd }; break;
                 case LimitsUpdated l: _workspace.ReportLimits(Record.ProviderId, l.Windows); break;
+                case CommandsUpdated c: _workspace.ReportCommands(Record.ProviderId, Record.ProjectId, c.Commands); break;
                 case ModelsUpdated m: _workspace.ReportModels(Record.ProviderId, m.Models); break;
                 case ModeChanged m when _opened is { } opened:
                     // A choice the user made in the meantime wins; SyncModeAsync or the next message applies it.

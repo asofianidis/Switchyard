@@ -52,6 +52,8 @@ public sealed class ThreadEntry
     public bool Streaming { get; set; }
 }
 
+public sealed record AgentCommand(string Name, string? Description);
+
 public sealed class ThreadRecord
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("n");
@@ -119,6 +121,9 @@ public sealed class AppSettings
     public Dictionary<string, ProviderSettings> Providers { get; set; } = [];
     public List<CustomAgent> CustomAgents { get; set; } = [];
     public Dictionary<string, List<ModelOption>> ModelCache { get; set; } = [];
+
+    /// <summary>The last known slash commands, by provider and project, because projects can add their own.</summary>
+    public Dictionary<string, List<AgentCommand>> CommandCache { get; set; } = [];
     public string? LastProviderId { get; set; }
     public PermissionMode LastMode { get; set; } = PermissionMode.Ask;
     public string? LastThreadId { get; set; }

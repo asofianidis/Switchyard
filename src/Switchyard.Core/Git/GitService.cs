@@ -63,6 +63,19 @@ public sealed class GitService
         return false;
     }
 
+    /// <summary>The files of a folder, relative to it, without the ignored ones.</summary>
+    public async Task<IReadOnlyList<string>> GetFilesAsync(string path)
+    {
+        const int limit = 50_000;
+        var result = await TryAsync(path, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
+        if (result.Ok) return [.. result.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Distinct().Take(limit)];
+        return await Task.Run<IReadOnlyList<string>>(() => // Not a repository.
+        {
+            var options = new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 8, AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint };
+            return [.. Directory.EnumerateFiles(path, "*", options).Take(limit).Select(f => Path.GetRelativePath(path, f).Replace('\\', '/')).Where(f => !f.Contains("node_modules/"))];
+        });
+    }
+
     public async Task<string> GetRootAsync(string path) => (await RunAsync(path, ["rev-parse", "--show-toplevel"])).TrimEnd('\n', '\r');
 
     public Task InitializeAsync(string path) => RunAsync(path, ["init"]);
