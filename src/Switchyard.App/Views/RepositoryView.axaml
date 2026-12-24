@@ -10,12 +10,44 @@
             <Button Content="Create repository" Command="{Binding InitializeCommand}" />
           </StackPanel>
           <Grid RowDefinitions="Auto,Auto,*,Auto" IsVisible="{Binding IsRepository}">
-            <TextBlock Text="No uncommitted changes" Classes="faint" Margin="20,16" IsVisible="{Binding !HasChanges}" />
-            <ListBox Grid.Row="1" ItemsSource="{Binding Files}" SelectedItem="{Binding SelectedFile}" MaxHeight="280" Background="Transparent" IsVisible="{Binding HasChanges}" Margin="6,6,6,0">
+            <StackPanel>
+              <ComboBox ItemsSource="{Binding Sources}" SelectedItem="{Binding Source}" HorizontalAlignment="Stretch" Margin="14,10,14,2" AutomationProperties.Name="Changes to show">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ChangeSource">
+                    <StackPanel MaxWidth="320" HorizontalAlignment="Left">
+                      <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding Detail}" Classes="faint" FontSize="11" TextTrimming="CharacterEllipsis" IsVisible="{Binding Detail, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <TextBlock Text="No uncommitted changes" Classes="faint" Margin="20,12">
+                <TextBlock.IsVisible><MultiBinding Converter="{x:Static BoolConverters.And}"><Binding Path="!HasChanges" /><Binding Path="ShowsUncommitted" /></MultiBinding></TextBlock.IsVisible>
+              </TextBlock>
+            </StackPanel>
+            <ListBox Grid.Row="1" ItemsSource="{Binding CommittedFiles}" SelectedItem="{Binding SelectedCommittedFile}" MaxHeight="280" Background="Transparent" IsVisible="{Binding !ShowsUncommitted}" Margin="6,6,6,0">
               <ListBox.Styles><Style Selector="ListBoxItem"><Setter Property="Padding" Value="8,3" /><Setter Property="CornerRadius" Value="6" /></Style></ListBox.Styles>
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="vm:FileViewModel">
                   <Grid ColumnDefinitions="Auto,16,Auto,*,Auto" ToolTip.Tip="{Binding Change.Path}">
+                    <TextBlock Grid.Column="1" Text="{Binding Letter}" Classes="mono faint" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center" MaxWidth="190" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="3" Text="{Binding Folder}" Classes="faint" FontSize="11" Margin="8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <TextBlock Classes="mono" FontSize="11" Foreground="{DynamicResource Go}" Text="{Binding Change.Added, StringFormat='+{0}'}" />
+                      <TextBlock Classes="mono" FontSize="11" Foreground="{DynamicResource Halt}" Text="{Binding Change.Removed, StringFormat='−{0}'}" />
+                    </StackPanel>
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <ListBox Grid.Row="1" ItemsSource="{Binding Files}" SelectedItem="{Binding SelectedFile}" MaxHeight="280" Background="Transparent" Margin="6,6,6,0">
+              <ListBox.IsVisible><MultiBinding Converter="{x:Static BoolConverters.And}"><Binding Path="HasChanges" /><Binding Path="ShowsUncommitted" /></MultiBinding></ListBox.IsVisible>
+              <ListBox.Styles><Style Selector="ListBoxItem"><Setter Property="Padding" Value="8,3" /><Setter Property="CornerRadius" Value="6" /></Style></ListBox.Styles>
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:FileViewModel">
+                  <Grid ColumnDefinitions="Auto,16,Auto,*,Auto" ToolTip.Tip="{Binding Change.Path}" Background="Transparent">
+                    <Grid.ContextFlyout><MenuFlyout><MenuItem Header="Discard changes…" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).DiscardCommand}" CommandParameter="{Binding}" /></MenuFlyout></Grid.ContextFlyout>
                     <CheckBox IsChecked="{Binding Included}" MinWidth="0" Margin="0,0,6,0" AutomationProperties.Name="Include in commit" />
                     <TextBlock Grid.Column="1" Text="{Binding Letter}" Classes="mono faint" VerticalAlignment="Center" />
                     <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center" MaxWidth="190" TextTrimming="CharacterEllipsis" />
@@ -33,8 +65,9 @@
                 <c:DiffView Text="{Binding Diff}" FontFamily="{StaticResource Mono}" Added="{DynamicResource AddedWash}" Removed="{DynamicResource RemovedWash}" Muted="{DynamicResource InkFaint}" />
               </ScrollViewer>
             </Border>
-            <StackPanel Grid.Row="3" Margin="14,12" Spacing="8">
+            <StackPanel Grid.Row="3" Margin="14,12" Spacing="8" IsVisible="{Binding ShowsUncommitted}">
               <TextBox Text="{Binding CommitMessage}" PlaceholderText="Commit message" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="120" IsVisible="{Binding HasChanges}" />
+              <CheckBox Content="Add to the last commit (amend)" FontSize="12" IsChecked="{Binding Amend}" IsVisible="{Binding HasChanges}" ToolTip.Tip="Only while that commit is on this branch alone. An empty message keeps the old one." />
               <WrapPanel ItemSpacing="8" LineSpacing="8" IsEnabled="{Binding !Working}">
                 <Button Classes="primary" Content="Commit" Command="{Binding CommitCommand}" IsVisible="{Binding HasChanges}" />
                 <Button Content="Commit and push" Command="{Binding CommitAndPushCommand}">
@@ -42,6 +75,27 @@
                 </Button>
                 <Button Content="Push" Command="{Binding PushCommand}" IsVisible="{Binding CanPush}" />
                 <Button Content="Pull" Command="{Binding PullCommand}" IsVisible="{Binding CanPull}" />
+                <Button Content="Pull and merge" Command="{Binding PullMergeCommand}" IsVisible="{Binding Diverged}" ToolTip.Tip="You and the remote both have new commits. This joins them with a merge commit." />
+                <Button Content="Pull and rebase" Command="{Binding PullRebaseCommand}" IsVisible="{Binding Diverged}" ToolTip.Tip="You and the remote both have new commits. This puts yours on top of theirs." />
+                <Button Content="Stash" Command="{Binding StashAllCommand}" IsVisible="{Binding HasChanges}" ToolTip.Tip="Set all changes aside, new files included. The commit message becomes the stash's name." />
+                <Button Content="Restore stash" IsVisible="{Binding Stashes.Count}">
+                  <Button.Flyout>
+                    <Flyout>
+                      <StackPanel Width="300" Spacing="6">
+                        <TextBlock Classes="faint" FontSize="12" TextWrapping="Wrap" Text="Stashes are shared by every worktree of this repository." />
+                        <ScrollViewer MaxHeight="280">
+                          <ItemsControl ItemsSource="{Binding Stashes}">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="git:Stash">
+                                <Button Classes="row" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).RestoreStashCommand}" CommandParameter="{Binding}"><TextBlock Text="{Binding Text}" TextWrapping="Wrap" /></Button>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </ScrollViewer>
+                      </StackPanel>
+                    </Flyout>
+                  </Button.Flyout>
+                </Button>
                 <Button Classes="quiet" Content="Refresh" Command="{Binding RefreshCommand}" />
               </WrapPanel>
             </StackPanel>
@@ -80,10 +134,15 @@
                         <Button.IsVisible><MultiBinding Converter="{x:Static BoolConverters.And}"><Binding Path="Pr.IsOpen" /><Binding Path="Pr.IsDraft" /></MultiBinding></Button.IsVisible>
                       </Button>
                       <Button Content="Merge…" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).AskMergeCommand}" IsVisible="{Binding CanMerge}" />
+                      <Button Content="Turn off auto-merge" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).CancelAutoMergeCommand}" IsVisible="{Binding Pr.AutoMerge}" />
+                      <Button Content="Close" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).CloseCommand}" IsVisible="{Binding Pr.IsOpen}" ToolTip.Tip="Close without merging. You can reopen it." />
+                      <Button Content="Reopen" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).ReopenCommand}" IsVisible="{Binding IsClosed}" />
                     </WrapPanel>
+                    <TextBlock Text="GitHub will merge this once its checks and reviews allow it." Classes="soft" TextWrapping="Wrap" IsVisible="{Binding Pr.AutoMerge}" />
                     <Border Classes="card" Padding="12" IsVisible="{Binding #Root.((vm:RepositoryViewModel)DataContext).ConfirmingMerge}">
                       <StackPanel Spacing="10">
                         <TextBlock TextWrapping="Wrap"><Run Text="Merge into " /><Run Text="{Binding Pr.BaseBranch, Mode=OneWay}" FontWeight="SemiBold" /><Run Text=" on GitHub?" /></TextBlock>
+                        <CheckBox Content="Wait until checks and reviews pass" FontSize="12" IsChecked="{Binding #Root.((vm:RepositoryViewModel)DataContext).MergeWhenReady}" ToolTip.Tip="Uses GitHub's auto-merge, which the repository has to allow" />
                         <WrapPanel ItemSpacing="8" LineSpacing="8">
                           <Button Classes="primary" Content="Squash" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).MergeCommand}" CommandParameter="squash" />
                           <Button Content="Merge commit" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).MergeCommand}" CommandParameter="merge" />
@@ -123,6 +182,7 @@
                             <Border Classes="card" Padding="12,10" Margin="0,0,0,8">
                               <StackPanel Spacing="6">
                                 <StackPanel Orientation="Horizontal" Spacing="8"><TextBlock Text="{Binding Author}" Classes="title" /><TextBlock Text="{Binding State}" Classes="faint" /></StackPanel>
+                                <SelectableTextBlock Text="{Binding Location}" Classes="mono faint" FontSize="11" TextWrapping="Wrap" IsVisible="{Binding Location, Converter={x:Static ObjectConverters.IsNotNull}}" />
                                 <c:MarkdownView Text="{Binding Body}" />
                               </StackPanel>
                             </Border>
@@ -135,10 +195,19 @@
               </ContentControl.ContentTemplate>
             </ContentControl>
 
+            <StackPanel Spacing="8" IsVisible="{Binding PullRequest, Converter={x:Static ObjectConverters.IsNotNull}}" IsEnabled="{Binding !Working}">
+              <TextBox Text="{Binding NewComment}" PlaceholderText="Comment on this pull request" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="200" />
+              <Button Content="Post comment" Command="{Binding CommentCommand}" IsVisible="{Binding NewComment, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            </StackPanel>
+
             <StackPanel Spacing="8" IsVisible="{Binding CanCreatePullRequest}" IsEnabled="{Binding !Working}">
               <TextBlock Text="Open a pull request" Classes="title" />
               <TextBox Text="{Binding NewTitle}" PlaceholderText="Title" />
               <TextBox Text="{Binding NewBody}" PlaceholderText="Description" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="90" MaxHeight="240" />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="Merge into" Classes="soft" VerticalAlignment="Center" />
+                <ComboBox ItemsSource="{Binding Bases}" SelectedItem="{Binding NewBase}" MaxWidth="240" AutomationProperties.Name="Base branch" />
+              </StackPanel>
               <CheckBox Content="Draft" IsChecked="{Binding NewDraft}" />
               <Button Classes="primary" Content="Push and create" Command="{Binding CreatePullRequestCommand}" />
             </StackPanel>

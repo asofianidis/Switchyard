@@ -7,7 +7,14 @@ public enum ChangeKind { Added, Modified, Deleted, Renamed, Untracked, Conflicte
 
 public sealed record FileChange(string Path, string? OriginalPath, ChangeKind Kind, int Added, int Removed);
 
-public sealed record RepoStatus(string? Branch, string? Head, string? Upstream, int Ahead, int Behind, string? DefaultBranch, bool HasRemote, IReadOnlyList<FileChange> Files);
+public sealed record RepoStatus(string? Branch, string? Head, string? Upstream, int Ahead, int Behind, string? DefaultBranch, bool HasRemote, IReadOnlyList<FileChange> Files, string? Remote = null)
+{
+    public bool Diverged => Ahead > 0 && Behind > 0;
+}
+
+public sealed record Commit(string Id, string Author, DateTimeOffset At, string Subject);
+
+public sealed record Stash(string Id, string Name, string Text);
 
 public sealed record Branch(string Name, bool IsCurrent, bool IsRemote)
 {
@@ -22,9 +29,12 @@ public sealed class GitService
     static readonly Dictionary<string, string> Quiet = new() { ["GIT_TERMINAL_PROMPT"] = "0", ["GIT_OPTIONAL_LOCKS"] = "0", ["LC_ALL"] = "C" };
     readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
 
+    /// <summary>File names are never patterns. Stash is the exception: it takes no names here, and with this flag it silently skips new files.</summary>
+    static string[] Literal(IEnumerable<string> args) => args.First() == "stash" ? [] : ["--literal-pathspecs"];
+
     static async Task<ProcessResult> TryAsync(string path, IEnumerable<string> args, TimeSpan? timeout = null, string? input = null)
     {
-        try { return await ProcessRunner.RunAsync("git", ["--literal-pathspecs", .. args], path, Quiet, timeout: timeout, input: input); }
+        try { return await ProcessRunner.RunAsync("git", [.. Literal(args), .. args], path, Quiet, timeout: timeout, input: input); }
         catch (Exception e) when (e is FileNotFoundException or TimeoutException or System.ComponentModel.Win32Exception or DirectoryNotFoundException) { throw new GitException(e.Message); }
     }
 
@@ -84,14 +94,27 @@ public sealed class GitService
                 files.Add(new FileChange(file, original, kind, added, removed));
             }
         }
-        var remotes = (await RunAsync(path, ["remote"])).Trim();
-        return new RepoStatus(branch, head, upstream, ahead, behind, await DefaultBranchAsync(path), remotes.Length > 0, files.OrderBy(f => f.Path, StringComparer.Ordinal).ToList());
+        var remote = await RemoteAsync(path, branch);
+        return new RepoStatus(branch, head, upstream, ahead, behind, await DefaultBranchAsync(path, remote), remote is not null, files.OrderBy(f => f.Path, StringComparer.Ordinal).ToList(), remote);
     }
 
-    static async Task<Dictionary<string, (int, int)>> LineCountsAsync(string path)
+    /// <summary>Where the branch is pushed, following git's own settings before falling back to "origin".</summary>
+    static async Task<string?> RemoteAsync(string path, string? branch)
+    {
+        var remotes = Lines(await RunAsync(path, ["remote"]));
+        if (remotes.Length < 2) return remotes.FirstOrDefault();
+        string[] settings = branch is null ? ["remote.pushDefault"] : [$"branch.{branch}.pushRemote", "remote.pushDefault", $"branch.{branch}.remote"];
+        foreach (var setting in settings)
+            if (await TryAsync(path, ["config", "--get", setting]) is { Ok: true } found && remotes.Contains(found.Output.Trim())) return found.Output.Trim();
+        return remotes.Contains("origin") ? "origin" : remotes[0];
+    }
+
+    static string[] Lines(string output) => output.Split(['\n', '\r'], StringSplitOptions.RemoveEmptyEntries);
+
+    static async Task<Dictionary<string, (int, int)>> LineCountsAsync(string path, params string[] range)
     {
         var counts = new Dictionary<string, (int, int)>();
-        var result = await TryAsync(path, ["diff", "HEAD", "--numstat", "-z"]);
+        var result = await TryAsync(path, ["diff", "--numstat", "-M", "-z", .. range.Length > 0 ? range : ["HEAD"]]);
         if (!result.Ok) return counts; // No commits yet.
         var parts = result.Output.Split('\0');
         for (var i = 0; i < parts.Length; i++)
@@ -118,10 +141,9 @@ public sealed class GitService
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return 0; }
     }
 
-    static async Task<string?> DefaultBranchAsync(string path)
+    static async Task<string?> DefaultBranchAsync(string path, string? remote)
     {
-        var remote = await TryAsync(path, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
-        if (remote.Ok) return remote.Output.Trim() is var name && name.StartsWith("origin/", StringComparison.Ordinal) ? name[7..] : name;
+        if (remote is not null && await TryAsync(path, ["symbolic-ref", $"refs/remotes/{remote}/HEAD"]) is { Ok: true } head) return head.Output.Trim()[$"refs/remotes/{remote}/".Length..];
         foreach (var candidate in (string[])["main", "master"])
             if ((await TryAsync(path, ["rev-parse", "--verify", "--quiet", $"refs/heads/{candidate}"])).Ok) return candidate;
         return null;
@@ -142,9 +164,10 @@ public sealed class GitService
         }
         // --no-index exits with 1 when the files differ.
         if (!result.Ok && !(file.Kind == ChangeKind.Untracked && result.ExitCode == 1)) throw new GitException(result.Message);
-        var hunk = result.Output.IndexOf("\n@@", StringComparison.Ordinal);
-        return hunk >= 0 ? result.Output[(hunk + 1)..] : result.Output;
+        return Hunks(result.Output);
     }
+
+    static string Hunks(string diff) => diff.IndexOf("\n@@", StringComparison.Ordinal) is >= 0 and var hunk ? diff[(hunk + 1)..] : diff;
 
     public async Task<IReadOnlyList<Branch>> GetBranchesAsync(string path)
     {
@@ -168,8 +191,11 @@ public sealed class GitService
         await RunAsync(path, ["switch", "-c", name]);
     }
 
-    public Task CommitAsync(string path, IReadOnlyList<FileChange> files, string message) => LockedAsync(path, async () =>
+    /// <summary>With amend, the files join the last commit, and an empty message keeps the one it has.</summary>
+    public Task CommitAsync(string path, IReadOnlyList<FileChange> files, string message, bool amend = false) => LockedAsync(path, async () =>
     {
+        if (amend) await RequireOwnCommitAsync(path);
+        if (files.Count == 0 && amend && message.Length > 0) return await RunAsync(path, ["commit", "--amend", "--only", "-m", message], TimeSpan.FromMinutes(5));
         if (files.Count == 0) throw new GitException("Select at least one file to commit.");
         var root = (await RunAsync(path, ["rev-parse", "--show-toplevel"])).TrimEnd('\n', '\r');
         var paths = string.Join('\0', files.SelectMany(f => f.OriginalPath is null ? [f.Path] : new[] { f.OriginalPath, f.Path }));
@@ -177,17 +203,110 @@ public sealed class GitService
         // Unlike `git add`, this accepts paths whose deletion or rename is already staged.
         await RunAsync(root, ["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], input: paths + "\0");
         // Restricting the commit to these paths leaves anything else the user staged alone.
-        return await RunAsync(root, ["commit", "-m", message, .. fromInput], TimeSpan.FromMinutes(5), paths);
+        return await RunAsync(root, ["commit", .. (string[])(amend ? ["--amend"] : []), .. (string[])(amend && message.Length == 0 ? ["--no-edit"] : ["-m", message]), .. fromInput], TimeSpan.FromMinutes(5), paths);
     });
 
     public Task PushAsync(string path) => LockedAsync(path, async () =>
     {
         var status = await GetStatusAsync(path);
         if (status.Branch is not { } branch) throw new GitException("Check out a branch before pushing.");
-        return await RunAsync(path, status.Upstream is null ? ["push", "-u", "origin", $"refs/heads/{branch}:refs/heads/{branch}"] : ["push"], TimeSpan.FromMinutes(5));
+        return await RunAsync(path, status.Upstream is null ? ["push", "-u", status.Remote ?? "origin", $"refs/heads/{branch}:refs/heads/{branch}"] : ["push"], TimeSpan.FromMinutes(5));
     });
 
+    /// <summary>Rewriting a commit that another branch or a remote also has would split their histories.</summary>
+    static async Task RequireOwnCommitAsync(string path)
+    {
+        var current = (await TryAsync(path, ["symbolic-ref", "--quiet", "HEAD"])).Output.Trim();
+        var holders = Lines(await RunAsync(path, ["for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags"]));
+        if (holders.FirstOrDefault(h => h != current) is { } other)
+            throw new GitException($"The last commit is also on {string.Join('/', other.Split('/').Skip(2))}, so it cannot be amended here. Make a new commit instead.");
+    }
+
     public Task PullAsync(string path) => LockedAsync(path, () => RunAsync(path, ["pull", "--ff-only"], TimeSpan.FromMinutes(5)));
+
+    /// <summary>Joins a branch with an upstream that moved on too. On a conflict everything goes back to how it was.</summary>
+    public Task PullDivergedAsync(string path, bool rebase) => LockedAsync(path, async () =>
+    {
+        // Undoing is only safe from a clean start, and never for a merge that the user had already begun.
+        if ((await RunAsync(path, ["status", "--porcelain", "--untracked-files=no"])).Length > 0) throw new GitException("Commit or stash your changes first.");
+        foreach (var state in (string[])["MERGE_HEAD", "REBASE_HEAD", "CHERRY_PICK_HEAD"])
+            if ((await TryAsync(path, ["rev-parse", "--verify", "--quiet", state])).Ok) throw new GitException("Another merge or rebase is already in progress in this folder.");
+        await RunAsync(path, ["fetch"], TimeSpan.FromMinutes(5));
+        string command = rebase ? "rebase" : "merge";
+        var result = await TryAsync(path, rebase ? ["rebase", "@{upstream}"] : ["merge", "--no-edit", "@{upstream}"], TimeSpan.FromMinutes(5));
+        if (result.Ok) return result.Output;
+        var conflicts = Lines(await RunAsync(path, ["diff", "--name-only", "--diff-filter=U"]));
+        await TryAsync(path, [command, "--abort"]);
+        throw new GitException(conflicts.Length == 0 ? result.Message : $"Both sides changed {string.Join(", ", conflicts)}, so nothing was pulled. You can ask the agent to {command} the upstream branch and resolve the conflicts.");
+    });
+
+    /// <summary>Puts a file back to the last commit, or deletes it if it is new. This cannot be undone.</summary>
+    public Task DiscardAsync(string path, FileChange file) => LockedAsync(path, async () =>
+    {
+        var root = (await RunAsync(path, ["rev-parse", "--show-toplevel"])).TrimEnd('\n', '\r');
+        if (file.Kind != ChangeKind.Untracked)
+        {
+            string[] paths = file.OriginalPath is null ? [file.Path] : [file.OriginalPath, file.Path];
+            return await RunAsync(root, ["restore", "--source=HEAD", "--staged", "--worktree", "--", .. paths]);
+        }
+        try { File.Delete(Path.Combine(root, file.Path)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new GitException(e.Message); }
+        return "";
+    });
+
+    public Task StashAsync(string path, string? message) => LockedAsync(path, () =>
+        RunAsync(path, ["stash", "push", "--include-untracked", .. (string[])(string.IsNullOrWhiteSpace(message) ? [] : ["-m", message])], TimeSpan.FromMinutes(2)));
+
+    /// <summary>Newest first. Every worktree of a repository shares one list.</summary>
+    public async Task<IReadOnlyList<Stash>> GetStashesAsync(string path) =>
+        Lines(await RunAsync(path, ["stash", "list", "--format=%H%x09%gd%x09%gs"])).Select(l => l.Split('\t', 3)).Select(f => new Stash(f[0], f[1], f[2])).ToList();
+
+    public Task RestoreStashAsync(string path, Stash stash) => LockedAsync(path, async () =>
+    {
+        // Names are positions, which shift when another thread adds or takes a stash.
+        if ((await GetStashesAsync(path)).FirstOrDefault(s => s.Id == stash.Id) is not { } current) throw new GitException("That stash is gone.");
+        var result = await TryAsync(path, ["stash", "pop", "--index", current.Name], TimeSpan.FromMinutes(2));
+        if (!result.Ok) result = await TryAsync(path, ["stash", "pop", current.Name], TimeSpan.FromMinutes(2)); // What was staged may no longer fit.
+        return result.Ok ? result.Output : throw new GitException($"{result.Message}\nThe stash was kept.");
+    });
+
+    public async Task<IReadOnlyList<Commit>> GetHistoryAsync(string path, int count = 50) =>
+        await TryAsync(path, ["log", "-n", $"{count}", "--format=%H%x09%an%x09%cI%x09%s"]) is { Ok: true } log
+            ? Lines(log.Output).Select(l => l.Split('\t', 4)).Where(f => f.Length == 4).Select(f => new Commit(f[0], f[1], DateTimeOffset.Parse(f[2], System.Globalization.CultureInfo.InvariantCulture), f[3])).ToList() : [];
+
+    /// <summary>The commit where this branch left the base branch; null when they share none or are the same.</summary>
+    public async Task<string?> GetBranchStartAsync(string path, string baseBranch, string? remote)
+    {
+        foreach (var reference in (string[])[$"refs/remotes/{remote}/{baseBranch}", $"refs/heads/{baseBranch}"])
+            if (await TryAsync(path, ["merge-base", reference, "HEAD"]) is { Ok: true } found) return found.Output.Trim();
+        return null;
+    }
+
+    /// <summary>What a commit is compared with: its first parent, or an empty tree for the first commit.</summary>
+    public async Task<string> GetParentAsync(string path, string commit) =>
+        await TryAsync(path, ["rev-parse", "--verify", "--quiet", $"{commit}^"]) is { Ok: true } parent ? parent.Output.Trim() : (await RunAsync(path, ["hash-object", "-t", "tree", "--stdin"], input: "")).Trim();
+
+    public async Task<IReadOnlyList<FileChange>> GetChangesAsync(string path, string from, string to)
+    {
+        var counts = await LineCountsAsync(path, from, to);
+        var parts = (await RunAsync(path, ["diff", "--name-status", "-M", "-z", from, to])).Split('\0');
+        var files = new List<FileChange>();
+        for (var i = 0; i + 1 < parts.Length; i += 2)
+        {
+            var original = parts[i][0] is 'R' or 'C' ? parts[++i] : null;
+            var kind = original is not null ? ChangeKind.Renamed : parts[i][0] switch { 'A' => ChangeKind.Added, 'D' => ChangeKind.Deleted, _ => ChangeKind.Modified };
+            var (added, removed) = counts.GetValueOrDefault(parts[i + 1]);
+            files.Add(new FileChange(parts[i + 1], original, kind, added, removed));
+        }
+        return files;
+    }
+
+    public async Task<string> GetDiffAsync(string path, FileChange file, string from, string to)
+    {
+        var root = (await RunAsync(path, ["rev-parse", "--show-toplevel"])).TrimEnd('\n', '\r');
+        string[] paths = file.OriginalPath is null ? [file.Path] : [file.OriginalPath, file.Path];
+        return Hunks(await RunAsync(root, ["diff", "--no-ext-diff", "-M", from, to, "--", .. paths]));
+    }
 
     public Task FetchAsync(string path) => RunAsync(path, ["fetch", "--prune"], TimeSpan.FromMinutes(2));
 
@@ -258,9 +377,9 @@ public sealed class GitService
     });
 
     /// <summary>Subjects of the commits on this branch that the base branch does not have.</summary>
-    public async Task<IReadOnlyList<string>> GetBranchCommitsAsync(string path, string baseBranch)
+    public async Task<IReadOnlyList<string>> GetBranchCommitsAsync(string path, string baseBranch, string? remote = "origin")
     {
-        foreach (var reference in (string[])[$"refs/remotes/origin/{baseBranch}", $"refs/heads/{baseBranch}"])
+        foreach (var reference in (string[])[$"refs/remotes/{remote}/{baseBranch}", $"refs/heads/{baseBranch}"])
             if (await TryAsync(path, ["log", "--format=%s", "--reverse", "-n", "50", $"{reference}..HEAD"]) is { Ok: true } log)
                 return log.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         return [];

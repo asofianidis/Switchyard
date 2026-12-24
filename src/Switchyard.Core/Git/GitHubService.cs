@@ -8,13 +8,15 @@ public enum CheckState { Pending, Passed, Failed, Skipped }
 
 public sealed record PullRequestCheck(string Name, CheckState State, string? Url);
 
-public sealed record PullRequestComment(string Author, string Body, string? State, DateTimeOffset At);
+public sealed record PullRequestComment(string Author, string Body, string? State, DateTimeOffset At, string? Location = null);
 
 public sealed record PullRequest(int Number, string Title, string Url, string State, bool IsDraft, string HeadBranch, string BaseBranch, string Author)
 {
     public string Body { get; init; } = "";
     public string? ReviewDecision { get; init; }
     public string? Mergeable { get; init; }
+    public string? HeadCommit { get; init; }
+    public bool AutoMerge { get; init; }
     public int Additions { get; init; }
     public int Deletions { get; init; }
     public IReadOnlyList<PullRequestCheck> Checks { get; init; } = [];
@@ -31,7 +33,7 @@ public sealed class GitHubException(string message) : Exception(message);
 /// <summary>GitHub through the user's signed-in `gh`, so Switchyard never holds a token.</summary>
 public sealed class GitHubService
 {
-    const string Summary = "number,title,url,state,isDraft,headRefName,baseRefName,author,reviewDecision,mergeable,additions,deletions,statusCheckRollup,isCrossRepository";
+    const string Summary = "number,title,url,state,isDraft,headRefName,baseRefName,author,reviewDecision,mergeable,additions,deletions,statusCheckRollup,isCrossRepository,headRefOid,autoMergeRequest";
     static readonly Dictionary<string, string> Quiet = new() { ["GH_PROMPT_DISABLED"] = "1", ["GH_NO_UPDATE_NOTIFIER"] = "1", ["NO_COLOR"] = "1", ["GIT_TERMINAL_PROMPT"] = "0" };
 
     static async Task<ProcessResult> TryAsync(string path, IEnumerable<string> args, string? input = null)
@@ -65,8 +67,21 @@ public sealed class GitHubService
         return match;
     }
 
-    public async Task<PullRequest> GetAsync(string path, int number) =>
-        Read((JsonObject)Parse(await RunAsync(path, ["pr", "view", $"{number}", "--json", Summary + ",body,comments,reviews"]))!);
+    public async Task<PullRequest> GetAsync(string path, int number)
+    {
+        var pr = Read((JsonObject)Parse(await RunAsync(path, ["pr", "view", $"{number}", "--json", Summary + ",body,comments,reviews"]))!);
+        // Comments on lines are only in the REST API. The rest is still worth showing when that fails.
+        var lines = await TryAsync(path, ["api", $"repos/{{owner}}/{{repo}}/pulls/{number}/comments?per_page=100"]);
+        return lines.Ok && Parse(lines.Output) is JsonArray comments
+            ? pr with { Comments = pr.Comments.Concat(comments.OfType<JsonObject>().Select(ReadLineComment)).OrderBy(c => c.At).ToList() } : pr;
+    }
+
+    public static PullRequestComment ReadLineComment(JsonObject c)
+    {
+        var line = c.Long("line") ?? c.Long("original_line");
+        return new PullRequestComment(c.Obj("user").Str("login") ?? "", c.Str("body") ?? "", c.Long("line") is null && line is not null ? "Outdated" : null,
+            Date(c.Str("created_at")), line is null ? c.Str("path") : $"{c.Str("path")}:{line}");
+    }
 
     public async Task<IReadOnlyList<PullRequest>> ListOpenAsync(string path) =>
         (Parse(await RunAsync(path, ["pr", "list", "--limit", "50", "--json", Summary])) as JsonArray)?.OfType<JsonObject>().Select(Read).ToList() ?? [];
@@ -79,7 +94,14 @@ public sealed class GitHubService
         return (await RunAsync(path, args, body)).Trim().Split('\n')[^1];
     }
 
-    public Task MergeAsync(string path, int number, string method) => RunAsync(path, ["pr", "merge", $"{number}", $"--{method}"]);
+    /// <summary>Merges the commit the user was looking at, so one pushed a moment ago is refused. With whenReady, GitHub waits for checks and reviews.</summary>
+    public Task MergeAsync(string path, PullRequest pr, string method, bool whenReady) =>
+        RunAsync(path, ["pr", "merge", $"{pr.Number}", $"--{method}", .. (string[])(whenReady ? ["--auto"] : []), .. (string[])(pr.HeadCommit is { } head ? ["--match-head-commit", head] : [])]);
+
+    public Task CancelAutoMergeAsync(string path, int number) => RunAsync(path, ["pr", "merge", $"{number}", "--disable-auto"]);
+    public Task CommentAsync(string path, int number, string body) => RunAsync(path, ["pr", "comment", $"{number}", "--body-file", "-"], body);
+    public Task CloseAsync(string path, int number) => RunAsync(path, ["pr", "close", $"{number}"]);
+    public Task ReopenAsync(string path, int number) => RunAsync(path, ["pr", "reopen", $"{number}"]);
 
     public Task MarkReadyAsync(string path, int number) => RunAsync(path, ["pr", "ready", $"{number}"]);
 
@@ -97,6 +119,8 @@ public sealed class GitHubService
         Body = p.Str("body") ?? "",
         ReviewDecision = p.Str("reviewDecision"),
         Mergeable = p.Str("mergeable"),
+        HeadCommit = p.Str("headRefOid"),
+        AutoMerge = p.Obj("autoMergeRequest") is not null,
         Additions = (int)(p.Long("additions") ?? 0),
         Deletions = (int)(p.Long("deletions") ?? 0),
         Checks = p.Items("statusCheckRollup").Select(ReadCheck).ToList(),

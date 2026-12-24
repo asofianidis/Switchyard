@@ -62,7 +62,7 @@ public class KeepingInputTests
         await using var host = new TestHost();
         var a = new ThreadViewModel(host.Workspace, host.Thread("acp"));
         var b = new ThreadViewModel(host.Workspace, host.Thread("acp"));
-        var panel = new RepositoryViewModel(host.Workspace, _ => { });
+        var panel = new RepositoryViewModel(host.Workspace, _ => { }, (_, _, _) => { });
         await panel.ShowAsync(a);
         (panel.CommitMessage, panel.NewTitle, panel.NewBody, panel.NewDraft) = ("commit", "title", "body", true);
         await panel.ShowAsync(b);
@@ -76,7 +76,7 @@ public class KeepingInputTests
     {
         await using var host = new TestHost();
         var thread = new ThreadViewModel(host.Workspace, host.Thread("acp")) { Draft = "mine" };
-        var panel = new RepositoryViewModel(host.Workspace, _ => { });
+        var panel = new RepositoryViewModel(host.Workspace, _ => { }, (_, _, _) => { });
         await panel.ShowAsync(thread);
         panel.PullRequest = new PullRequestViewModel(new PullRequest(7, "T", "u", "OPEN", false, "f", "main", "me") { Checks = [new("build", CheckState.Failed, null)] });
         panel.FixChecksCommand.Execute(null);
