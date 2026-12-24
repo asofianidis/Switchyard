@@ -1,7 +1,9 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -19,6 +21,7 @@ public sealed partial class ThreadView : UserControl
         InitializeComponent();
         Input.AddHandler(KeyDownEvent, Input_KeyDown, RoutingStrategies.Tunnel);
         Composer.AddHandler(DragDrop.DropEvent, Composer_Drop);
+        Input.PastingFromClipboard += Input_Pasting;
         // Renaming can start here or from the sidebar's menu, which gives focus back as it closes.
         TitleBox.PropertyChanged += (_, e) =>
         {
@@ -86,12 +89,37 @@ public sealed partial class ThreadView : UserControl
         Attach(files);
     }
 
+    bool _pastingText;
+
+    /// <summary>The text box only takes text, so images and image files are attached here.</summary>
+    async void Input_Pasting(object? sender, RoutedEventArgs e)
+    {
+        if (_pastingText || Model?.Selected is not { } thread || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+        e.Handled = true; // Decided now, because reading the clipboard takes a moment.
+        try
+        {
+            var files = (await clipboard.TryGetFilesAsync() ?? []).Select(f => f.TryGetLocalPath()).OfType<string>().Where(IsImage).ToList();
+            if (files.Count > 0) { foreach (var file in files) thread.Attach(file); return; }
+            if (string.IsNullOrEmpty(await clipboard.TryGetTextAsync()) && await clipboard.TryGetBitmapAsync() is { } bitmap)
+            {
+                using (bitmap) thread.AttachNew(path => bitmap.Save(path, new PngBitmapEncoderOptions()));
+                return;
+            }
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { Model?.Report($"The image could not be saved: {x.Message}"); return; }
+        _pastingText = true;
+        try { Input.Paste(); }
+        finally { _pastingText = false; }
+    }
+
+    static bool IsImage(string path) => Images.Contains(Path.GetExtension(path).ToLowerInvariant());
+
     void Composer_Drop(object? sender, DragEventArgs e) => Attach(e.DataTransfer.TryGetFiles() ?? []);
 
     void Attach(IEnumerable<IStorageItem> files)
     {
         foreach (var file in files)
-            if (file.TryGetLocalPath() is { } path && Images.Contains(Path.GetExtension(path).ToLowerInvariant())) Model?.Selected?.Attach(path);
+            if (file.TryGetLocalPath() is { } path && IsImage(path)) Model?.Selected?.Attach(path);
     }
 }
 

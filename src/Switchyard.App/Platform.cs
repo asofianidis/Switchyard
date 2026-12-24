@@ -11,6 +11,7 @@ static class Platform
         if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http") Open(uri.AbsoluteUri);
     }
 
+    public static void OpenImage(string path) { if (File.Exists(path)) Open(path); }
     public static void OpenFolder(string path) { if (Directory.Exists(path)) Open(path); }
 
     static void Open(string target)

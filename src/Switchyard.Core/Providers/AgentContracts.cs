@@ -34,7 +34,19 @@ public sealed record InputChoice(string Id, string Label, ChoiceKind Kind);
 
 public sealed record QuestionOption(string Label, string? Description);
 
-public sealed record Question(string Id, string Header, string Text, IReadOnlyList<QuestionOption> Options, bool MultiSelect);
+public sealed record Question(string Id, string Header, string Text, IReadOnlyList<QuestionOption> Options, bool MultiSelect)
+{
+    /// <summary>Stands between the chosen labels when several are picked.</summary>
+    public const string Separator = ", ";
+
+    public bool Optional { get; init; }
+
+    /// <summary>Only the listed options are valid, so there is no free text.</summary>
+    public bool OptionsOnly { get; init; }
+    public NumberKind Number { get; init; }
+}
+
+public enum NumberKind { None, Whole, Any }
 
 /// <summary>The agent is waiting on the user: either an approval (Choices) or questions (Questions).</summary>
 public sealed record InputRequest(string Id, string Title, string? Detail, string? Diff,
@@ -44,8 +56,11 @@ public sealed record InputRequest(string Id, string Title, string? Detail, strin
     public bool IsPlan { get; init; }
 }
 
-/// <summary>ChoiceId answers an approval; Answers (question id to text) answers questions; neither declines.</summary>
-public sealed record InputAnswer(string? ChoiceId = null, IReadOnlyDictionary<string, string>? Answers = null);
+/// <summary>
+/// ChoiceId answers an approval; Answers (question id to text) answers questions; neither declines.
+/// Note is what the user wants the agent to know along with an approval or a denial.
+/// </summary>
+public sealed record InputAnswer(string? ChoiceId = null, IReadOnlyDictionary<string, string>? Answers = null, string? Note = null);
 
 public sealed record Prompt(string Text, IReadOnlyList<string> ImagePaths);
 
@@ -57,6 +72,9 @@ public interface IAgentSession : IAsyncDisposable
     Task SendAsync(Prompt prompt);
     Task InterruptAsync();
     Task AnswerAsync(string requestId, InputAnswer answer);
+
+    /// <summary>A denial can carry the user's note. Otherwise the note follows as a message of its own.</summary>
+    bool DenialTakesNote => false;
 
     /// <summary>Changes the mode of the running turn. False when that has to wait for a new session.</summary>
     Task<bool> SetModeAsync(PermissionMode mode) => Task.FromResult(false);

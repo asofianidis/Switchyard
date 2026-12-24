@@ -157,7 +157,7 @@ public sealed class Workspace : IAsyncDisposable
         ProviderChanged?.Invoke(providerId);
     }
 
-    internal void ReportLimits(string providerId, IReadOnlyList<UsageWindow> windows)
+    public void ReportLimits(string providerId, IReadOnlyList<UsageWindow> windows)
     {
         _limits[providerId] = windows;
         ProviderChanged?.Invoke(providerId);
@@ -170,6 +170,30 @@ public sealed class Workspace : IAsyncDisposable
         Settings.CustomAgents.Add(new CustomAgent { Id = $"acp-{Guid.NewGuid().ToString("n")[..8]}", Name = name, Command = command, Arguments = [.. arguments] });
         Catalog = new ProviderCatalog(Settings);
         SaveSettings();
+    }
+
+    public async Task UpdateCustomAgentAsync(string id, string name, string command, IEnumerable<string> arguments)
+    {
+        if (Settings.CustomAgents.Find(a => a.Id == id) is not { } agent) return;
+        (agent.Name, agent.Command, agent.Arguments) = (name, command, [.. arguments]);
+        await ApplyCustomAgentsAsync(id);
+    }
+
+    async Task ApplyCustomAgentsAsync(string changed)
+    {
+        Catalog = new ProviderCatalog(Settings);
+        SaveSettings();
+        // An open session would go on with the old command. A turn that is running may finish with it.
+        await Task.WhenAll(Threads.Where(t => t.Record.ProviderId == changed && !t.IsBusy).Select(t => t.CloseSessionAsync()));
+    }
+
+    /// <summary>Its threads stay, and can go on with another agent.</summary>
+    public Task RemoveCustomAgentAsync(string id)
+    {
+        Settings.CustomAgents.RemoveAll(a => a.Id == id);
+        lock (Settings.Gate) { Settings.Providers.Remove(id); Settings.ModelCache.Remove(id); }
+        if (Settings.LastProviderId == id) Settings.LastProviderId = null;
+        return ApplyCustomAgentsAsync(id);
     }
 
     void CloseIdleSessions()

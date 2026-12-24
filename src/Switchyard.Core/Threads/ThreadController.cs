@@ -213,9 +213,9 @@ public sealed class ThreadController : IAsyncDisposable
                     Record.NativeSessionId = null;
                     if (Record.Entries.Count > 0) handoff = Handoff();
                 }
-                if (!Record.Entries.Any(e => e.Kind == EntryKind.User) && Record.Title == "New thread") Record.Title = TitleFrom(prompt.Text);
+                if (!Record.Entries.Any(e => e.Kind == EntryKind.User) && Record.Title == "New thread") Record.Title = prompt.Text.Length > 0 ? TitleFrom(prompt.Text) : "Image";
                 if (retry) Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Notice, Text = Restarted });
-                else Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.User, Text = prompt.Text });
+                else Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.User, Text = prompt.Text, Images = prompt.ImagePaths.Count > 0 ? prompt.ImagePaths : null });
             }
             if (retry) await CloseSessionAsync();
             Touch();
@@ -376,15 +376,23 @@ public sealed class ThreadController : IAsyncDisposable
     public async Task AnswerAsync(string requestId, InputAnswer answer)
     {
         IAgentSession? session;
+        Prompt? followUp = null;
         lock (_gate)
         {
             if (_requests.Find(r => r.Id == requestId) is not { } request) return;
             _requests.Remove(request);
-            KeepPlan(request, answer.ChoiceId is not null && request.Choices.FirstOrDefault(c => c.Id == answer.ChoiceId)?.Kind is ChoiceKind.Allow or ChoiceKind.AllowAlways);
+            var allowed = answer.ChoiceId is not null && request.Choices.FirstOrDefault(c => c.Id == answer.ChoiceId)?.Kind is ChoiceKind.Allow or ChoiceKind.AllowAlways;
+            KeepPlan(request, allowed);
             session = _session;
             if (_requests.Count == 0 && _busy) Status = ThreadStatus.Running;
+            if (answer.Note is { } note)
+            {
+                if (!allowed && session?.DenialTakesNote == true) Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.User, Text = note });
+                else followUp = new Prompt(note, []);
+            }
         }
         Touch();
+        if (followUp is not null) Send(followUp); // Before the answer, so that it waits for the end of this turn.
         try { if (session is not null) await session.AnswerAsync(requestId, answer); }
         catch (AgentException e) { Apply(new SessionExited(e.Message)); }
     }

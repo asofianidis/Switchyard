@@ -141,7 +141,7 @@ sealed class ClaudeSession : IAgentSession
                 ["type"] = "image",
                 ["source"] = new JsonObject { ["type"] = "base64", ["media_type"] = ClaudeDriver.ImageType(image), ["data"] = Convert.ToBase64String(ClaudeDriver.ReadImage(image)) },
             });
-        content.Add(new JsonObject { ["type"] = "text", ["text"] = prompt.Text });
+        if (prompt.Text.Length > 0) content.Add(new JsonObject { ["type"] = "text", ["text"] = prompt.Text });
         _interrupted = false;
         _inTurn = true;
         await _process.SendAsync(new JsonObject
@@ -164,6 +164,8 @@ sealed class ClaudeSession : IAgentSession
         await ControlAsync(new JsonObject { ["subtype"] = "set_permission_mode", ["mode"] = ClaudeDriver.ModeName(mode) });
         return true;
     }
+
+    public bool DenialTakesNote => true;
 
     public async Task AnswerAsync(string requestId, InputAnswer answer)
     {
@@ -190,7 +192,7 @@ sealed class ClaudeSession : IAgentSession
                 decision["updatedPermissions"] = updates;
             }
         }
-        else decision = new JsonObject { ["behavior"] = "deny", ["message"] = "The user declined this action." };
+        else decision = new JsonObject { ["behavior"] = "deny", ["message"] = answer.Note is { } note ? $"The user declined this action and said:\n{note}" : "The user declined this action." };
 
         await _process.SendAsync(new JsonObject
         {

@@ -43,7 +43,21 @@ public sealed class AppStore : IDisposable
     public List<Project> LoadProjects() => Load<List<Project>>(Path.Combine(Home, "projects.json")) ?? [];
     public void SaveProjects(List<Project> projects) => Save(Path.Combine(Home, "projects.json"), projects);
     public IEnumerable<ThreadRecord> LoadThreads() => Directory.GetFiles(Path.Combine(Home, "threads"), "*.json").Select(Load<ThreadRecord>).OfType<ThreadRecord>();
-    public void DeleteThread(string id) => File.Delete(ThreadPath(id));
+    string ImageFolder(string threadId) => Path.Combine(Home, "images", threadId);
+
+    /// <summary>Where to save an image that has no file yet, such as a pasted one. It is deleted with the thread.</summary>
+    public string NewImagePath(string threadId)
+    {
+        Directory.CreateDirectory(ImageFolder(threadId));
+        return Path.Combine(ImageFolder(threadId), $"pasted-{Guid.NewGuid().ToString("n")[..8]}.png");
+    }
+
+    public void DeleteThread(string id)
+    {
+        File.Delete(ThreadPath(id));
+        try { if (Directory.Exists(ImageFolder(id))) Directory.Delete(ImageFolder(id), true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // Another app may be showing one.
+    }
 
     public static string SerializeThread(ThreadRecord thread) => JsonSerializer.Serialize(thread, Json);
     public void SaveThread(string id, string json) => Write(ThreadPath(id), json);

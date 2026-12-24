@@ -47,6 +47,7 @@ public sealed class ThreadEntry
     public string Text { get; set; } = "";
     public ToolCall? Tool { get; set; }
     public IReadOnlyList<PlanStep>? Plan { get; set; }
+    public IReadOnlyList<string>? Images { get; init; }
     public DateTimeOffset At { get; init; } = DateTimeOffset.Now;
     public bool Streaming { get; set; }
 }

@@ -207,7 +207,8 @@ sealed partial class AcpSession : IAgentSession
 
     public Task SendAsync(Prompt prompt)
     {
-        var content = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = prompt.Text } };
+        var content = new JsonArray();
+        if (prompt.Text.Length > 0) content.Add(new JsonObject { ["type"] = "text", ["text"] = prompt.Text });
         foreach (var image in prompt.ImagePaths)
             content.Add(_images
                 ? new JsonObject { ["type"] = "image", ["mimeType"] = AcpDriver.ImageType(image), ["data"] = Convert.ToBase64String(File.ReadAllBytes(image)) }
