@@ -142,10 +142,10 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     }
 
     /// <summary>Re-reads git, and GitHub too when the branch changed or its answer is old.</summary>
-    public async Task RefreshAsync(bool forceGitHub = false)
+    public async Task RefreshAsync(bool forceGitHub = false, bool force = false)
     {
         if (_thread?.Controller.WorkingDirectory is { } current && current != _path) _path = current; // Its worktree now exists.
-        if (_path is not { } path || (_refreshing == path && !forceGitHub)) return;
+        if (_path is not { } path || (_refreshing == path && !forceGitHub && !force)) return;
         _refreshing = path;
         try
         {

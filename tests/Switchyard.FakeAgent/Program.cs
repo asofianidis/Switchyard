@@ -57,6 +57,14 @@ async Task<string> Turn(string text)
         return "end_turn";
     }
     if (text.EndsWith("crash")) { Console.Error.WriteLine("boom from stderr"); Environment.Exit(3); }
+    if (text.EndsWith("edit files"))
+    {
+        File.WriteAllText("a.txt", "agent\n");
+        Directory.CreateDirectory("made/deep");
+        File.WriteAllText("made/deep/new.txt", "new\n");
+        Say("edited");
+        return "end_turn";
+    }
     if (text.EndsWith("which mode")) { Say(Mode()); return "end_turn"; }
     if (text.EndsWith("slow")) { Say("working"); await cancel.Task; return "cancelled"; }
     if (text.EndsWith("write"))

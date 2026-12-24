@@ -40,8 +40,13 @@ public sealed class Project
 }
 
 /// <summary>One item in a thread's transcript. Mutated only while the owning controller holds its lock.</summary>
+/// <summary>What changed on disk during a turn, as two snapshots of the files. Names holds the first few.</summary>
+public sealed record TurnChanges(string Before, string After, int Count, IReadOnlyList<string> Names, bool Undone = false);
+
 public sealed class ThreadEntry
 {
+    /// <summary>On a message of the user: what its turn changed.</summary>
+    public TurnChanges? Changes { get; set; }
     public required string Id { get; init; }
     public required EntryKind Kind { get; init; }
     public string Text { get; set; } = "";
