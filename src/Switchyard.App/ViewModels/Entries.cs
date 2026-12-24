@@ -33,13 +33,14 @@ public sealed partial class UserEntry(ThreadEntry entry) : TextEntry(entry)
     [ObservableProperty] public partial TurnChanges? Changes { get; set; } = entry.Changes;
     public string? ChangesAction => ActionFor(Changes);
     public string? ChangesTip => TipFor(Changes);
-    partial void OnChangesChanged(TurnChanges? value) { OnPropertyChanged(nameof(ChangesAction)); OnPropertyChanged(nameof(ChangesTip)); }
+    public bool HasChanges => Changes is not null;
+    partial void OnChangesChanged(TurnChanges? value) { OnPropertyChanged(nameof(ChangesAction)); OnPropertyChanged(nameof(ChangesTip)); OnPropertyChanged(nameof(HasChanges)); }
     public override void Sync() { base.Sync(); Changes = Entry.Changes; }
 
     public static string Files(int count) => count == 1 ? "1 file" : $"{count} files";
     public static string? ActionFor(TurnChanges? changes) => changes is null ? null : changes.Undone ? "Redo changes" : "Undo changes";
     public static string? TipFor(TurnChanges? changes) => changes is null ? null
-        : $"{(changes.Undone ? "Puts back" : "Takes back")} what changed on disk during this turn, in {Files(changes.Count)}:\n{string.Join('\n', changes.Names)}{(changes.Count > changes.Names.Count ? $"\nand {changes.Count - changes.Names.Count} more" : "")}\nCommits stay.";
+        : $"{(changes.Undone ? "Puts back" : "Takes back")} what changed on disk during this turn, in {Files(changes.Count)}:\n{string.Join('\n', changes.Names)}{(changes.Count > changes.Names.Count ? $"\nand {changes.Count - changes.Names.Count} more" : "")}\nCommits stay.{(changes.Shared ? "\nAnother thread worked in this folder at the same time, so some of this may be its work." : "")}";
 
     public IReadOnlyList<ImageViewModel> Images { get; } = entry.Images?.Select(p => new ImageViewModel(p)).ToList() ?? [];
 }

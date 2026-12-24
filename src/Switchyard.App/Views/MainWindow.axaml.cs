@@ -3,6 +3,8 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Avalonia.VisualTree;
+using Switchyard.App.Controls;
 using Switchyard.App.ViewModels;
 using Switchyard.Core;
 
@@ -103,6 +105,23 @@ public sealed partial class MainWindow : Window
         else return;
         e.Handled = true;
     }
+
+    static PaneGrid? GridOf(object? divider) => (divider as Control)?.FindAncestorOfType<PaneGrid>();
+
+    void Divider_Pressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        e.Pointer.Capture(sender as Control);
+        e.Handled = true;
+    }
+
+    void Divider_Moved(object? sender, PointerEventArgs e)
+    {
+        if (e.Pointer.Captured == sender && sender is Control { DataContext: PaneViewModel pane } && GridOf(sender) is { } grid) grid.MoveEdge(pane, e.GetPosition(grid).X);
+    }
+
+    void Divider_Released(object? sender, PointerReleasedEventArgs e) { e.Pointer.Capture(null); Model?.SavePaneWeights(); }
+    void Divider_DoubleTapped(object? sender, TappedEventArgs e) { GridOf(sender)?.Even(); Model?.SavePaneWeights(); }
 
     /// <summary>Opens at the size it had last time.</summary>
     public void RestoreSize(AppSettings settings)

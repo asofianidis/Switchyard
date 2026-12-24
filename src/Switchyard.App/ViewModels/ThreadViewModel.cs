@@ -162,6 +162,14 @@ public sealed partial class ThreadViewModel : ObservableObject
     /// <summary>Visible in a pane, whether or not that pane is the active one.</summary>
     [ObservableProperty] public partial bool IsShown { get; set; }
     [ObservableProperty] public partial bool Unread { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(PinLabel))] public partial bool Pinned { get; set; }
+    public string PinLabel => Pinned ? "Unpin" : "Pin to the top";
+
+    /// <summary>False while the sidebar's filter leaves it out.</summary>
+    [ObservableProperty] public partial bool IsListed { get; set; } = true;
+
+    /// <summary>When the user last sent something. The sidebar goes by this, so it holds still while agents work.</summary>
+    public DateTimeOffset ActiveAt { get; private set; }
     [ObservableProperty] public partial bool HasEarlier { get; set; }
     [ObservableProperty] public partial string? QueueLabel { get; set; }
     [ObservableProperty] public partial string? UsageLabel { get; set; }
@@ -235,10 +243,15 @@ public sealed partial class ThreadViewModel : ObservableObject
     {
         if (_loading || value is null) return;
         _loading = true;
+        var last = _workspace.Settings.For(value.Id);
+        (Controller.Record.Model, Controller.Record.Effort) = (last.LastModel, last.LastEffort);
         LoadModels();
         _loading = false;
         Apply();
     }
+
+    /// <summary>Off while the app itself picks a model, as when a task goes to several.</summary>
+    public bool RemembersChoices { get; set; } = true;
 
     partial void OnModelChanged(ModelOption? value)
     {
@@ -277,7 +290,10 @@ public sealed partial class ThreadViewModel : ObservableObject
     {
         if (Provider is null) return;
         Controller.Configure(Provider.Id, Model?.Id, Effort is null || Effort == Efforts.FirstOrDefault() ? null : Effort, Mode.Mode);
+        if (!RemembersChoices) return;
         _workspace.Settings.LastProviderId = Provider.Id;
+        var last = _workspace.Settings.For(Provider.Id);
+        (last.LastModel, last.LastEffort) = (Controller.Record.Model, Controller.Record.Effort);
         // Full access is a choice for one thread; it never becomes the default for new ones.
         if (Mode.Mode != PermissionMode.FullAccess) _workspace.Settings.LastMode = Mode.Mode;
     }
@@ -288,6 +304,9 @@ public sealed partial class ThreadViewModel : ObservableObject
         foreach (var returned in Controller.TakeReturned()) AddToDraft(returned);
         var (entries, requests, queued) = Controller.Snapshot();
         Title = Controller.Record.Title;
+        Pinned = Controller.Record.Pinned;
+        var sent = entries.LastOrDefault(e => e.Kind == EntryKind.User)?.At;
+        ActiveAt = sent > Controller.Record.CreatedAt ? sent.Value : Controller.Record.CreatedAt; // A fork brings older messages along.
         if (Mode.Mode != Controller.Record.Mode) // The agent changed it, for example after a plan was approved.
         {
             _loading = true;

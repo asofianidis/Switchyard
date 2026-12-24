@@ -114,6 +114,41 @@ public class WindowTests
     });
 
     [Fact]
+    public Task The_changes_of_a_turn_are_shown_in_the_panel() => WindowHost.RunAsync(async w =>
+    {
+        await w.SendAsync("slow");
+        await w.UntilAsync(() => w.Thread.Entries.Count == 2, "work to begin");
+        File.WriteAllText(Path.Combine(w.Repo, "a.txt"), "one\nchanged\n");
+        await w.ClickAsync(w.Button("Stop"));
+        await w.UntilAsync(() => w.Thread.LastChanges is not null, "the changes");
+        File.WriteAllText(Path.Combine(w.Repo, "b.txt"), "later\n");
+        await w.ClickAsync(w.Button("View"));
+        await w.UntilAsync(() => w.Model.Repository.Diff?.Contains("+changed") == true, "the diff");
+        Assert.Equal("a.txt", Assert.Single(w.Model.Repository.CommittedFiles).Name); // Not what was edited since.
+        await w.Model.Repository.RefreshAsync(force: true);
+        await w.PumpAsync();
+        Assert.Contains("+changed", w.Model.Repository.Diff);
+        w.Shot("turn");
+    });
+
+    [Fact]
+    public Task Dragging_the_divider_resizes_the_sides() => WindowHost.RunAsync(async w =>
+    {
+        await w.SendAsync("left");
+        await w.UntilAsync(() => w.Thread.Entries.Count == 2, "an answer");
+        await w.PressAsync(PhysicalKey.D, command: true);
+        await w.UntilAsync(() => w.Model.Panes.Count == 2, "the new side");
+        double Width() => w.All<ThreadView>().First().Bounds.Width;
+        var before = Width();
+        await w.DragAsync(w.All<Border>().First(b => b.Name == "Divider"), 100);
+        Assert.InRange(Width() - before, 90, 110);
+        Assert.True(w.Workspace.Settings.PaneWeights[0] > w.Workspace.Settings.PaneWeights[1]);
+        await w.DragAsync(w.All<Border>().First(b => b.Name == "Divider"), -2000);
+        Assert.InRange(Width(), 305, 320);
+        w.Shot("resized");
+    });
+
+    [Fact]
     public Task An_unexpected_error_is_shown_and_the_app_goes_on() => WindowHost.RunAsync(async w =>
     {
         var log = Path.Combine(Log.Start(w.Workspace.Store.Home), "switchyard.log");

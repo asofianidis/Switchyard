@@ -39,10 +39,13 @@ public sealed class Project
     public required string Path { get; set; }
 }
 
-/// <summary>One item in a thread's transcript. Mutated only while the owning controller holds its lock.</summary>
-/// <summary>What changed on disk during a turn, as two snapshots of the files. Names holds the first few.</summary>
-public sealed record TurnChanges(string Before, string After, int Count, IReadOnlyList<string> Names, bool Undone = false);
+/// <summary>
+/// What changed on disk during a turn, as two snapshots of the files. Names holds the first few. Shared means that
+/// another thread worked in the same folder at the time, so some of it may be that thread's work.
+/// </summary>
+public sealed record TurnChanges(string Before, string After, int Count, IReadOnlyList<string> Names, bool Undone = false, bool Shared = false);
 
+/// <summary>One item in a thread's transcript. Mutated only while the owning controller holds its lock.</summary>
 public sealed class ThreadEntry
 {
     /// <summary>On a message of the user: what its turn changed.</summary>
@@ -83,6 +86,7 @@ public sealed class ThreadRecord
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.Now;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.Now;
     public bool Archived { get; set; }
+    public bool Pinned { get; set; }
     public TokenUsage? Usage { get; set; }
     public List<ThreadEntry> Entries { get; set; } = [];
 
@@ -109,6 +113,10 @@ public sealed class ProviderSettings
     /// instead of using the subscription the user signed in with.
     /// </summary>
     public bool UseEnvironmentApiKeys { get; set; }
+
+    /// <summary>What new threads with this provider start with.</summary>
+    public string? LastModel { get; set; }
+    public string? LastEffort { get; set; }
 }
 
 public sealed class CustomAgent
@@ -135,6 +143,9 @@ public sealed class AppSettings
 
     /// <summary>The threads shown side by side, from left to right.</summary>
     public List<string> OpenThreadIds { get; set; } = [];
+
+    /// <summary>How wide each of them is, relative to the others.</summary>
+    public List<double> PaneWeights { get; set; } = [];
 
     /// <summary>Tell the user when an agent finishes or needs them while they are in another app.</summary>
     public bool Notifications { get; set; } = true;
