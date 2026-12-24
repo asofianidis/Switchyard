@@ -46,7 +46,7 @@ sealed class TestHost : IAsyncDisposable
     public async Task InitRepoAsync()
     {
         await Workspace.Git.InitializeAsync(Project.Path);
-        foreach (string[] args in new[] { new[] { "config", "user.name", "Test" }, ["config", "user.email", "test@example.com"], ["config", "commit.gpgsign", "false"], ["checkout", "-B", "main"] })
+        foreach (string[] args in new[] { new[] { "config", "user.name", "Test" }, ["config", "user.email", "test@example.com"], ["config", "commit.gpgsign", "false"], ["config", "core.autocrlf", "false"], ["checkout", "-B", "main"] })
             await ProcessRunner.RunAsync("git", args, Project.Path);
         await File.WriteAllTextAsync(Path.Combine(Project.Path, "a.txt"), "one\ntwo\n");
         await CommitAllAsync("first");
@@ -73,6 +73,8 @@ sealed class TestHost : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await Workspace.DisposeAsync();
+        // Git marks its object files read-only, and Windows will not delete those.
+        foreach (var file in new DirectoryInfo(Root).EnumerateFiles("*", SearchOption.AllDirectories)) file.IsReadOnly = false;
         Directory.Delete(Root, true);
     }
 }
