@@ -108,8 +108,10 @@ public class KeepingInputTests
     public async Task Only_one_copy_can_claim_the_data_folder()
     {
         await using var host = new TestHost();
-        Assert.True(host.Workspace.Store.TryLock());
-        Assert.True(host.Workspace.Store.TryLock());
+        // Released before the host deletes the folder, which Windows refuses while the lock is held.
+        using var first = new AppStore(host.Workspace.Store.Home);
+        Assert.True(first.TryLock());
+        Assert.True(first.TryLock());
         Assert.False(new AppStore(host.Workspace.Store.Home).TryLock());
     }
 }
