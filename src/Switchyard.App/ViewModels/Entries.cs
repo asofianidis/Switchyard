@@ -79,7 +79,7 @@ public sealed partial class ToolEntry : EntryViewModel
         _shown = tool;
         Title = tool.Title;
         Detail = tool.Detail;
-        Output = string.IsNullOrWhiteSpace(tool.Output) ? null : tool.Output.TrimEnd();
+        Output = Ansi.Plain(tool.Output ?? "").TrimEnd() is { Length: > 0 } output ? output : null;
         Diff = tool.Diff;
         IsRunning = tool.Status == ToolStatus.Running;
         IsFailed = tool.Status == ToolStatus.Failed;

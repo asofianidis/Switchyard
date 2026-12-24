@@ -56,6 +56,17 @@ public class LiveClaudeTests
         Assert.Single(thread.Snapshot().Entries, e => e.Kind == EntryKind.Notice && e.Text.StartsWith("The earlier session"));
     }
 
+    [Fact]
+    public async Task Commands_are_listed_without_a_message()
+    {
+        var executable = Environment.GetEnvironmentVariable("SWITCHYARD_LIVE_CLAUDE");
+        Assert.SkipWhen(string.IsNullOrEmpty(executable), "SWITCHYARD_LIVE_CLAUDE is not set.");
+        await using var host = new TestHost();
+        host.Workspace.Settings.For("claude").ExecutablePath = executable;
+        Assert.True(await host.Workspace.LoadCommandsAsync("claude", host.Project.Id, host.Project.Path));
+        Assert.Contains(host.Workspace.GetCommands("claude", host.Project.Id), c => c.Name == "compact");
+    }
+
     static async Task WithClaudeAsync(string model, PermissionMode mode, Func<ThreadController, Task> test)
     {
         var executable = Environment.GetEnvironmentVariable("SWITCHYARD_LIVE_CLAUDE");

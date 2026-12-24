@@ -15,6 +15,12 @@ static class FakeClaude
     static void Result(bool failed = false) => Out(new JsonObject { ["type"] = "result", ["subtype"] = failed ? "error" : "success", ["is_error"] = failed, ["result"] = failed ? "limit reached" : "" });
     static void Ask(string tool, JsonObject input) => Out(new JsonObject { ["type"] = "control_request", ["request_id"] = tool, ["request"] = new JsonObject { ["subtype"] = "can_use_tool", ["tool_name"] = tool, ["input"] = input } });
 
+    static void Elicit(JsonObject request)
+    {
+        (request["subtype"], request["mcp_server_name"], request["message"]) = ("elicitation", "tracker", "Details");
+        Out(new JsonObject { ["type"] = "control_request", ["request_id"] = Guid.NewGuid().ToString(), ["request"] = request });
+    }
+
     public static void Run(string[] args)
     {
         var started = args[Array.IndexOf(args, "--permission-mode") + 1];
@@ -36,6 +42,7 @@ static class FakeClaude
                 case "control_response":
                     var answer = m["response"]!["response"]!;
                     if (answer["updatedPermissions"]?[0]?["mode"] is { } next) mode = next.GetValue<string>();
+                    if (answer["action"] is not null) { Say(answer.ToJsonString()); Result(); break; }
                     Done("c1", "answered");
                     if (answer["message"] is { } told) Say(told.GetValue<string>());
                     Result();
@@ -58,6 +65,9 @@ static class FakeClaude
                             Done("t3", "updated", new JsonObject { ["success"] = true, ["taskId"] = "1" });
                             Result();
                             break;
+                        case "form": Elicit(new JsonObject { ["mode"] = "form", ["requested_schema"] = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject { ["count"] = new JsonObject { ["type"] = "integer" } }, ["required"] = new JsonArray("count") } }); break;
+                        case "link": Elicit(new JsonObject { ["mode"] = "url", ["url"] = "https://example.com/x", ["elicitation_id"] = "e" }); break;
+                        case "bad link": Elicit(new JsonObject { ["mode"] = "url", ["url"] = "file:///etc/hosts", ["elicitation_id"] = "e" }); break;
                         case "slow": Say("working"); break;
                         case "fail later": Say("working"); Thread.Sleep(500); Result(failed: true); break;
                         case "which mode": Say(mode); Result(); break;

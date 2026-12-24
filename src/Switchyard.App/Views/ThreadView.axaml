@@ -262,7 +262,7 @@
                           </DataTemplate>
                         </ItemsControl.ItemTemplate>
                       </ItemsControl>
-                      <TextBox Text="{Binding Note}" PlaceholderText="Add a note for the agent (optional)" IsVisible="{Binding HasChoices}" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="120" />
+                      <TextBox Text="{Binding Note}" PlaceholderText="Add a note for the agent (optional)" IsVisible="{Binding TakesNote}" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="120" />
                       <StackPanel Orientation="Horizontal" Spacing="8">
                         <ItemsControl ItemsSource="{Binding Choices}" x:Name="ChoiceList">
                           <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="8" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
