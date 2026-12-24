@@ -4,6 +4,7 @@ using Switchyard.App.Controls;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Switchyard.App;
 using Switchyard.App.ViewModels;
 using Switchyard.App.Views;
@@ -23,6 +24,45 @@ public class WindowTests
         Assert.Equal("", w.Thread.Draft);
         Assert.Equal("hello", w.Thread.Title);
         w.Shot("answered");
+    });
+
+    [Fact]
+    public Task Files_in_an_answer_open_in_the_editor() => WindowHost.RunAsync(async w =>
+    {
+        // An editor that does not exist says so, which shows that the click got through.
+        w.Workspace.Settings.Editor = "no-such-editor";
+        await w.SendAsync("see **the** `a.txt:2` and `none.txt`");
+        await w.UntilAsync(() => w.Thread.Entries.Count == 2, "an answer");
+        var text = w.All<MarkdownView>().Single().GetVisualDescendants().OfType<SelectableTextBlock>().Single();
+        Point Middle(string word)
+        {
+            var box = text.TextLayout.HitTestTextRange(text.Inlines!.Text!.IndexOf(word, StringComparison.Ordinal), word.Length).First();
+            return text.TranslatePoint(box.Center, w.Window)!.Value;
+        }
+        async Task Click(Point at) { w.Window.MouseMove(at); w.Window.MouseDown(at, MouseButton.Left); w.Window.MouseUp(at, MouseButton.Left); await w.PumpAsync(); }
+        await Click(Middle("none.txt"));
+        Assert.Null(w.Model.Message);
+        await Click(Middle("a.txt:2"));
+        await w.UntilAsync(() => w.Model.Message?.Contains("no-such-editor") == true, "the editor");
+        w.Shot("links");
+        text.SelectAll();
+        Assert.Contains("a.txt:2", text.SelectedText); // Links are copied with the rest.
+    });
+
+    [Fact]
+    public Task Quitting_asks_about_programs_in_a_terminal() => WindowHost.RunAsync(async w =>
+    {
+        await w.ClickAsync(w.Button("Terminal"));
+        var session = w.Named<TerminalView>("Shell").Session!;
+        await w.UntilAsync(() => session.IsRunning, "a shell");
+        await w.UntilAsync(() => !session.IsBusy, "an idle shell");
+        session.Send(OperatingSystem.IsWindows() ? "ping -n 60 127.0.0.1\r" : "sleep 60\r");
+        await w.UntilAsync(() => session.IsBusy, "the program");
+        Assert.False(w.Model.MayQuit(() => { }));
+        Assert.Contains("A program is still running", w.Model.ConfirmText);
+        session.Send("\u0003");
+        await w.UntilAsync(() => !session.IsBusy, "the end of the program");
+        Assert.True(w.Model.MayQuit(() => { }));
     });
 
     [Fact]

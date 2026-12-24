@@ -35,10 +35,23 @@ sealed class WindowsPty : Pty
     [DllImport(K, SetLastError = true)] static extern uint WaitForSingleObject(nint handle, uint timeout);
     [DllImport(K, SetLastError = true)] static extern bool TerminateProcess(nint process, uint code);
     [DllImport(K)] static extern bool CloseHandle(nint handle);
+    [DllImport(K)] static extern nint CreateToolhelp32Snapshot(uint flags, uint process);
+    [DllImport(K, CharSet = CharSet.Unicode)] static extern bool Process32FirstW(nint snapshot, ref ProcessEntry entry);
+    [DllImport(K, CharSet = CharSet.Unicode)] static extern bool Process32NextW(nint snapshot, ref ProcessEntry entry);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct ProcessEntry
+    {
+        public int Size, Usage, Id;
+        public nint Heap;
+        public int Module, Threads, Parent, Priority, Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string File;
+    }
 
     readonly object _gate = new();
     readonly FileStream _input, _output;
     readonly nint _process;
+    readonly int _processId;
     nint _console;
     volatile bool _disposed;
 
@@ -69,7 +82,7 @@ sealed class WindowsPty : Pty
                 var block = string.Concat(env.OrderBy(e => e.Key, StringComparer.OrdinalIgnoreCase).Select(e => $"{e.Key}={e.Value}\0")) + "\0";
                 Check(CreateProcessW(null, $"\"{shell}\"\0".ToCharArray(), 0, 0, false, extendedStartup | unicodeEnvironment, block.ToCharArray(), folder, ref startup, out var info));
                 CloseHandle(info.Thread);
-                _process = info.Process;
+                (_process, _processId) = (info.Process, info.ProcessId);
             }
             finally
             {
@@ -124,5 +137,23 @@ sealed class WindowsPty : Pty
     }
 
     public override void Resize(int columns, int rows) { lock (_gate) if (_console != 0) ResizePseudoConsole(_console, SizeOf(columns, rows)); }
+
+    public override bool HasProgram
+    {
+        get
+        {
+            const uint processes = 2;
+            if (_disposed || CreateToolhelp32Snapshot(processes, 0) is var snapshot && snapshot == -1) return false;
+            try
+            {
+                var entry = new ProcessEntry { Size = Marshal.SizeOf<ProcessEntry>() };
+                for (var more = Process32FirstW(snapshot, ref entry); more; more = Process32NextW(snapshot, ref entry))
+                    if (entry.Parent == _processId && !entry.File.Equals("conhost.exe", StringComparison.OrdinalIgnoreCase)) return true;
+                return false;
+            }
+            finally { CloseHandle(snapshot); }
+        }
+    }
+
     public override void Dispose() => _disposed = true; // The waiting thread cleans up.
 }

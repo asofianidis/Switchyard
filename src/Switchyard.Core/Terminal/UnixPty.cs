@@ -28,6 +28,7 @@ sealed class UnixPty : Pty
     [DllImport(C, SetLastError = true)] static extern nint write(int fd, ref byte buffer, nuint count);
     [DllImport(C, SetLastError = true)] static extern int poll(ref PollItem item, nuint count, int timeout);
     [DllImport(C, SetLastError = true)] static extern int kill(int pid, int signal);
+    [DllImport(C, SetLastError = true)] static extern int tcgetpgrp(int fd);
     [DllImport(C, SetLastError = true)] static extern int waitpid(int pid, out int status, int options);
     [DllImport(C, SetLastError = true)] static extern int ioctl(int fd, nuint request, ref Size size);
     [DllImport(C, SetLastError = true)] static extern int fcntl(int fd, int command, nint value);
@@ -173,6 +174,9 @@ sealed class UnixPty : Pty
     }
 
     public override void Resize(int columns, int rows) { lock (_gate) if (_master >= 0) SetWindowSize(_master, columns, rows); }
+
+    // The shell leads its own group, and hands the terminal to the group of what it runs.
+    public override bool HasProgram { get { lock (_gate) return _master >= 0 && !_reaped && tcgetpgrp(_master) is > 0 and var group && group != _pid; } }
 
     public override void Dispose()
     {

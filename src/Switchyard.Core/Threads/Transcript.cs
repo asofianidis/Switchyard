@@ -1,3 +1,4 @@
+using Switchyard.Core.Providers;
 using System.Globalization;
 using System.Text;
 
@@ -18,7 +19,7 @@ public static class Transcript
             speaker = from;
             var part = entry.Kind switch
             {
-                EntryKind.User when entry.Images is { Count: > 0 } images => $"{entry.Text}\n\n({(images.Count == 1 ? "1 image" : $"{images.Count} images")} attached)".Trim(),
+                EntryKind.User when entry.Images is { Count: > 0 } images => $"{entry.Text}\n\n({Prompt.Describe(images)} attached)".Trim(),
                 EntryKind.User or EntryKind.Assistant => entry.Text.Trim(),
                 EntryKind.Tool when entry.Tool is { } tool => $"- {tool.Title.ReplaceLineEndings(" ")}{(tool.Detail is { Length: > 0 } detail ? $": {Code(detail)}" : "")}{(tool.Status == ToolStatus.Failed ? " (failed)" : "")}",
                 EntryKind.Plan when entry.Plan is { } plan => string.Join('\n', plan.Select(s => $"- [{(s.Status == StepStatus.Completed ? "x" : " ")}] {s.Text.ReplaceLineEndings(" ")}")),

@@ -101,7 +101,7 @@ public sealed partial class AttachmentViewModel(string path, Action<AttachmentVi
 public sealed partial class QueuedViewModel(Prompt prompt, Action<QueuedViewModel> edit, Action<QueuedViewModel> remove) : ObservableObject
 {
     public Prompt Prompt { get; } = prompt;
-    public string Text { get; } = (prompt.ImagePaths.Count switch { 0 => prompt.Text, 1 => $"{prompt.Text}  (1 image)", var n => $"{prompt.Text}  ({n} images)" }).Trim();
+    public string Text { get; } = (prompt.ImagePaths.Count == 0 ? prompt.Text : $"{prompt.Text}  ({Prompt.Describe(prompt.ImagePaths)})").Trim();
     [RelayCommand] void Edit() => edit(this);
     [RelayCommand] void Remove() => remove(this);
 }
@@ -159,6 +159,9 @@ public sealed partial class ThreadViewModel : ObservableObject
     public ObservableCollection<QueuedViewModel> Queue { get; } = [];
 
     [ObservableProperty] public partial string Title { get; set; } = "";
+
+    /// <summary>Where the files that the agent mentions are.</summary>
+    [ObservableProperty] public partial string? Folder { get; set; }
     [ObservableProperty] public partial ThreadStatus Status { get; set; }
     [ObservableProperty] public partial string StatusLabel { get; set; } = "";
     [ObservableProperty] public partial string Age { get; set; } = "";
@@ -314,6 +317,7 @@ public sealed partial class ThreadViewModel : ObservableObject
         foreach (var returned in Controller.TakeReturned()) AddToDraft(returned);
         var (entries, requests, queued) = Controller.Snapshot();
         Title = Controller.Record.Title;
+        Folder = Controller.WorkingDirectory;
         Pinned = Controller.Record.Pinned;
         var sent = entries.LastOrDefault(e => e.Kind == EntryKind.User)?.At;
         ActiveAt = sent > Controller.Record.CreatedAt ? sent.Value : Controller.Record.CreatedAt; // A fork brings older messages along.

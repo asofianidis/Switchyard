@@ -33,22 +33,32 @@ public static class Editors
     }
 
     /// <summary>The program and arguments that open a folder, or a file with its folder around it.</summary>
-    public static (string Program, IReadOnlyList<string> Arguments) Plan(string? chosen, string folder, string? file, IReadOnlyDictionary<string, string> env)
+    public static (string Program, IReadOnlyList<string> Arguments) Plan(string? chosen, string folder, string? file, IReadOnlyDictionary<string, string> env, int? line = null)
     {
         var known = Known.FirstOrDefault(e => e.Command == chosen) ?? (chosen is null ? Known.FirstOrDefault(e => Locate(e, env) is not null) : null);
         if (known is not null)
-            return (Locate(known, env) ?? throw new FileNotFoundException($"{known.Name} was not found. Pick another editor in the settings."), file is null ? [folder] : [folder, file]);
+            return (Locate(known, env) ?? throw new FileNotFoundException($"{known.Name} was not found. Pick another editor in the settings."), file is null ? [folder] : line is null ? [folder, file] : [folder, .. AtLine(known.Command, file, line.Value)]);
         if (chosen is null) throw new FileNotFoundException("No editor was found. Enter its command in the settings.");
         var words = CommandLine.Split(chosen);
         if (words is not { Count: > 0 }) throw new FileNotFoundException("The editor command in the settings cannot be read.");
-        return (ShellEnvironment.FindExecutable(words[0], env) ?? throw new FileNotFoundException($"'{words[0]}' was not found. Check the editor command in the settings."), [.. words.Skip(1), file ?? folder]);
+        if (file is not null && words.Any(w => w.Contains("{file}")))
+            words = [words[0], .. words.Skip(1).Select(w => w.Replace("{line}", $"{line ?? 1}").Replace("{file}", file))];
+        else words = [.. words, file ?? folder];
+        return (ShellEnvironment.FindExecutable(words[0], env) ?? throw new FileNotFoundException($"'{words[0]}' was not found. Check the editor command in the settings."), [.. words.Skip(1)]);
     }
 
+    static string[] AtLine(string editor, string file, int line) => editor switch
+    {
+        "code" or "cursor" or "windsurf" => ["-g", $"{file}:{line}"],
+        "rider" or "idea" => ["--line", $"{line}", file],
+        _ => [$"{file}:{line}"],
+    };
+
     /// <summary>Throws FileNotFoundException, with a message for the user, when it cannot be opened.</summary>
-    public static async Task OpenAsync(string? chosen, string folder, string? file = null)
+    public static async Task OpenAsync(string? chosen, string folder, string? file = null, int? line = null)
     {
         var env = await ShellEnvironment.GetAsync();
-        var (program, arguments) = Plan(chosen, folder, file, env);
+        var (program, arguments) = Plan(chosen, folder, file, env, line);
         // Windows runs these scripts through cmd, which would act on such characters in a file name.
         if (Path.GetExtension(program).ToLowerInvariant() is ".cmd" or ".bat" && arguments.Any(a => a.AsSpan().ContainsAny("&|<>^%\"!")))
             throw new FileNotFoundException("This path has characters that cannot be passed to the editor safely. Open it from the editor instead.");
