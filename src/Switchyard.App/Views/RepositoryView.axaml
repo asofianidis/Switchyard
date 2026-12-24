@@ -29,7 +29,8 @@
               <ListBox.Styles><Style Selector="ListBoxItem"><Setter Property="Padding" Value="8,3" /><Setter Property="CornerRadius" Value="6" /></Style></ListBox.Styles>
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="vm:FileViewModel">
-                  <Grid ColumnDefinitions="Auto,16,Auto,*,Auto" ToolTip.Tip="{Binding Change.Path}">
+                  <Grid ColumnDefinitions="Auto,16,Auto,*,Auto" ToolTip.Tip="{Binding Change.Path}" Background="Transparent">
+                    <Grid.ContextFlyout><MenuFlyout><MenuItem Header="Open in editor" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).OpenFileCommand}" CommandParameter="{Binding}" /></MenuFlyout></Grid.ContextFlyout>
                     <TextBlock Grid.Column="1" Text="{Binding Letter}" Classes="mono faint" VerticalAlignment="Center" />
                     <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center" MaxWidth="190" TextTrimming="CharacterEllipsis" />
                     <TextBlock Grid.Column="3" Text="{Binding Folder}" Classes="faint" FontSize="11" Margin="8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
@@ -47,7 +48,7 @@
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="vm:FileViewModel">
                   <Grid ColumnDefinitions="Auto,16,Auto,*,Auto" ToolTip.Tip="{Binding Change.Path}" Background="Transparent">
-                    <Grid.ContextFlyout><MenuFlyout><MenuItem Header="Discard changes…" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).DiscardCommand}" CommandParameter="{Binding}" /></MenuFlyout></Grid.ContextFlyout>
+                    <Grid.ContextFlyout><MenuFlyout><MenuItem Header="Open in editor" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).OpenFileCommand}" CommandParameter="{Binding}" /><MenuItem Header="Discard changes…" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).DiscardCommand}" CommandParameter="{Binding}" /></MenuFlyout></Grid.ContextFlyout>
                     <CheckBox IsChecked="{Binding Included}" MinWidth="0" Margin="0,0,6,0" AutomationProperties.Name="Include in commit" />
                     <TextBlock Grid.Column="1" Text="{Binding Letter}" Classes="mono faint" VerticalAlignment="Center" />
                     <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center" MaxWidth="190" TextTrimming="CharacterEllipsis" />

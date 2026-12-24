@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
+using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -17,6 +19,13 @@ public sealed partial class ProjectViewModel(Project project) : ObservableObject
     [ObservableProperty] public partial bool Expanded { get; set; } = true;
     [RelayCommand] void Toggle() => Expanded = !Expanded;
 }
+
+public sealed record SearchHit(ThreadController Thread, string Title, string? Snippet, bool IsArchived)
+{
+    public string? Where => IsArchived ? "Archived" : null;
+}
+
+public sealed record EditorChoice(string Name, string? Command);
 
 public sealed record WorktreeViewModel(Project Project, string Path)
 {
@@ -98,6 +107,8 @@ public sealed partial class MainViewModel : ObservableObject
                 view.Threads.Add(Track(thread));
         }
         LoadProviders();
+        ApplyTheme();
+        Scale.ScaleX = Scale.ScaleY = workspace.Settings.Zoom;
         HasProjects = Projects.Count > 0;
         var last = Projects.SelectMany(p => p.Threads).FirstOrDefault(t => t.Controller.Record.Id == workspace.Settings.LastThreadId) ?? Projects.SelectMany(p => p.Threads).FirstOrDefault();
         if (last is not null) Select(last);
@@ -263,7 +274,7 @@ public sealed partial class MainViewModel : ObservableObject
         project ??= Projects.FirstOrDefault(p => Selected is not null && p.Threads.Contains(Selected)) ?? Projects.FirstOrDefault();
         if (project is null) return;
         if (project.Threads.FirstOrDefault(t => t.IsEmpty && !t.IsBusy) is { } unused) { Select(unused); return; }
-        Open(project, Workspace.CreateThread(project.Project.Id, DefaultProvider(), null, null, Workspace.Settings.LastMode, false));
+        Open(project, Workspace.CreateThread(project.Project.Id, DefaultProvider(), null, null, Workspace.Settings.LastMode, Workspace.Settings.WorktreeByDefault && GitService.LooksLikeRepository(project.Project.Path)));
     }
 
     string DefaultProvider()
@@ -388,7 +399,7 @@ public sealed partial class MainViewModel : ObservableObject
     void ToggleSettings()
     {
         ShowSettings = !ShowSettings;
-        if (ShowSettings) LoadWorktrees();
+        if (ShowSettings) { LoadWorktrees(); _ = LoadEditorsAsync(); }
         Archived.Clear();
         foreach (var thread in Workspace.Threads.Where(t => t.Record.Archived).OrderByDescending(t => t.Record.UpdatedAt)) Archived.Add(new ThreadViewModel(Workspace, thread));
     }
@@ -396,11 +407,137 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     void RestoreThread(ThreadViewModel thread)
     {
-        if (Projects.FirstOrDefault(p => p.Project.Id == thread.Controller.Record.ProjectId) is not { } project) return;
-        thread.Controller.SetArchived(false);
         Archived.Remove(thread);
-        Open(project, thread.Controller);
+        Restore(thread.Controller);
     }
+
+    void Restore(ThreadController controller)
+    {
+        if (Projects.FirstOrDefault(p => p.Project.Id == controller.Record.ProjectId) is not { } project) return;
+        controller.SetArchived(false);
+        Open(project, controller);
+    }
+
+    // Search across threads.
+    [ObservableProperty] public partial string SearchText { get; set; } = "";
+    [ObservableProperty] public partial bool IsSearching { get; set; }
+    [ObservableProperty] public partial bool NothingFound { get; set; }
+    [ObservableProperty] public partial IReadOnlyList<SearchHit> SearchHits { get; set; } = [];
+
+    async partial void OnSearchTextChanged(string value)
+    {
+        IsSearching = !string.IsNullOrWhiteSpace(value);
+        NothingFound = false;
+        if (!IsSearching) { SearchHits = []; return; }
+        await Task.Delay(150); // Lets typing settle.
+        if (value != SearchText) return;
+        var hits = await Task.Run(() => Workspace.Search(value.Trim()).Select(f => new SearchHit(f.Thread, f.Thread.Record.Title, f.Snippet, f.Thread.Record.Archived)).ToList());
+        if (value != SearchText) return;
+        SearchHits = hits;
+        NothingFound = hits.Count == 0;
+    }
+
+    [RelayCommand] void ClearSearch() => SearchText = "";
+
+    [RelayCommand]
+    void OpenHit(SearchHit hit)
+    {
+        if (AllThreads.FirstOrDefault(t => t.Controller == hit.Thread) is { } open) Select(open);
+        else if (Workspace.Threads.Contains(hit.Thread)) Restore(hit.Thread);
+        if (hit.Snippet is null || Selected?.Controller != hit.Thread) return;
+        Selected.IsFinding = true;
+        Selected.FindText = SearchText.Trim();
+    }
+
+    // Preferences.
+    void Save(string property) { Workspace.SaveSettings(); OnPropertyChanged(property); }
+
+    public static IReadOnlyList<AppTheme> Themes { get; } = Enum.GetValues<AppTheme>();
+    public AppTheme Theme
+    {
+        get => Workspace.Settings.Theme;
+        set { Workspace.Settings.Theme = value; ApplyTheme(); Save(nameof(Theme)); }
+    }
+
+    void ApplyTheme()
+    {
+        if (Avalonia.Application.Current is { } app)
+            app.RequestedThemeVariant = Theme switch { AppTheme.Light => ThemeVariant.Light, AppTheme.Dark => ThemeVariant.Dark, _ => ThemeVariant.Default };
+    }
+
+    public ScaleTransform Scale { get; } = new();
+    public string ZoomLabel => $"{Workspace.Settings.Zoom:P0}";
+    void SetZoom(double zoom)
+    {
+        Workspace.Settings.Zoom = Scale.ScaleX = Scale.ScaleY = Math.Clamp(Math.Round(zoom, 1), 0.7, 2);
+        Save(nameof(ZoomLabel));
+    }
+    [RelayCommand] void ZoomIn() => SetZoom(Workspace.Settings.Zoom + 0.1);
+    [RelayCommand] void ZoomOut() => SetZoom(Workspace.Settings.Zoom - 0.1);
+    [RelayCommand] void ResetZoom() => SetZoom(1);
+
+    static readonly string Modifier = OperatingSystem.IsMacOS() ? "Command" : "Ctrl";
+    public string SendWithModifierLabel => $"Send with {Modifier}+Enter, so that Enter adds a line";
+    public string ComposerHint => SendWithModifier ? $"Describe a task. {Modifier}+Enter sends" : "Describe a task. Enter sends, Shift+Enter adds a line";
+    public string Shortcuts => string.Join("\n", new[]
+    {
+        ("N", "New thread"), ("K", "Search all threads"), ("F", "Find in this thread"), ("E", "Open in editor"), ("J", "Show or hide the side panel"),
+        (".", "Stop the agent"), (",", "Settings"), ("+  -  0", "Text size"),
+    }.Select(s => $"{Modifier} {s.Item1}   {s.Item2}"));
+
+    public bool SendWithModifier
+    {
+        get => Workspace.Settings.SendWithModifier;
+        set { Workspace.Settings.SendWithModifier = value; Save(nameof(SendWithModifier)); OnPropertyChanged(nameof(ComposerHint)); }
+    }
+
+    public bool WorktreeByDefault
+    {
+        get => Workspace.Settings.WorktreeByDefault;
+        set { Workspace.Settings.WorktreeByDefault = value; Save(nameof(WorktreeByDefault)); }
+    }
+
+    // Editor.
+    [ObservableProperty] public partial IReadOnlyList<EditorChoice> EditorChoices { get; set; } = [];
+    [ObservableProperty] public partial EditorChoice? ChosenEditor { get; set; }
+    [ObservableProperty] public partial bool IsCustomEditor { get; set; }
+    [ObservableProperty] public partial string EditorCommand { get; set; } = "";
+    static readonly EditorChoice CustomEditor = new("Another command", "");
+
+    async Task LoadEditorsAsync()
+    {
+        var found = await Editors.FindAsync();
+        var saved = Workspace.Settings.Editor;
+        List<EditorChoice> choices = [new(found.Count > 0 ? $"Automatic ({found[0].Name})" : "Automatic (none found)", null), .. found.Select(e => new EditorChoice(e.Name, e.Command)), CustomEditor];
+        if (saved is not null && choices.All(c => c.Command != saved) && EditorCommand.Length == 0) EditorCommand = saved;
+        EditorChoices = choices;
+        ChosenEditor = choices.FirstOrDefault(c => c.Command == saved) ?? CustomEditor;
+    }
+
+    partial void OnChosenEditorChanged(EditorChoice? value)
+    {
+        if (value is null) return; // The list is being replaced.
+        IsCustomEditor = value == CustomEditor;
+        SaveEditor();
+    }
+
+    partial void OnEditorCommandChanged(string value) => SaveEditor();
+
+    void SaveEditor()
+    {
+        if (ChosenEditor is not { } choice) return;
+        Workspace.Settings.Editor = choice == CustomEditor ? EditorCommand.Trim() is { Length: > 0 } custom ? custom : null : choice.Command;
+        Workspace.SaveSettings();
+    }
+
+    [RelayCommand]
+    async Task OpenInEditor()
+    {
+        if (Selected is null) return;
+        try { await Editors.OpenAsync(Workspace.Settings.Editor, Selected.Controller.WorkingDirectory); }
+        catch (FileNotFoundException e) { Report(e.Message); }
+    }
+
     [RelayCommand] void TogglePanel() => ShowPanel = !ShowPanel;
     [RelayCommand] void OpenPullRequestTab() { ShowPanel = true; Repository.Tab = 1; }
 

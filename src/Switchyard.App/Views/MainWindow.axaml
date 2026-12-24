@@ -2,14 +2,36 @@
         xmlns:vm="using:Switchyard.App.ViewModels" xmlns:v="using:Switchyard.App.Views" xmlns:core="using:Switchyard.Core"
         x:Class="Switchyard.App.Views.MainWindow" x:DataType="vm:MainViewModel" x:Name="Root"
         Title="Switchyard" Width="1360" Height="860" MinWidth="820" MinHeight="520" WindowStartupLocation="CenterScreen">
+  <LayoutTransformControl LayoutTransform="{Binding Scale}">
   <Grid ColumnDefinitions="264,*">
     <Border Background="{DynamicResource Rail}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
-      <Grid x:Name="Sidebar" RowDefinitions="Auto,*,Auto">
+      <Grid x:Name="Sidebar" RowDefinitions="Auto,Auto,*,Auto">
         <DockPanel Margin="16,14,10,10">
           <Button DockPanel.Dock="Right" Classes="quiet small" Content="New thread" Command="{Binding NewThreadCommand}" CommandParameter="{x:Null}" IsVisible="{Binding HasProjects}" ToolTip.Tip="Start a thread in the current project" />
           <TextBlock Text="Switchyard" Classes="title" FontSize="14" VerticalAlignment="Center" />
         </DockPanel>
-        <ScrollViewer Grid.Row="1">
+        <TextBox Grid.Row="1" x:Name="SearchBox" Text="{Binding SearchText}" PlaceholderText="Search all threads" Margin="12,0,12,10" KeyDown="Search_KeyDown" />
+        <ScrollViewer Grid.Row="2" IsVisible="{Binding IsSearching}">
+          <StackPanel Margin="8,0,8,12">
+            <TextBlock Text="Nothing found" Classes="faint" Margin="10,4" IsVisible="{Binding NothingFound}" />
+            <ItemsControl ItemsSource="{Binding SearchHits}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:SearchHit">
+                  <Button Classes="row" Margin="0,1" Command="{Binding #Root.((vm:MainViewModel)DataContext).OpenHitCommand}" CommandParameter="{Binding}">
+                    <StackPanel Spacing="2">
+                      <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Where}" Classes="faint" FontSize="11" ToolTip.Tip="Opening it takes it out of the archive" />
+                        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                      </DockPanel>
+                      <TextBlock Text="{Binding Snippet}" Classes="faint" FontSize="11" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" IsVisible="{Binding Snippet, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                    </StackPanel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+        <ScrollViewer Grid.Row="2" IsVisible="{Binding !IsSearching}">
           <ItemsControl ItemsSource="{Binding Projects}" Margin="8,0,8,12">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:ProjectViewModel">
@@ -58,7 +80,7 @@
             </ItemsControl.ItemTemplate>
           </ItemsControl>
         </ScrollViewer>
-        <StackPanel Grid.Row="2" Margin="8" Spacing="2">
+        <StackPanel Grid.Row="3" Margin="8" Spacing="2">
           <Button Classes="row" Click="AddProject_Click"><TextBlock Text="Add project" Classes="soft" /></Button>
           <Button Classes="row" Command="{Binding ToggleSettingsCommand}" HotKey="{OnPlatform 'Ctrl+OemComma', macOS='Meta+OemComma'}"><TextBlock Text="Providers and settings" Classes="soft" /></Button>
         </StackPanel>
@@ -66,7 +88,7 @@
     </Border>
 
     <Panel Grid.Column="1">
-      <v:ThreadView IsVisible="{Binding !ShowSettings}" />
+      <v:ThreadView x:Name="Thread" IsVisible="{Binding !ShowSettings}" />
       <v:SettingsView IsVisible="{Binding ShowSettings}" />
       <Border Classes="card" IsVisible="{Binding Message, Converter={x:Static ObjectConverters.IsNotNull}}" VerticalAlignment="Top" HorizontalAlignment="Center" MaxWidth="620" Margin="20,58" Padding="14,10"
               BorderBrush="{DynamicResource Halt}" BoxShadow="0 6 24 0 #40000000">
@@ -90,4 +112,5 @@
       </Border>
     </Border>
   </Grid>
+  </LayoutTransformControl>
 </Window>

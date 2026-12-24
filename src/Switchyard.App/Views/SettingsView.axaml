@@ -75,6 +75,28 @@
         </StackPanel>
       </Grid>
 
+      <TextBlock Text="Appearance" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <TextBlock Text="Theme" VerticalAlignment="Center" />
+        <ComboBox ItemsSource="{x:Static vm:MainViewModel.Themes}" SelectedItem="{Binding Theme}" AutomationProperties.Name="Theme" />
+        <TextBlock Text="Size" VerticalAlignment="Center" Margin="16,0,0,0" />
+        <Button Classes="small" Content="−" Command="{Binding ZoomOutCommand}" AutomationProperties.Name="Smaller" />
+        <TextBlock Text="{Binding ZoomLabel}" VerticalAlignment="Center" MinWidth="42" TextAlignment="Center" />
+        <Button Classes="small" Content="+" Command="{Binding ZoomInCommand}" AutomationProperties.Name="Larger" />
+      </StackPanel>
+
+      <TextBlock Text="Threads" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
+      <CheckBox IsChecked="{Binding SendWithModifier}" Content="{Binding SendWithModifierLabel}" />
+      <CheckBox IsChecked="{Binding WorktreeByDefault}" Content="Start new threads in a worktree of their own, in projects that use git" />
+
+      <TextBlock Text="Editor" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
+      <Grid ColumnDefinitions="Auto,*">
+        <ComboBox ItemsSource="{Binding EditorChoices}" SelectedItem="{Binding ChosenEditor}" MinWidth="200" AutomationProperties.Name="Editor">
+          <ComboBox.ItemTemplate><DataTemplate x:DataType="vm:EditorChoice"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>
+        </ComboBox>
+        <TextBox Grid.Column="1" Classes="mono" Margin="8,0,0,0" Text="{Binding EditorCommand}" PlaceholderText="A command, such as: emacsclient -n" IsVisible="{Binding IsCustomEditor}" />
+      </Grid>
+
       <TextBlock Text="Notifications" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
       <CheckBox IsChecked="{Binding Notifications}" Content="Tell me when an agent finishes or needs me while I'm in another app" />
 
@@ -109,6 +131,9 @@
           </ItemsControl.ItemTemplate>
         </ItemsControl>
       </StackPanel>
+
+      <TextBlock Text="Shortcuts" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
+      <SelectableTextBlock Text="{Binding Shortcuts}" Classes="mono" LineHeight="20" />
     </StackPanel>
   </ScrollViewer>
 </UserControl>

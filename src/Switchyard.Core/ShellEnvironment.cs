@@ -97,6 +97,10 @@ public static class ShellEnvironment
         return null;
     }
 
-    internal static bool IsExecutable(string path) => OperatingSystem.IsWindows() ||
-        (File.GetUnixFileMode(path) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0;
+    internal static bool IsExecutable(string path)
+    {
+        if (OperatingSystem.IsWindows()) return true;
+        try { return (File.GetUnixFileMode(path) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; } // Such as a link left behind by an uninstalled app.
+    }
 }

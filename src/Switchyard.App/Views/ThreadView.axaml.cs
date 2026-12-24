@@ -28,6 +28,11 @@ public sealed partial class ThreadView : UserControl
             if (e.Property == IsVisibleProperty && TitleBox.IsVisible)
                 Dispatcher.UIThread.Post(() => { TitleBox.Focus(); TitleBox.SelectAll(); }, DispatcherPriority.Background);
         };
+        // Dragging the splitter changes this column, so that is what is remembered.
+        Layout.ColumnDefinitions[2].PropertyChanged += (_, e) =>
+        {
+            if (e.Property == ColumnDefinition.WidthProperty && Model is { ShowPanel: true } model && Layout.ColumnDefinitions[2].Width is { IsAbsolute: true, Value: >= 280 } width) model.Workspace.Settings.PanelWidth = width.Value;
+        };
         // Follow new output only while the reader is already at the end.
         Scroller.ScrollChanged += (_, e) =>
         {
@@ -42,18 +47,63 @@ public sealed partial class ThreadView : UserControl
     {
         base.OnDataContextChanged(e);
         if (Model is not { } model) return;
+        ShowPanel(model);
+        Watch(model.Selected);
         model.PropertyChanged += (_, change) =>
         {
+            if (change.PropertyName == nameof(MainViewModel.ShowPanel)) ShowPanel(model);
             if (change.PropertyName != nameof(MainViewModel.Selected)) return;
+            Watch(model.Selected);
             _follow = true;
             Scroller.ScrollToEnd();
             Input.Focus();
         };
     }
 
+    void ShowPanel(MainViewModel model) => Layout.ColumnDefinitions[2].Width = model.ShowPanel ? new GridLength(Math.Max(280, model.Workspace.Settings.PanelWidth)) : new GridLength(0);
+
+    ThreadViewModel? _watched;
+    Control? _marked;
+
+    void Watch(ThreadViewModel? thread)
+    {
+        if (_watched is not null) _watched.Reveal -= OnReveal;
+        _watched = thread;
+        if (thread is not null) thread.Reveal += OnReveal;
+        OnReveal(null);
+    }
+
+    void OnReveal(EntryViewModel? entry)
+    {
+        _marked?.Classes.Remove("found");
+        _marked = null;
+        if (entry is null) return;
+        _follow = false;
+        Dispatcher.UIThread.Post(() => // After the layout has made room for it.
+        {
+            if (Transcript.ContainerFromItem(entry) is not { } container) return;
+            _marked?.Classes.Remove("found");
+            (_marked = container).Classes.Add("found");
+            if (container.TranslatePoint(default, Scroller) is { } at) Scroller.Offset = Scroller.Offset.WithY(Math.Max(0, Scroller.Offset.Y + at.Y - 60));
+            _follow = false;
+        }, DispatcherPriority.Background);
+    }
+
+    public void FocusFind() => Dispatcher.UIThread.Post(() => { FindBox.Focus(); FindBox.SelectAll(); }, DispatcherPriority.Background);
+
+    void Find_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key is not (Key.Enter or Key.Escape) || Model?.Selected is not { } thread) return;
+        e.Handled = true;
+        if (e.Key == Key.Escape) { thread.CloseFindCommand.Execute(null); Input.Focus(); }
+        else if (e.KeyModifiers.HasFlag(KeyModifiers.Shift)) thread.FindNewerCommand.Execute(null);
+        else thread.FindOlderCommand.Execute(null);
+    }
+
     void Input_KeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter || e.KeyModifiers.HasFlag(KeyModifiers.Shift)) return;
+        if (Model?.SendWithModifier == true && !e.KeyModifiers.HasFlag(OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)) return;
         e.Handled = true;
         if (Model?.Selected is { } thread && thread.SendCommand.CanExecute(null)) { _follow = true; thread.SendCommand.Execute(null); }
     }

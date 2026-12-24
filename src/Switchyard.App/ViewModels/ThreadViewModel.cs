@@ -329,6 +329,39 @@ public sealed partial class ThreadViewModel : ObservableObject
         foreach (var added in requests.Where(q => Requests.All(r => r.Request.Id != q.Id))) Requests.Add(new RequestViewModel(Controller, added));
     }
 
+    [ObservableProperty] public partial bool IsFinding { get; set; }
+    [ObservableProperty] public partial string FindText { get; set; } = "";
+    [ObservableProperty] public partial string FindLabel { get; set; } = "";
+    ThreadEntry? _found;
+
+    /// <summary>Asks the view to scroll to a message and mark it; null removes the mark.</summary>
+    public event Action<EntryViewModel?>? Reveal;
+
+    partial void OnFindTextChanged(string value) { _found = null; Find(0); }
+    partial void OnIsFindingChanged(bool value) { if (!value) { _found = null; Reveal?.Invoke(null); } }
+
+    [RelayCommand] void OpenFind() => IsFinding = true;
+    [RelayCommand] void CloseFind() => IsFinding = false;
+    [RelayCommand] void FindOlder() => Find(-1);
+    [RelayCommand] void FindNewer() => Find(1);
+
+    /// <summary>Starts at the latest match, and goes around at either end.</summary>
+    void Find(int step)
+    {
+        var entries = Controller.Snapshot().Entries;
+        var text = FindText.Trim();
+        var matches = text.Length == 0 ? [] : entries.Where(e => Workspace.IsMessage(e) && e.Text.Contains(text, StringComparison.OrdinalIgnoreCase)).ToList();
+        FindLabel = text.Length == 0 ? "" : "No matches";
+        if (matches.Count == 0) { _found = null; Reveal?.Invoke(null); return; }
+        var at = _found is null ? -1 : matches.IndexOf(_found);
+        at = at < 0 ? matches.Count - 1 : (at + step + matches.Count) % matches.Count;
+        _found = matches[at];
+        FindLabel = $"{at + 1} of {matches.Count}";
+        _limit = Math.Max(_limit, entries.Count - entries.ToList().IndexOf(_found) + 10); // It may be further back than what is shown.
+        Sync(true);
+        Reveal?.Invoke(Entries.FirstOrDefault(e => e.Entry == _found));
+    }
+
     static string AgeOf(DateTimeOffset at) => (DateTimeOffset.Now - at) switch
     {
         { TotalMinutes: < 1 } => "now",
