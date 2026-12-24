@@ -67,6 +67,21 @@
       <TextBlock Text="Notifications" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
       <CheckBox IsChecked="{Binding Notifications}" Content="Tell me when an agent finishes or needs me while I'm in another app" />
 
+      <StackPanel IsVisible="{Binding UnusedWorktrees.Count}" Spacing="6" Margin="0,12,0,0">
+        <TextBlock Text="Unused worktrees" FontSize="16" FontWeight="SemiBold" />
+        <TextBlock Classes="soft" TextWrapping="Wrap" Text="Folders left behind by threads you deleted." />
+        <ItemsControl ItemsSource="{Binding UnusedWorktrees}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:WorktreeViewModel">
+              <Grid ColumnDefinitions="*,Auto" Margin="0,2">
+                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding Path}" />
+                <Button Grid.Column="1" Classes="small" Content="Remove…" Command="{Binding #Root.((vm:MainViewModel)DataContext).RemoveUnusedWorktreeCommand}" CommandParameter="{Binding}" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+
       <StackPanel IsVisible="{Binding Archived.Count}" Spacing="6" Margin="0,12,0,0">
         <TextBlock Text="Archived threads" FontSize="16" FontWeight="SemiBold" />
         <ItemsControl ItemsSource="{Binding Archived}">

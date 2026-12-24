@@ -9,7 +9,10 @@ public sealed record FileChange(string Path, string? OriginalPath, ChangeKind Ki
 
 public sealed record RepoStatus(string? Branch, string? Head, string? Upstream, int Ahead, int Behind, string? DefaultBranch, bool HasRemote, IReadOnlyList<FileChange> Files);
 
-public sealed record Branch(string Name, bool IsCurrent, bool IsRemote);
+public sealed record Branch(string Name, bool IsCurrent, bool IsRemote)
+{
+    public string Reference => (IsRemote ? "refs/remotes/" : "refs/heads/") + Name;
+}
 
 public sealed class GitException(string message) : Exception(message);
 
@@ -188,13 +191,17 @@ public sealed class GitService
 
     public Task FetchAsync(string path) => RunAsync(path, ["fetch", "--prune"], TimeSpan.FromMinutes(2));
 
-    /// <summary>Creates a worktree on a new branch cut from the current commit.</summary>
-    public Task<string> CreateWorktreeAsync(string repository, string directory, string branch) => LockedAsync(repository, async () =>
+    /// <summary>
+    /// Creates a worktree on a new branch cut from the given ref, or from the current commit. Files that
+    /// git ignores but .worktreeinclude names, such as .env, are copied along.
+    /// </summary>
+    public Task<string> CreateWorktreeAsync(string repository, string directory, string branch, string? start = null) => LockedAsync(repository, async () =>
     {
         if (!(await TryAsync(repository, ["rev-parse", "--verify", "--quiet", "HEAD"])).Ok)
             throw new GitException("A worktree needs at least one commit in the repository.");
         Directory.CreateDirectory(Path.GetDirectoryName(directory)!);
-        await RunAsync(repository, ["worktree", "add", "-b", branch, directory, "HEAD"], TimeSpan.FromMinutes(5));
+        await RunAsync(repository, ["worktree", "add", "--no-track", "-b", branch, directory, start ?? "HEAD"], TimeSpan.FromMinutes(5));
+        await CopyIncludedAsync(repository, directory);
         return directory;
     });
 
@@ -205,9 +212,43 @@ public sealed class GitService
         return directory;
     });
 
-    /// <summary>Git itself refuses when the worktree has uncommitted work. The branch is kept.</summary>
-    public Task RemoveWorktreeAsync(string repository, string directory) =>
-        LockedAsync(repository, () => RunAsync(repository, ["worktree", "remove", directory], TimeSpan.FromMinutes(2)));
+    static async Task CopyIncludedAsync(string repository, string directory)
+    {
+        var root = (await RunAsync(repository, ["rev-parse", "--show-toplevel"])).TrimEnd('\n', '\r');
+        var list = Path.Combine(root, ".worktreeinclude");
+        if (!File.Exists(list)) return;
+        async Task<string[]> Ignored(string rule) => (await RunAsync(root, ["ls-files", "-z", "--others", "--ignored", rule])).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        var wanted = (await Ignored($"--exclude-from={list}")).ToHashSet();
+        foreach (var file in (await Ignored("--exclude-standard")).Where(wanted.Contains))
+        {
+            var (from, to) = (new FileInfo(Path.Combine(root, file)), Path.Combine(directory, file));
+            if (from.LinkTarget is not null || File.Exists(to)) continue;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                from.CopyTo(to);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new GitException($"Could not copy {file} into the worktree: {e.Message}"); }
+        }
+    }
+
+    /// <summary>
+    /// Refuses when that would lose work: git itself checks for uncommitted files, and commits that no
+    /// branch or tag holds are checked here. The branch goes too, but only once it is fully merged.
+    /// </summary>
+    public Task RemoveWorktreeAsync(string repository, string directory) => LockedAsync(repository, async () =>
+    {
+        string? branch = null;
+        if (Directory.Exists(directory))
+        {
+            branch = (await TryAsync(directory, ["symbolic-ref", "--quiet", "--short", "HEAD"])) is { Ok: true } head ? head.Output.Trim() : null;
+            if (branch is null && (await RunAsync(directory, ["for-each-ref", "--count=1", "--contains", "HEAD"])).Trim().Length == 0)
+                throw new GitException("The worktree has commits that are on no branch.");
+        }
+        await RunAsync(repository, ["worktree", "remove", directory], TimeSpan.FromMinutes(2));
+        if (branch?.StartsWith("switchyard/", StringComparison.Ordinal) == true) await TryAsync(repository, ["branch", "-d", "--", branch]);
+        return directory;
+    });
 
     /// <summary>Subjects of the commits on this branch that the base branch does not have.</summary>
     public async Task<IReadOnlyList<string>> GetBranchCommitsAsync(string path, string baseBranch)

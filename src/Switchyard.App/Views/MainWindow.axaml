@@ -81,6 +81,7 @@
       <Border Classes="card" Width="420" Padding="20" VerticalAlignment="Center" HorizontalAlignment="Center">
         <StackPanel Spacing="18">
           <TextBlock Text="{Binding ConfirmText}" TextWrapping="Wrap" LineHeight="20" />
+          <CheckBox IsChecked="{Binding ConfirmOptionChosen}" IsVisible="{Binding ConfirmOption, Converter={x:Static ObjectConverters.IsNotNull}}"><TextBlock Text="{Binding ConfirmOption}" TextWrapping="Wrap" /></CheckBox>
           <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
             <Button Content="Cancel" Command="{Binding CancelConfirmCommand}" IsCancel="{Binding ConfirmText, Converter={x:Static ObjectConverters.IsNotNull}}" />
             <Button Classes="primary" Content="{Binding ConfirmAction}" Command="{Binding ConfirmCommand}" />

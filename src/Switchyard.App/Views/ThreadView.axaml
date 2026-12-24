@@ -268,6 +268,9 @@
                     <ComboBox.ItemTemplate><DataTemplate x:DataType="vm:ModeChoice"><TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Description}" /></DataTemplate></ComboBox.ItemTemplate>
                   </ComboBox>
                   <CheckBox Content="New worktree" FontSize="12" IsChecked="{Binding UseWorktree}" IsVisible="{Binding CanChooseWorktree}" Margin="8,0,0,0" ToolTip.Tip="Work on a separate branch and folder, so threads don't touch each other's files" />
+                  <ComboBox Classes="pick" ItemsSource="{Binding Bases}" SelectedItem="{Binding Base}" IsVisible="{Binding CanChooseBase}" MaxWidth="240" ToolTip.Tip="Where the new branch starts">
+                    <ComboBox.ItemTemplate><DataTemplate x:DataType="vm:BaseChoice"><TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" /></DataTemplate></ComboBox.ItemTemplate>
+                  </ComboBox>
                 </WrapPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Bottom">
                   <Button Classes="quiet small" Content="Image" Click="Attach_Click" ToolTip.Tip="Attach an image" />

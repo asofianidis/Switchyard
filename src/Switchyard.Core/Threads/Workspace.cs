@@ -69,13 +69,32 @@ public sealed class Workspace : IAsyncDisposable
         await thread.DiscardAsync();
     }
 
-    string WorktreeDirectory(Project project, string name) => Path.Combine(Store.Home, "worktrees", $"{GitService.Slug(project.Name)}-{project.Id[..6]}", name);
+    string WorktreeDirectory(Project project, string name) => Path.Combine(WorktreeHome, $"{GitService.Slug(project.Name)}-{project.Id[..6]}", name);
 
     internal Task<string> CreateWorktreeAsync(ThreadRecord record)
     {
         var project = GetProject(record.ProjectId);
         var name = $"{GitService.Slug(record.Title)}-{record.Id[..5]}";
-        return Git.CreateWorktreeAsync(project.Path, WorktreeDirectory(project, name), $"switchyard/{name}");
+        return Git.CreateWorktreeAsync(project.Path, WorktreeDirectory(project, name), $"switchyard/{name}", record.WorktreeBase);
+    }
+
+    /// <summary>Only folders that Switchyard made, and that no other thread works in.</summary>
+    public bool CanRemoveWorktree(ThreadRecord record) => record.WorktreePath is { } path && IsOurs(path) && Threads.All(t => t.Record == record || t.Record.WorktreePath != path);
+
+    string WorktreeHome => Path.Combine(Store.Home, "worktrees");
+    bool IsOurs(string path) => path.StartsWith(WorktreeHome + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+
+    /// <summary>Worktrees left behind by deleted threads.</summary>
+    public IReadOnlyList<(Project Project, string Path)> GetUnusedWorktrees()
+    {
+        if (!Directory.Exists(WorktreeHome)) return [];
+        var used = Threads.Select(t => t.Record.WorktreePath).ToHashSet();
+        // Goes by our own folder names, because git may spell the same path differently.
+        return [.. from project in _projects.ToList()
+                   from home in Directory.GetDirectories(WorktreeHome, $"*-{project.Id[..6]}")
+                   from path in Directory.GetDirectories(home)
+                   where !used.Contains(path) && File.Exists(Path.Combine(path, ".git"))
+                   select (project, path)];
     }
 
     /// <summary>Checks a pull request out into its own worktree, leaving the open folder alone.</summary>

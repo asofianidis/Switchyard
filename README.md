@@ -30,6 +30,10 @@ Switchyard starts each vendor's own command-line tool and talks to it over stdio
 
 To add a provider that speaks ACP, add its launch line to `ProviderCatalog`. For another protocol, implement `IAgentDriver`.
 
+## Worktrees
+
+A thread can work in a worktree of its own, on a new branch from the commit or branch you pick. Git leaves ignored files such as `.env` out of a new worktree; to copy them along, name them in a `.worktreeinclude` file at the top of the repository, in `.gitignore` syntax.
+
 ## Tests
 
 ```bash
