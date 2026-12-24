@@ -39,7 +39,7 @@ public static class ProcessRunner
         IReadOnlyDictionary<string, string>? extraEnv = null, IReadOnlyDictionary<string, string>? baseEnv = null,
         TimeSpan? timeout = null, string? input = null, CancellationToken ct = default)
     {
-        var env = new Dictionary<string, string>(baseEnv ?? await ShellEnvironment.GetAsync());
+        var env = ShellEnvironment.Copy(baseEnv ?? await ShellEnvironment.GetAsync());
         if (extraEnv is not null) foreach (var (k, v) in extraEnv) env[k] = v;
         var file = ShellEnvironment.FindExecutable(command, env)
             ?? throw new FileNotFoundException($"'{command}' was not found. Install it, or check that it is on your PATH.");

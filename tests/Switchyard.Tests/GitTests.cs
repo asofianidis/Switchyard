@@ -13,6 +13,7 @@ public class GitTests
     {
         await using var host = new TestHost();
         await host.InitRepoAsync();
+        var odd = OperatingSystem.IsWindows() ? "ünï [glob].txt" : "ünï :(glob)*.txt"; // Windows forbids ":" and "*" in names.
         var (git, path) = (host.Workspace.Git, host.Project.Path);
         await File.WriteAllTextAsync(Path.Combine(path, "gone.txt"), "x\n");
         await File.WriteAllTextAsync(Path.Combine(path, "old name.txt"), "a\nb\nc\nd\n");
@@ -21,7 +22,7 @@ public class GitTests
         await File.WriteAllTextAsync(Path.Combine(path, "a.txt"), "one\nTWO\nthree\n");
         File.Delete(Path.Combine(path, "gone.txt"));
         await ProcessRunner.RunAsync("git", ["mv", "old name.txt", "new name.txt"], path);
-        await File.WriteAllTextAsync(Path.Combine(path, "ünï :(glob)*.txt"), "1\n2\n3");
+        await File.WriteAllTextAsync(Path.Combine(path, odd), "1\n2\n3");
 
         var status = await git.GetStatusAsync(path);
         Assert.Equal(("main", "main", false), (status.Branch, status.DefaultBranch, status.HasRemote));
@@ -29,13 +30,13 @@ public class GitTests
         Assert.Equal((ChangeKind.Modified, 2, 1), (files["a.txt"].Kind, files["a.txt"].Added, files["a.txt"].Removed));
         Assert.Equal(ChangeKind.Deleted, files["gone.txt"].Kind);
         Assert.Equal((ChangeKind.Renamed, "old name.txt"), (files["new name.txt"].Kind, files["new name.txt"].OriginalPath));
-        Assert.Equal((ChangeKind.Untracked, 3), (files["ünï :(glob)*.txt"].Kind, files["ünï :(glob)*.txt"].Added));
+        Assert.Equal((ChangeKind.Untracked, 3), (files[odd].Kind, files[odd].Added));
 
         Assert.StartsWith("@@", await git.GetDiffAsync(path, files["a.txt"]));
-        Assert.Contains("+2", await git.GetDiffAsync(path, files["ünï :(glob)*.txt"]));
+        Assert.Contains("+2", await git.GetDiffAsync(path, files[odd]));
 
         // Committing a selection leaves the rest in place.
-        await git.CommitAsync(path, [files["ünï :(glob)*.txt"], files["new name.txt"]], "partial");
+        await git.CommitAsync(path, [files[odd], files["new name.txt"]], "partial");
         Assert.Equal(["a.txt", "gone.txt"], (await git.GetStatusAsync(path)).Files.Select(f => f.Path));
     }
 
@@ -77,6 +78,13 @@ public class GitTests
         var status = await git.GetStatusAsync(path);
         Assert.Equal(("origin/feature/x", 1, 0), (status.Upstream, status.Ahead, status.Behind));
         await Assert.ThrowsAsync<GitException>(() => git.CreateBranchAsync(path, "--force"));
+    }
+
+    [Fact]
+    public void Copied_environments_follow_the_system_rule_for_names()
+    {
+        var copy = ShellEnvironment.Copy(ShellEnvironment.Copy([new("Path", "tools")]));
+        Assert.Equal(OperatingSystem.IsWindows(), copy.ContainsKey("PATH"));
     }
 
     [Fact]
