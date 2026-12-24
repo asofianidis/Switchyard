@@ -63,6 +63,28 @@ public sealed class Workspace : IAsyncDisposable
         return _threads[record.Id] = new ThreadController(this, record);
     }
 
+    /// <summary>Threads whose title or messages contain the text, titles first and then the latest. The snippet is null for a title.</summary>
+    public IReadOnlyList<(ThreadController Thread, string? Snippet)> Search(string text, int limit = 60)
+    {
+        var found = new List<(ThreadController Thread, string? Snippet)>();
+        foreach (var thread in Threads.OrderByDescending(t => t.Record.UpdatedAt))
+        {
+            if (thread.Record.Title.Contains(text, StringComparison.OrdinalIgnoreCase)) found.Add((thread, null));
+            else if (thread.Snapshot().Entries.LastOrDefault(e => IsMessage(e) && e.Text.Contains(text, StringComparison.OrdinalIgnoreCase)) is { } entry) found.Add((thread, Snippet(entry.Text, text)));
+        }
+        return found.OrderBy(f => f.Snippet is not null).Take(limit).ToList(); // Stable, so the latest stay first.
+    }
+
+    public static bool IsMessage(ThreadEntry entry) => entry.Kind is EntryKind.User or EntryKind.Assistant;
+
+    static string Snippet(string text, string match)
+    {
+        var at = text.IndexOf(match, StringComparison.OrdinalIgnoreCase);
+        var start = Math.Max(0, at - 30);
+        var end = Math.Min(text.Length, Math.Max(at, 0) + match.Length + 80);
+        return $"{(start > 0 ? "…" : "")}{text[start..end].ReplaceLineEndings(" ")}{(end < text.Length ? "…" : "")}";
+    }
+
     public async Task DeleteThreadAsync(ThreadController thread)
     {
         _threads.TryRemove(thread.Record.Id, out _);

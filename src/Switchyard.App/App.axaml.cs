@@ -33,6 +33,7 @@ public sealed class App : Application
             var workspace = new Workspace(store);
             var model = new MainViewModel(workspace);
             var window = new MainWindow { DataContext = model };
+            window.RestoreSize(workspace.Settings);
             desktop.MainWindow = window;
             var closing = false;
             desktop.ShutdownRequested += async (_, e) =>

@@ -55,6 +55,16 @@ public sealed class GitService
     public async Task<bool> IsRepositoryAsync(string path) =>
         Directory.Exists(path) && (await TryAsync(path, ["rev-parse", "--is-inside-work-tree"])) is { Ok: true, Output: var o } && o.Trim() == "true";
 
+    /// <summary>A quick look for a .git entry here or above, without starting git.</summary>
+    public static bool LooksLikeRepository(string path)
+    {
+        for (var folder = new DirectoryInfo(path); folder is not null; folder = folder.Parent)
+            if (Path.Exists(Path.Combine(folder.FullName, ".git"))) return true;
+        return false;
+    }
+
+    public async Task<string> GetRootAsync(string path) => (await RunAsync(path, ["rev-parse", "--show-toplevel"])).TrimEnd('\n', '\r');
+
     public Task InitializeAsync(string path) => RunAsync(path, ["init"]);
 
     public async Task<RepoStatus> GetStatusAsync(string path)

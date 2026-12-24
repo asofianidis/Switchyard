@@ -331,6 +331,20 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     [RelayCommand] Task RestoreStash(Stash stash) => RunAsync(p => workspace.Git.RestoreStashAsync(p, stash));
 
     [RelayCommand]
+    async Task OpenFile(FileViewModel file)
+    {
+        if (_path is not { } path) return;
+        try
+        {
+            var root = await workspace.Git.GetRootAsync(path);
+            var full = Path.Combine(root, file.Change.Path);
+            if (!File.Exists(full)) throw new FileNotFoundException($"{file.Change.Path} is not in the folder any more.");
+            await Editors.OpenAsync(workspace.Settings.Editor, root, full);
+        }
+        catch (Exception e) when (e is GitException or FileNotFoundException) { report(e.Message); }
+    }
+
+    [RelayCommand]
     void Discard(FileViewModel file)
     {
         var path = _path;

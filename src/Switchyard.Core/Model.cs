@@ -112,6 +112,8 @@ public sealed class CustomAgent
     public List<string> Arguments { get; set; } = [];
 }
 
+public enum AppTheme { System, Light, Dark }
+
 public sealed class AppSettings
 {
     public Dictionary<string, ProviderSettings> Providers { get; set; } = [];
@@ -123,6 +125,21 @@ public sealed class AppSettings
 
     /// <summary>Tell the user when an agent finishes or needs them while they are in another app.</summary>
     public bool Notifications { get; set; } = true;
+
+    public AppTheme Theme { get; set; }
+    public double Zoom { get; set; } = 1;
+
+    /// <summary>Enter adds a line, and Ctrl or Command with Enter sends.</summary>
+    public bool SendWithModifier { get; set; }
+    public bool WorktreeByDefault { get; set; }
+
+    /// <summary>The command of a known editor, or a command line of the user's own. Null picks the first one found.</summary>
+    public string? Editor { get; set; }
+
+    public double WindowWidth { get; set; }
+    public double WindowHeight { get; set; }
+    public bool Maximized { get; set; }
+    public double PanelWidth { get; set; } = 380;
 
     [JsonIgnore]
     public object Gate { get; } = new();
