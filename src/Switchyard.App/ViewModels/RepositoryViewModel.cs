@@ -147,6 +147,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     public async Task RefreshAsync(bool forceGitHub = false, bool force = false)
     {
         if (_thread?.Controller.WorkingDirectory is { } current && current != _path) _path = current; // Its worktree now exists.
+        IsWorktree = _thread?.Controller.Record.WorktreePath is not null;
         if (_path is not { } path || (_refreshing == path && !forceGitHub && !force)) return;
         _refreshing = path;
         try
@@ -369,6 +370,20 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         var text = file.Change.Kind == ChangeKind.Untracked ? $"Delete {file.Change.Path}? It was never committed, so this cannot be undone." : $"Discard the changes to {file.Change.Path}? This cannot be undone.";
         confirm(text, file.Change.Kind == ChangeKind.Untracked ? "Delete" : "Discard", () => path is null || path != _path ? Task.CompletedTask : RunAsync(p => workspace.Git.DiscardAsync(p, file.Change)));
     }
+    [ObservableProperty] public partial bool IsWorktree { get; set; }
+
+    [RelayCommand]
+    void CopyToProject()
+    {
+        if (_thread is not { } thread || _path is not { } from || thread.Controller.Record.WorktreePath is null) return;
+        var target = workspace.GetProject(thread.Controller.Record.ProjectId).Path;
+        confirm($"Copy everything this thread changed, committed or not, to {target}? It is not committed there, and nothing is copied if any of it does not fit.", "Copy", () => RunAsync(async _ =>
+        {
+            var count = await workspace.Git.CopyChangesAsync(from, target);
+            report($"{UserEntry.Files(count)} copied to {target}.");
+        }));
+    }
+
     [RelayCommand] Task Refresh() => RunAsync(p => Status?.HasRemote == true ? workspace.Git.FetchAsync(p) : Task.CompletedTask, true);
     [RelayCommand] Task Initialize() => RunAsync(workspace.Git.InitializeAsync);
 

@@ -87,6 +87,9 @@ public sealed class ThreadRecord
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.Now;
     public bool Archived { get; set; }
     public bool Pinned { get; set; }
+
+    /// <summary>Shared by the threads that were given the same task to compare.</summary>
+    public string? GroupId { get; set; }
     public TokenUsage? Usage { get; set; }
     public List<ThreadEntry> Entries { get; set; } = [];
 

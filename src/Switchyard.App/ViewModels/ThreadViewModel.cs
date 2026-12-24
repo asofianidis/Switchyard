@@ -183,6 +183,9 @@ public sealed partial class ThreadViewModel : ObservableObject
     [ObservableProperty] public partial string? CostLabel { get; set; }
     [ObservableProperty] public partial string? LimitsLabel { get; set; }
     [ObservableProperty] public partial string? PullRequestLabel { get; set; }
+
+    /// <summary>Set while other threads work on the same task.</summary>
+    [ObservableProperty] public partial string? GroupLabel { get; set; }
     [ObservableProperty] public partial bool IsRenaming { get; set; }
     [ObservableProperty] public partial string RenameText { get; set; } = "";
 
@@ -473,6 +476,8 @@ public sealed partial class ThreadViewModel : ObservableObject
     public string? LastChangesAction => UserEntry.ActionFor(LastChanges);
     public string? LastChangesTip => UserEntry.TipFor(LastChanges);
     partial void OnLastChangesChanged(TurnChanges? value) { OnPropertyChanged(nameof(LastChangesLabel)); OnPropertyChanged(nameof(LastChangesAction)); OnPropertyChanged(nameof(LastChangesTip)); }
+
+    public string ToMarkdown() => Transcript.ToMarkdown(Title, Provider?.Name ?? "Agent", Controller.Snapshot().Entries);
 
     [ObservableProperty] public partial bool CanRetry { get; set; }
     [RelayCommand] void Retry() => Controller.Retry();

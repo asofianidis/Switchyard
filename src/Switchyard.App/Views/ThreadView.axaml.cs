@@ -155,6 +155,17 @@ public sealed partial class ThreadView : UserControl
         if (Model is { Selected: { } thread } pane) pane.Main.ShowChanges(thread, ((sender as Control)?.DataContext as UserEntry)?.Entry);
     }
 
+    async void CopyMessage_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: AssistantEntry message } button || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+        await clipboard.SetTextAsync(message.Text);
+        button.Content = "Copied";
+        await Task.Delay(1500);
+        button.Content = "Copy";
+    }
+
+    async void Export_Click(object? sender, RoutedEventArgs e) { if (Model?.Selected is { } thread && TopLevel.GetTopLevel(this) is MainWindow window) await window.ExportAsync(thread); }
+
     async void Changes_Click(object? sender, RoutedEventArgs e)
     {
         if (Model is { Selected: { } thread } pane) await pane.Main.ToggleChangesAsync(thread, ((sender as Control)?.DataContext as UserEntry)?.Entry);

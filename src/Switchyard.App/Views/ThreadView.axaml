@@ -38,7 +38,10 @@
      </StackPanel>
     </DataTemplate>
     <DataTemplate DataType="vm:AssistantEntry">
-      <c:MarkdownView Text="{Binding Text}" Margin="0,6" />
+      <StackPanel Classes="message" Background="Transparent">
+        <c:MarkdownView Text="{Binding Text}" Margin="0,6,0,0" />
+        <StackPanel Classes="actions" Orientation="Horizontal" Margin="-8,0,0,0"><Button Classes="quiet small" Content="Copy" Click="CopyMessage_Click" ToolTip.Tip="Copy this message as Markdown" /></StackPanel>
+      </StackPanel>
     </DataTemplate>
     <DataTemplate DataType="vm:ReasoningEntry">
       <StackPanel Margin="0,2">
@@ -175,6 +178,7 @@
                     <MenuItem Header="Open in editor" Command="{Binding Main.OpenInEditorCommand}" />
                     <MenuItem Header="Open folder" Command="{Binding Main.OpenFolderCommand}" />
                     <MenuItem Header="New thread beside this one" Command="{Binding Main.SplitCommand}" />
+                    <MenuItem Header="Export…" Click="Export_Click" />
                   </MenuFlyout>
                 </Button.Flyout>
               </Button>
@@ -301,6 +305,11 @@
               </ItemsControl>
             </ScrollViewer>
           </StackPanel>
+
+          <DockPanel IsVisible="{Binding Selected.GroupLabel, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" Margin="4,0">
+            <Button DockPanel.Dock="Right" Classes="small" Content="Keep this one…" Command="{Binding Main.KeepThreadCommand}" CommandParameter="{Binding Selected}" ToolTip.Tip="Go on with this thread and put the others away" />
+            <TextBlock Text="{Binding Selected.GroupLabel, FallbackValue=''}" Classes="faint" VerticalAlignment="Center" />
+          </DockPanel>
 
           <Border Classes="card" Padding="4" IsVisible="{Binding Selected.Suggestions.Count, FallbackValue=False}">
             <ListBox x:Name="SuggestionList" ItemsSource="{Binding Selected.Suggestions}" SelectedIndex="{Binding Selected.SuggestionIndex, Mode=OneWay}" Background="Transparent" Focusable="False" MaxHeight="280">

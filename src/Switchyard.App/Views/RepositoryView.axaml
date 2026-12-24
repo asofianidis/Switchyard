@@ -97,6 +97,7 @@
                     </Flyout>
                   </Button.Flyout>
                 </Button>
+                <Button Content="Copy to project folder" Command="{Binding CopyToProjectCommand}" IsVisible="{Binding IsWorktree}" ToolTip.Tip="Bring what this thread changed in its worktree into the project's own folder" />
                 <Button Classes="quiet" Content="Refresh" Command="{Binding RefreshCommand}" />
               </WrapPanel>
             </StackPanel>

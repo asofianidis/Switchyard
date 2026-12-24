@@ -59,15 +59,30 @@ static class Platform
         """;
 
     /// <summary>Shows a system notification through what each system already has. Does nothing where that is missing.</summary>
-    public static void Notify(string title, string text)
+    public static void Notify(string title, string text, Action clicked)
     {
+        if (OperatingSystem.IsLinux()) { _ = NotifyLinuxAsync(title, text, clicked); return; }
         var info = OperatingSystem.IsMacOS()
             ? new ProcessStartInfo("osascript", ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", "--", title, text])
-            : OperatingSystem.IsWindows()
-                ? new ProcessStartInfo("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WindowsToast]) { CreateNoWindow = true }
-                : new ProcessStartInfo("notify-send", ["--app-name=Switchyard", "--", title, text]);
+            : new ProcessStartInfo("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WindowsToast]) { CreateNoWindow = true };
         if (OperatingSystem.IsWindows()) (info.Environment["SWITCHYARD_TITLE"], info.Environment["SWITCHYARD_TEXT"]) = (title, text);
         TryStart(info);
+    }
+
+    static async Task NotifyLinuxAsync(string title, string text, Action clicked)
+    {
+        try
+        {
+            // Prints the name of the action once the user clicks. Versions without actions refuse the option.
+            using var process = Process.Start(new ProcessStartInfo("notify-send", ["--app-name=Switchyard", "--action=default=Open", "--", title, text]) { RedirectStandardOutput = true, RedirectStandardError = true });
+            if (process is null) return;
+            _ = process.StandardError.ReadToEndAsync();
+            var chosen = await process.StandardOutput.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            if (process.ExitCode != 0) TryStart(new ProcessStartInfo("notify-send", ["--app-name=Switchyard", "--", title, text]));
+            else if (chosen.Trim() == "default") clicked();
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { } // Not installed.
     }
 
     static bool TryStart(ProcessStartInfo info)
