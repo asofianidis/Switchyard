@@ -313,7 +313,7 @@ public sealed class ThreadController : IAsyncDisposable
         {
             // Through a variable, because cmd has its own idea of quotes in arguments.
             var result = OperatingSystem.IsWindows()
-                ? await ProcessRunner.RunAsync("cmd.exe", ["/d", "/c", "%SWITCHYARD_SETUP%"], folder, new Dictionary<string, string> { ["SWITCHYARD_SETUP"] = command }, timeout: TimeSpan.FromMinutes(20), ct: cancel.Token)
+                ? await ProcessRunner.RunAsync("cmd", ["/d", "/c", "%SWITCHYARD_SETUP%"], folder, new Dictionary<string, string> { ["SWITCHYARD_SETUP"] = command }, timeout: TimeSpan.FromMinutes(20), ct: cancel.Token)
                 : await ProcessRunner.RunAsync("/bin/sh", ["-c", command], folder, timeout: TimeSpan.FromMinutes(20), ct: cancel.Token);
             (status, output) = (result.Ok ? ToolStatus.Completed : ToolStatus.Failed, $"{result.Output}{result.Error}{(result.Ok ? "" : $"\nIt ended with exit code {result.ExitCode}.")}");
         }
