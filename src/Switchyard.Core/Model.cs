@@ -159,6 +159,9 @@ public sealed class AppSettings
     /// <summary>Tell the user when an agent finishes or needs them while they are in another app.</summary>
     public bool Notifications { get; set; } = true;
 
+    /// <summary>Ask GitHub once a day whether there is a newer version.</summary>
+    public bool CheckForUpdates { get; set; } = true;
+
     public AppTheme Theme { get; set; }
     public double Zoom { get; set; } = 1;
 

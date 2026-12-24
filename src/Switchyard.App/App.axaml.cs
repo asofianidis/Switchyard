@@ -37,6 +37,7 @@ public sealed class App : Application
         var window = new MainWindow { DataContext = model };
         window.RestoreSize(workspace.Settings);
         desktop.MainWindow = window;
+        model.WatchForUpdates();
         var closing = false;
         desktop.ShutdownRequested += async (_, e) =>
         {

@@ -2,11 +2,27 @@
 
 A desktop app for running coding agents side by side, using the subscriptions you already have. C#, .NET 10 and Avalonia; macOS, Windows and Linux.
 
+## Install
+
+Downloads are on the [releases page](https://github.com/asofianidis/Switchyard/releases) once a version is published. They are not signed with a paid certificate yet, so macOS and Windows warn the first time: on macOS, allow it under System Settings, Privacy & Security; on Windows, choose More info, then Run anyway.
+
+To run it from source, with the .NET 10 SDK or later:
+
 ```bash
 dotnet run --project src/Switchyard.App
 ```
 
-Needs the .NET 10 SDK or later, `git`, and [`gh`](https://cli.github.com) for pull requests.
+It needs `git`, [`gh`](https://cli.github.com) for pull requests, and at least one of the agents below.
+
+## What it does
+
+- **Threads side by side.** Up to four conversations next to each other, each with its own agent, model and permission mode. Pin, filter and search them in the sidebar.
+- **One task, several agents.** Send the same message to several, each in its own worktree, then keep the one you like.
+- **Review.** See uncommitted work, any commit, or what one turn changed, and take a turn back. Select lines to comment on them for the agent, or to commit only those.
+- **Pull requests.** Open, check, comment on and merge them, or start a thread on one.
+- **Terminal.** Your own shell in the thread's folder, with Ctrl+`.
+- **The agents' own features.** Slash commands, plans, questions, forms from MCP servers, images and usage limits.
+- **Export.** Save a conversation as Markdown. Command output is left out.
 
 ## Providers
 
@@ -14,7 +30,7 @@ Switchyard starts each vendor's own command-line tool and talks to it over stdio
 
 | Provider | Command | Protocol | Tested against |
 | --- | --- | --- | --- |
-| Claude | `claude` | streaming JSON | the real CLI (2.1.358) |
+| Claude | `claude` | streaming JSON | the real CLI (2.1.355) |
 | Codex | `codex app-server` | app-server JSON-RPC | a fake agent |
 | Cursor | `cursor-agent acp` | ACP | protocol only, through a fake agent |
 | Antigravity | `agy acp` | ACP | protocol only, through a fake agent |
@@ -35,6 +51,8 @@ To add a provider that speaks ACP, add its launch line to `ProviderCatalog`. For
 
 A thread can work in a worktree of its own, on a new branch from the commit or branch you pick. Git leaves ignored files such as `.env` out of a new worktree; to copy them along, name them in a `.worktreeinclude` file at the top of the repository, in `.gitignore` syntax.
 
+If new worktrees need preparing, give the project a command such as `npm install` in the settings. It runs before the agent starts, but not for pull requests, whose code may not be yours.
+
 ## Tests
 
 ```bash
@@ -43,5 +61,15 @@ dotnet run --project tests/Switchyard.WindowTests
 ```
 
 Set `SWITCHYARD_LIVE_CLAUDE` to a signed-in `claude` executable to include the live tests, which use a little of your plan.
+
+## Releases
+
+`packaging/package.sh osx-arm64` (or `osx-x64`, `win-x64`, `linux-x64`, `linux-arm64`) builds the downloads for one system into `artifacts/`, on that system. Pushing a tag such as `v0.2.0` builds them all and prepares a draft release.
+
+To sign for macOS, set `SIGN_IDENTITY` to a Developer ID certificate in your keychain, then notarise the `.dmg` with `xcrun notarytool`.
+
+## Data and network
+
+Switchyard itself only contacts GitHub: once a day, to ask for the latest version, which you can turn off in the settings, and through `gh` for pull requests. The agents talk to their own providers.
 
 Data is kept in the user's application data folder under `Switchyard`; set `SWITCHYARD_HOME` to move it.
