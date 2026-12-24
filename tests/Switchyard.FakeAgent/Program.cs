@@ -8,6 +8,8 @@ var codex = args is ["app-server"];
 var pending = new Dictionary<long, TaskCompletionSource<JsonNode?>>();
 var cancel = new TaskCompletionSource();
 var gate = new object();
+string[] skills = [];
+var turns = 0;
 long next = 100;
 // Real agents keep a session's mode across processes, so this one does too.
 const string modeFile = ".fake-mode";
@@ -26,7 +28,7 @@ Task<JsonNode?> Ask(string method, JsonObject p)
 void Update(JsonObject u) => Notify("session/update", new JsonObject { ["sessionId"] = "s1", ["update"] = u });
 void Say(string text)
 {
-    if (codex) Notify("item/agentMessage/delta", new JsonObject { ["threadId"] = "t1", ["turnId"] = "u1", ["itemId"] = "m1", ["delta"] = text });
+    if (codex) Notify("item/agentMessage/delta", new JsonObject { ["threadId"] = "t1", ["turnId"] = "u1", ["itemId"] = $"m{turns}", ["delta"] = text });
     else Update(new JsonObject { ["sessionUpdate"] = "agent_message_chunk", ["content"] = new JsonObject { ["type"] = "text", ["text"] = text } });
 }
 
@@ -56,6 +58,15 @@ async Task<string> Turn(string text)
         Say(r!["action"]!.GetValue<string>());
         return "end_turn";
     }
+    if (text.EndsWith("patch"))
+    {
+        JsonObject Item(string status) => new() { ["threadId"] = "t1", ["item"] = new JsonObject { ["type"] = "fileChange", ["id"] = "f1", ["status"] = status, ["changes"] = new JsonArray(new JsonObject { ["path"] = "a.txt", ["kind"] = new JsonObject { ["type"] = "update" }, ["diff"] = "@@ -1 +1 @@\n-one\n+two" }) } };
+        Notify("item/started", Item("inProgress"));
+        var r = await Ask("item/fileChange/requestApproval", new JsonObject { ["threadId"] = "t1", ["turnId"] = "u1", ["itemId"] = "f1" });
+        Notify("item/completed", Item("completed"));
+        Say(r!["decision"]!.GetValue<string>());
+        return "end_turn";
+    }
     if (text.EndsWith("crash")) { Console.Error.WriteLine("boom from stderr"); Environment.Exit(3); }
     if (text.EndsWith("edit files"))
     {
@@ -65,6 +76,7 @@ async Task<string> Turn(string text)
         Say("edited");
         return "end_turn";
     }
+    if (text.StartsWith("$tidy")) { Say(string.Join(" ", skills)); return "end_turn"; }
     if (text.EndsWith("which mode")) { Say(Mode()); return "end_turn"; }
     if (text.EndsWith("slow")) { Say("working"); await cancel.Task; return "cancelled"; }
     if (text.EndsWith("write"))
@@ -117,8 +129,19 @@ while (Console.In.ReadLine() is { } line)
             break;
         case "thread/start" or "thread/resume": Reply(new JsonObject { ["thread"] = new JsonObject { ["id"] = "t1" } }); break;
         case "model/list": Reply(new JsonObject { ["data"] = new JsonArray(new JsonObject { ["id"] = "g", ["model"] = "g", ["displayName"] = "G", ["supportedReasoningEfforts"] = new JsonArray(new JsonObject { ["reasoningEffort"] = "low" }) }) }); break;
+        case "skills/list": Reply(new JsonObject { ["data"] = new JsonArray(new JsonObject { ["cwd"] = p!["cwds"]![0]!.DeepClone(), ["errors"] = new JsonArray(), ["skills"] = new JsonArray(
+            new JsonObject { ["name"] = "tidy", ["description"] = "Cleans up", ["path"] = "/skills/tidy/SKILL.md", ["enabled"] = true }, new JsonObject { ["name"] = "off", ["path"] = "/skills/off/SKILL.md", ["enabled"] = false }) }) }); break;
+        case "thread/compact/start" or "review/start":
+            var compact = m["method"]!.GetValue<string>() != "review/start";
+            Reply(new JsonObject());
+            Notify("turn/started", new JsonObject { ["threadId"] = "t1", ["turn"] = new JsonObject { ["id"] = "u1" } });
+            Notify("item/completed", new JsonObject { ["threadId"] = "t1", ["item"] = compact ? new JsonObject { ["type"] = "contextCompaction", ["id"] = "x1" } : new JsonObject { ["type"] = "exitedReviewMode", ["id"] = $"u{next++}", ["review"] = "reviewed " + p!["target"]!.ToJsonString() } });
+            Notify("turn/completed", new JsonObject { ["threadId"] = "t1", ["turn"] = new JsonObject { ["id"] = "u1", ["status"] = "completed" } });
+            break;
         case "account/read": Reply(new JsonObject { ["account"] = new JsonObject { ["type"] = "chatgpt", ["planType"] = "plus" } }); break;
         case "turn/start":
+            turns++;
+            skills = [.. p!["input"]!.AsArray().Select(i => i!.ToJsonString())];
             Reply(new JsonObject { ["turn"] = new JsonObject { ["id"] = "u1" } });
             Notify("turn/started", new JsonObject { ["threadId"] = "t1", ["turn"] = new JsonObject { ["id"] = "u1" } });
             _ = Task.Run(async () =>

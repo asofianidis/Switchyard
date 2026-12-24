@@ -98,6 +98,24 @@ public sealed class Workspace : IAsyncDisposable
             return Settings.CommandCache.GetValueOrDefault($"{providerId}/{projectId}") ?? Settings.CommandCache.FirstOrDefault(c => c.Key.StartsWith(providerId + "/", StringComparison.Ordinal)).Value ?? [];
     }
 
+    readonly ConcurrentDictionary<string, Task> _listing = new();
+
+    /// <summary>Asks the agent for its commands in this project, once, unless an earlier conversation already told. True when that brought news.</summary>
+    public async Task<bool> LoadCommandsAsync(string providerId, string projectId, string folder)
+    {
+        var key = $"{providerId}/{projectId}";
+        bool Known() { lock (Settings.Gate) return Settings.CommandCache.ContainsKey(key); }
+        if (Known() || GetStatus(providerId) is { Installed: false }) return false;
+        await _listing.GetOrAdd(key, _ => LoadAsync());
+        return Known();
+
+        async Task LoadAsync()
+        {
+            try { if (await Catalog.Get(providerId).ListCommandsAsync(folder) is { } commands) ReportCommands(providerId, projectId, commands); }
+            catch (Exception e) when (e is AgentException or IOException or System.ComponentModel.Win32Exception) { Log.Write($"Could not list the commands of {providerId}: {e.Message}"); }
+        }
+    }
+
     internal void ReportCommands(string providerId, string projectId, IReadOnlyList<AgentCommand> commands)
     {
         lock (Settings.Gate) Settings.CommandCache[$"{providerId}/{projectId}"] = [.. commands];

@@ -60,6 +60,8 @@ public abstract class CliDriver(AppSettings settings) : IAgentDriver
 
     public abstract Task<IAgentSession> OpenAsync(SessionOptions options, Action<AgentEvent> emit, CancellationToken ct = default);
 
+    public virtual Task<IReadOnlyList<AgentCommand>?> ListCommandsAsync(string folder, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<AgentCommand>?>(null);
+
     protected static string MimeType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".jpg" or ".jpeg" => "image/jpeg",

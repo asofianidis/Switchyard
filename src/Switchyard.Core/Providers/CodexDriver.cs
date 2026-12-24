@@ -48,6 +48,24 @@ public sealed class CodexDriver(AppSettings settings) : CliDriver(settings)
             m.Str("description"))).Where(m => m.Id.Length > 0).ToList();
     }
 
+    /// <summary>Codex has skills instead of commands of its own. Two of its actions are offered next to them.</summary>
+    internal static async Task<IReadOnlyList<CodexSkill>> ListSkillsAsync(JsonRpcPeer peer, string folder, CancellationToken ct)
+    {
+        var result = await peer.RequestAsync("skills/list", new JsonObject { ["cwds"] = new JsonArray(folder) }, TimeSpan.FromSeconds(20), ct);
+        return [.. result.Items("data").SelectMany(d => d.Items("skills")).Where(s => s["enabled"] is null || s.Flag("enabled"))
+            .Select(s => new CodexSkill(s.Str("name") ?? "", s.Str("path") ?? "", s.Str("shortDescription") ?? s.Str("description"))).Where(s => s.Name.Length > 0 && s.Path.Length > 0).DistinctBy(s => s.Name)];
+    }
+
+    internal static IReadOnlyList<AgentCommand> CommandsFor(IEnumerable<CodexSkill> skills) =>
+        [new("compact", "Shorten the conversation to free up context"), new("review", "Review uncommitted changes, or what you describe"), .. skills.Where(s => s.Name is not ("compact" or "review")).Select(s => new AgentCommand(s.Name, s.Description))];
+
+    public override async Task<IReadOnlyList<AgentCommand>?> ListCommandsAsync(string folder, CancellationToken ct = default)
+    {
+        var env = await EnvironmentAsync();
+        await using var peer = await ConnectAsync(Require(env), folder, env, _ => { }, ct);
+        return CommandsFor(await ListSkillsAsync(peer, folder, ct));
+    }
+
     protected override async Task<ProviderStatus> InspectAsync(ProviderStatus status, Dictionary<string, string> env, CancellationToken ct)
     {
         await using var peer = await ConnectAsync(status.ExecutablePath!, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), env, _ => { }, ct);
@@ -81,13 +99,18 @@ public sealed class CodexDriver(AppSettings settings) : CliDriver(settings)
     }
 }
 
+sealed record CodexSkill(string Name, string Path, string? Description);
+
 sealed class CodexSession : IAgentSession
 {
     readonly JsonRpcPeer _peer;
     readonly SessionOptions _options;
     readonly Action<AgentEvent> _emit;
     readonly ConcurrentDictionary<string, (JsonNode Id, string Method)> _requests = new();
-    readonly ConcurrentDictionary<string, JsonNode> _forms = new();
+    readonly ConcurrentDictionary<string, JsonNode?> _forms = new();
+    readonly ConcurrentDictionary<string, (string Paths, string Diff)> _edits = new();
+    volatile IReadOnlyList<CodexSkill> _skills = [];
+    string _lastText = "";
     string _threadId = "";
     volatile string? _turnId;
     volatile bool _stopRequested;
@@ -127,18 +150,40 @@ sealed class CodexSession : IAgentSession
         _emit(new SessionStarted(_threadId));
         try { _emit(new ModelsUpdated(await CodexDriver.ListModelsAsync(_peer, ct))); }
         catch (AgentException) { /* The picker keeps its earlier list. */ }
+        _ = LoadSkillsAsync();
+    }
+
+    async Task LoadSkillsAsync()
+    {
+        try { _emit(new CommandsUpdated(CodexDriver.CommandsFor(_skills = await CodexDriver.ListSkillsAsync(_peer, _options.WorkingDirectory, default)))); }
+        catch (AgentException) { } // Older versions have none, or the session has ended.
     }
 
     public async Task SendAsync(Prompt prompt)
     {
+        _stopRequested = false;
+        _turnId = null;
+        _lastText = "";
+        var word = prompt.Text.Split((char[]?)null, 2)[0];
+        var rest = prompt.Text[word.Length..].Trim();
+        if (word == "/compact" && rest.Length == 0) { await _peer.RequestAsync("thread/compact/start", new JsonObject { ["threadId"] = _threadId }, TimeSpan.FromSeconds(90)); return; }
+        if (word == "/review")
+        {
+            var target = rest.Length == 0 ? new JsonObject { ["type"] = "uncommittedChanges" } : new JsonObject { ["type"] = "custom", ["instructions"] = rest };
+            await _peer.RequestAsync("review/start", new JsonObject { ["threadId"] = _threadId, ["target"] = target }, TimeSpan.FromSeconds(90));
+            return;
+        }
         var input = new JsonArray();
-        if (prompt.Text.Length > 0) input.Add(new JsonObject { ["type"] = "text", ["text"] = prompt.Text });
+        if (word.StartsWith('/') && _skills.FirstOrDefault(s => s.Name == word[1..]) is { } skill)
+        {
+            prompt = prompt with { Text = $"${skill.Name} {rest}".TrimEnd() };
+            input.Add(new JsonObject { ["type"] = "skill", ["name"] = skill.Name, ["path"] = skill.Path });
+        }
+        if (prompt.Text.Length > 0) input.Insert(0, new JsonObject { ["type"] = "text", ["text"] = prompt.Text });
         foreach (var image in prompt.ImagePaths) input.Add(new JsonObject { ["type"] = "localImage", ["path"] = image });
         var parameters = new JsonObject { ["threadId"] = _threadId, ["input"] = input };
         if (Model is { } model) parameters["model"] = model;
         if (_options.Effort is { Length: > 0 } effort) parameters["effort"] = effort;
-        _stopRequested = false;
-        _turnId = null;
         await _peer.RequestAsync("turn/start", parameters, TimeSpan.FromSeconds(90));
     }
 
@@ -213,14 +258,16 @@ sealed class CodexSession : IAgentSession
         };
         switch (item.Str("type"))
         {
-            case "agentMessage" when done: _emit(new TextCompleted(id, item.Str("text") ?? "")); break;
+            case "agentMessage" when done: _emit(new TextCompleted(id, _lastText = item.Str("text") ?? "")); break;
+            case "exitedReviewMode" when done && item.Str("review") is { Length: > 0 } review && review != _lastText: _emit(new TextCompleted($"{id}:review", review)); break;
             case "commandExecution":
                 _emit(new ToolUpdated(id, ToolKind.Execute, "Run a command", item.Str("command"), item.Str("aggregatedOutput"), Status: status));
                 break;
             case "fileChange":
                 var changes = item.Items("changes").ToList();
-                _emit(new ToolUpdated(id, ToolKind.Edit, changes.Count == 1 ? $"Edit {Path.GetFileName(changes[0].Str("path"))}" : $"Edit {changes.Count} files",
-                    string.Join('\n', changes.Select(c => c.Str("path"))), Diff: string.Join('\n', changes.Select(c => c.Str("diff"))), Status: status));
+                var (paths, diff) = (string.Join('\n', changes.Select(c => c.Str("path"))), string.Join('\n', changes.Select(c => c.Str("diff"))));
+                if (done) _edits.TryRemove(id, out _); else _edits[id] = (paths, diff); // Its approval only names the item.
+                _emit(new ToolUpdated(id, ToolKind.Edit, changes.Count == 1 ? $"Edit {Path.GetFileName(changes[0].Str("path"))}" : $"Edit {changes.Count} files", paths, Diff: diff, Status: status));
                 break;
             case "mcpToolCall":
                 _emit(new ToolUpdated(id, ToolKind.Other, $"{item.Str("server")}: {item.Str("tool")}", item["arguments"]?.ToJsonString(),
@@ -249,7 +296,9 @@ sealed class CodexSession : IAgentSession
                 break;
             case "item/fileChange/requestApproval":
                 _requests[key] = (id, method);
-                _emit(new InputRequested(new InputRequest(key, p.Str("reason") ?? "Apply file changes", p.Str("grantRoot"), null, choices, [])));
+                var edit = _edits.GetValueOrDefault(p.Str("itemId") ?? "");
+                var title = p.Str("reason") ?? (edit.Paths is { Length: > 0 } files ? $"Change {files.ReplaceLineEndings(", ")}" : "Apply file changes");
+                _emit(new InputRequested(new InputRequest(key, p.Str("grantRoot") is { } root ? $"{title}\nThis also allows later changes in {root}." : title, edit.Paths, edit.Diff is { Length: > 0 } ? edit.Diff : null, choices, [])));
                 break;
             case "item/tool/requestUserInput" or "tool/requestUserInput":
                 _requests[key] = (id, method);
@@ -259,15 +308,15 @@ sealed class CodexSession : IAgentSession
                 break;
             case "mcpServer/elicitation/request":
                 var server = p.Str("serverName") ?? "An MCP server";
-                if (McpForm.Questions(p["requestedSchema"]) is not { } questions)
+                if (McpForm.Request(key, server, p.Str("message"), p["requestedSchema"], p.Str("url")) is not { } asked)
                 {
-                    _ = _peer.ReplyAsync(id, new JsonObject { ["action"] = "decline", ["content"] = null });
-                    _emit(new Notice($"{server} asked for something Switchyard cannot show, so it was declined. {p.Str("message")} {p.Str("url")}".TrimEnd()));
+                    _ = _peer.ReplyAsync(id, McpForm.Reply(null, new InputAnswer()));
+                    _emit(McpForm.Declined(server, p.Str("message"), p.Str("url")));
                     break;
                 }
                 _requests[key] = (id, method);
-                _forms[key] = p["requestedSchema"]!.DeepClone();
-                _emit(new InputRequested(new InputRequest(key, $"{server}: {p.Str("message") ?? "needs some details"}", null, null, [], questions)));
+                _forms[key] = p["requestedSchema"]?.DeepClone();
+                _emit(new InputRequested(asked));
                 break;
             default:
                 _ = _peer.ReplyErrorAsync(id, -32601, $"Switchyard does not support {method}.");
@@ -279,9 +328,7 @@ sealed class CodexSession : IAgentSession
     {
         if (!_requests.TryRemove(requestId, out var request)) return Task.CompletedTask;
         if (_forms.TryRemove(requestId, out var form))
-            return _peer.ReplyAsync(request.Id, answer.Answers is { } filled
-                ? new JsonObject { ["action"] = "accept", ["content"] = McpForm.Content(form, filled) }
-                : new JsonObject { ["action"] = "decline", ["content"] = null });
+            return _peer.ReplyAsync(request.Id, McpForm.Reply(form, answer));
         if (request.Method.EndsWith("requestUserInput", StringComparison.Ordinal))
             return _peer.ReplyAsync(request.Id, new JsonObject
             {

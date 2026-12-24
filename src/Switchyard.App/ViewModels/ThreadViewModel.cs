@@ -49,7 +49,7 @@ public sealed partial class OptionViewModel(QuestionOption option) : ObservableO
 public sealed partial class RequestViewModel(ThreadController controller, InputRequest request) : ObservableObject
 {
     public InputRequest Request { get; } = request;
-    public string Heading => Request.Questions.Count > 0 ? Request.Title : "Needs your approval";
+    public string Heading => Request.Questions.Count > 0 ? Request.Title : Request.Url is not null ? "Asks you to open a page" : "Needs your approval";
     public bool IsPlan => Request.IsPlan;
     public bool ShowCode => Request.Diff is null && Request.Detail is not null && !IsPlan;
     public IReadOnlyList<ChoiceViewModel> Choices { get; } = request.Choices.Select(c => new ChoiceViewModel(c)).ToList();
@@ -59,7 +59,7 @@ public sealed partial class RequestViewModel(ThreadController controller, InputR
 
     /// <summary>Goes along with an approval or a denial.</summary>
     [ObservableProperty] public partial string Note { get; set; } = "";
-    public bool HasChoices => Choices.Count > 0;
+    public bool TakesNote => Choices.Count > 0 && Request.Url is null;
 
     /// <summary>The note, once: it is either sent or kept, never both.</summary>
     public string? TakeNote()
@@ -69,7 +69,14 @@ public sealed partial class RequestViewModel(ThreadController controller, InputR
         return note.Length > 0 ? note : null;
     }
 
-    [RelayCommand] Task Choose(ChoiceViewModel choice) => controller.AnswerAsync(Request.Id, new InputAnswer(choice.Choice.Id, Note: TakeNote()));
+    public Action<string> OpenPage { get; set; } = Platform.OpenLink;
+
+    [RelayCommand]
+    Task Choose(ChoiceViewModel choice)
+    {
+        if (Request.Url is { } url && choice.IsPrimary) OpenPage(url);
+        return controller.AnswerAsync(Request.Id, new InputAnswer(choice.Choice.Id, Note: TakeNote()));
+    }
 
     [RelayCommand]
     async Task Submit()
@@ -413,11 +420,22 @@ public sealed partial class ThreadViewModel : ObservableObject
     CompletionToken? _token;
     (string Folder, DateTimeOffset At, IReadOnlyList<string> Files) _files = ("", default, []);
 
-    public async Task SuggestAsync(string text, int caret)
+    public async Task SuggestAsync(string text, int caret, bool loadCommands = true)
     {
+        async Task LoadCommandsAsync()
+        {
+            if (await _workspace.LoadCommandsAsync(Controller.Record.ProviderId, Controller.Record.ProjectId, Controller.WorkingDirectory) && _token is { IsCommand: true } now && Draft.StartsWith('/'))
+                await SuggestAsync(Draft, now.Start + 1 + now.Query.Length, loadCommands: false);
+        }
+
         var token = _token = Completion.At(text, caret);
         IReadOnlyList<Suggestion> found = [];
-        if (token is { IsCommand: true }) found = Completion.Commands(_workspace.GetCommands(Controller.Record.ProviderId, Controller.Record.ProjectId), token.Query);
+        var (provider, project) = (Controller.Record.ProviderId, Controller.Record.ProjectId);
+        if (token is { IsCommand: true })
+        {
+            found = Completion.Commands(_workspace.GetCommands(provider, project), token.Query);
+            if (loadCommands) _ = LoadCommandsAsync(); // Before the first message, the agent has not said yet what it knows.
+        }
         else if (token is not null)
         {
             try

@@ -45,6 +45,40 @@ public class ComposerHelpTests
         Assert.Empty(view.Suggestions);
     }
 
+    [Theory]
+    [InlineData("claude", "/compact")]
+    [InlineData("codex", "/compact /review /tidy")]
+    public async Task Commands_are_known_before_the_first_message(string provider, string expected)
+    {
+        await using var host = new TestHost();
+        var view = new ThreadViewModel(host.Workspace, host.Thread(provider)) { Draft = "/" };
+        await view.SuggestAsync("/", 1);
+        await WaitAsync(() => view.Suggestions.Count > 0);
+        Assert.Equal(expected, string.Join(' ', view.Suggestions.Select(s => s.Text)));
+        Assert.Empty(view.Controller.Snapshot().Entries);
+    }
+
+    [Fact]
+    public async Task Codex_commands_become_its_own_requests()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("codex");
+        async Task<string> Ask(string text)
+        {
+            var before = thread.Snapshot().Entries.Count;
+            thread.Send(new Prompt(text, []));
+            await WaitAsync(() => !thread.IsBusy);
+            return string.Join('|', thread.Snapshot().Entries.Skip(before + 1).Select(e => e.Text));
+        }
+        await Ask("hello");
+        await WaitAsync(() => host.Workspace.GetCommands("codex", host.Project.Id).Count == 3);
+        Assert.Contains("compacted", await Ask("/compact"));
+        Assert.Contains("uncommittedChanges", await Ask("/review"));
+        Assert.Contains("only the tests", await Ask("/review only the tests"));
+        Assert.Equal("""{"type":"text","text":"$tidy the docs"} {"type":"skill","name":"tidy","path":"/skills/tidy/SKILL.md"}""", await Ask("/tidy the docs"));
+        Assert.Equal("echo: /unknown thing", await Ask("/unknown thing"));
+    }
+
     [Fact]
     public async Task Files_leave_out_ignored_ones_and_fit_into_the_text()
     {

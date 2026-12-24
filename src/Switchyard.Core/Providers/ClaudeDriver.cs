@@ -66,6 +66,13 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
         }
     }
 
+    public override async Task<IReadOnlyList<AgentCommand>?> ListCommandsAsync(string folder, CancellationToken ct = default)
+    {
+        IReadOnlyList<AgentCommand>? found = null;
+        await using var session = await OpenAsync(new SessionOptions(folder, null, null, PermissionMode.Ask, null), e => { if (e is CommandsUpdated c) found = c.Commands; }, ct);
+        return found;
+    }
+
     internal static string ModeName(PermissionMode mode) => mode switch
     {
         PermissionMode.AutoEdit => "acceptEdits",
@@ -84,6 +91,7 @@ sealed class ClaudeSession : IAgentSession
     readonly Action<AgentEvent> _emit;
     readonly ConcurrentDictionary<string, TaskCompletionSource<JsonNode?>> _controls = new();
     readonly ConcurrentDictionary<string, JsonObject> _permissions = new();
+    readonly ConcurrentDictionary<string, JsonNode?> _forms = new();
     readonly HashSet<string> _streamed = [];
     readonly Dictionary<long, string> _blocks = [];
     readonly Dictionary<string, (string Name, JsonObject Input)> _hidden = [];
@@ -171,6 +179,7 @@ sealed class ClaudeSession : IAgentSession
 
     public async Task AnswerAsync(string requestId, InputAnswer answer)
     {
+        if (_forms.TryRemove(requestId, out var form)) { await RespondAsync(requestId, McpForm.Reply(form, answer)); return; }
         if (!_permissions.TryRemove(requestId, out var request)) return;
         JsonObject decision;
         if (answer.ChoiceId is "allow" or "always" || answer.Answers is not null)
@@ -196,13 +205,15 @@ sealed class ClaudeSession : IAgentSession
         }
         else decision = new JsonObject { ["behavior"] = "deny", ["message"] = answer.Note is { } note ? $"The user declined this action and said:\n{note}" : "The user declined this action." };
 
-        await _process.SendAsync(new JsonObject
-        {
-            ["type"] = "control_response",
-            ["response"] = new JsonObject { ["subtype"] = "success", ["request_id"] = requestId, ["response"] = decision },
-        });
+        await RespondAsync(requestId, decision);
         if (request.Str("tool_name") == "ExitPlanMode" && decision.Str("behavior") == "allow") _emit(new ModeChanged(PermissionMode.Ask));
     }
+
+    Task RespondAsync(string requestId, JsonObject response) => _process.SendAsync(new JsonObject
+    {
+        ["type"] = "control_response",
+        ["response"] = new JsonObject { ["subtype"] = "success", ["request_id"] = requestId, ["response"] = response },
+    });
 
     void Receive(JsonObject message)
     {
@@ -211,7 +222,7 @@ sealed class ClaudeSession : IAgentSession
             case "control_response": OnControlResponse(message.Obj("response")); break;
             case "control_request": OnControlRequest(message.Str("request_id")!, message.Obj("request") ?? []); break;
             case "control_cancel_request":
-                if (message.Str("request_id") is { } cancelled && _permissions.TryRemove(cancelled, out _)) _emit(new InputWithdrawn(cancelled));
+                if (message.Str("request_id") is { } cancelled && (_permissions.TryRemove(cancelled, out _) || _forms.TryRemove(cancelled, out _))) _emit(new InputWithdrawn(cancelled));
                 break;
             case "system": OnSystem(message); break;
             case "stream_event" when message.Str("parent_tool_use_id") is null: OnStream(message.Obj("event") ?? []); break;
@@ -231,6 +242,19 @@ sealed class ClaudeSession : IAgentSession
 
     void OnControlRequest(string id, JsonObject request)
     {
+        if (request.Str("subtype") == "elicitation") // An MCP server needs something from the user.
+        {
+            var (server, message, url) = (request.Str("mcp_server_name") ?? "An MCP server", request.Str("message"), request.Str("url"));
+            if (McpForm.Request(id, server, message, request["requested_schema"], url) is not { } asked)
+            {
+                _ = RespondAsync(id, McpForm.Reply(null, new InputAnswer()));
+                _emit(McpForm.Declined(server, message, url));
+                return;
+            }
+            _forms[id] = request["requested_schema"]?.DeepClone();
+            _emit(new InputRequested(asked));
+            return;
+        }
         if (request.Str("subtype") != "can_use_tool")
         {
             _ = _process.SendAsync(new JsonObject

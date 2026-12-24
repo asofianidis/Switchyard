@@ -108,9 +108,66 @@ public class ComposerTests
         Assert.EndsWith("""{"action":"decline","content":null}""", Said(view.Controller));
 
         view.Controller.Send(new Prompt("link", []));
-        await WaitAsync(() => !view.Controller.IsBusy);
-        Assert.Contains(view.Controller.Snapshot().Entries, e => e.Kind == EntryKind.Notice && e.Text.Contains("https://example.com/x"));
+        await AllowPageAsync(view);
+        Assert.EndsWith("accept", Said(view.Controller));
     }
+
+    static async Task AllowPageAsync(ThreadViewModel view)
+    {
+        string? opened = null;
+        var page = await AskedAsync(view);
+        page.OpenPage = address => opened = address;
+        Assert.Equal("https://example.com/x", page.Request.Detail); // The whole address, before anything opens.
+        Assert.False(page.TakesNote);
+        await page.ChooseCommand.ExecuteAsync(page.Choices.Single(c => c.IsPrimary));
+        await WaitAsync(() => !view.Controller.IsBusy);
+        Assert.Equal("https://example.com/x", opened);
+    }
+
+    [Fact]
+    public async Task Claude_relays_forms_and_pages_too()
+    {
+        await using var host = new TestHost();
+        var view = new ThreadViewModel(host.Workspace, host.Thread("claude"));
+        view.Controller.Send(new Prompt("form", []));
+        var request = await AskedAsync(view);
+        Assert.Equal("tracker: Details", request.Heading);
+        request.Questions[0].Other = "3";
+        await request.SubmitCommand.ExecuteAsync(null);
+        await WaitAsync(() => !view.Controller.IsBusy);
+        Assert.Equal("""{"action":"accept","content":{"count":3}}""", Said(view.Controller));
+
+        view.Controller.Send(new Prompt("link", []));
+        await AllowPageAsync(view);
+        Assert.EndsWith("""{"action":"accept","content":null}""", Said(view.Controller));
+
+        view.Controller.Send(new Prompt("bad link", [])); // Never opened, and not offered either.
+        await WaitAsync(() => !view.Controller.IsBusy);
+        Assert.EndsWith("""{"action":"decline","content":null}""", Said(view.Controller));
+        Assert.Contains(view.Controller.Snapshot().Entries, e => e.Kind == EntryKind.Notice && e.Text.Contains("file:///etc/hosts"));
+    }
+
+    [Fact]
+    public async Task Codex_shows_what_it_wants_to_change()
+    {
+        await using var host = new TestHost();
+        var view = new ThreadViewModel(host.Workspace, host.Thread("codex"));
+        view.Controller.Send(new Prompt("patch", []));
+        var request = await AskedAsync(view);
+        Assert.Equal("Change a.txt", request.Request.Title);
+        Assert.Contains("+two", request.Request.Diff);
+        await request.ChooseCommand.ExecuteAsync(request.Choices[0]);
+        await WaitAsync(() => !view.Controller.IsBusy);
+        Assert.Equal("accept", Said(view.Controller));
+    }
+
+    [Theory]
+    [InlineData("plain", "plain")]
+    [InlineData("\u001b[1;32mok\u001b[0m done", "ok done")]
+    [InlineData("\u001b]0;title\u0007a\u001b]8;;https://x.y\u001b\\link\u001b]8;;\u001b\\", "alink")]
+    [InlineData("10%\r50%\r100%\nnext\r\nlast\r", "100%\nnext\nlast")]
+    [InlineData("cut off \u001b[3", "cut off ")]
+    public void Terminal_codes_are_taken_out(string raw, string expected) => Assert.Equal(expected, Ansi.Plain(raw));
 
     [Fact]
     public void Commands_split_like_a_shell_and_join_back()

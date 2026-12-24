@@ -56,6 +56,9 @@ public sealed record InputRequest(string Id, string Title, string? Detail, strin
 {
     /// <summary>Detail is a plan to approve. It stays in the transcript after the answer.</summary>
     public bool IsPlan { get; init; }
+
+    /// <summary>A web page to open when the user allows it.</summary>
+    public string? Url { get; init; }
 }
 
 /// <summary>
@@ -104,6 +107,9 @@ public interface IAgentDriver
     Task<ProviderStatus> ProbeAsync(CancellationToken ct = default);
 
     Task<IAgentSession> OpenAsync(SessionOptions options, Action<AgentEvent> emit, CancellationToken ct = default);
+
+    /// <summary>The slash commands in a folder, without sending anything. Null when only a conversation can tell.</summary>
+    Task<IReadOnlyList<AgentCommand>?> ListCommandsAsync(string folder, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<AgentCommand>?>(null);
 }
 
 public class AgentException(string message) : Exception(message);

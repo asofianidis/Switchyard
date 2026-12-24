@@ -465,7 +465,7 @@ public sealed class ThreadController : IAsyncDisposable
             var allowed = answer.ChoiceId is not null && request.Choices.FirstOrDefault(c => c.Id == answer.ChoiceId)?.Kind is ChoiceKind.Allow or ChoiceKind.AllowAlways;
             KeepPlan(request, allowed);
             session = _session;
-            if (_requests.Count == 0 && _busy) Status = ThreadStatus.Running;
+            if (_requests.Count == 0) Status = _busy ? ThreadStatus.Running : ThreadStatus.Idle; // A server can ask between turns too.
             if (answer.Note is { } note)
             {
                 if (!allowed && session?.DenialTakesNote == true) Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.User, Text = note });
@@ -537,7 +537,7 @@ public sealed class ThreadController : IAsyncDisposable
                     if (_requests.Find(r => r.Id == w.RequestId) is not { } withdrawn) break;
                     _requests.Remove(withdrawn);
                     KeepPlan(withdrawn, false);
-                    if (_requests.Count == 0 && _busy) Status = ThreadStatus.Running;
+                    if (_requests.Count == 0) Status = _busy ? ThreadStatus.Running : ThreadStatus.Idle; // A server can ask between turns too.
                     break;
                 case UsageUpdated u: Record.Usage = u.Usage with { ContextWindow = u.Usage.ContextWindow ?? Record.Usage?.ContextWindow, CostUsd = u.Usage.CostUsd ?? Record.Usage?.CostUsd }; break;
                 case LimitsUpdated l: _workspace.ReportLimits(Record.ProviderId, l.Windows); break;
@@ -553,6 +553,7 @@ public sealed class ThreadController : IAsyncDisposable
                 case SessionExited exit:
                     _session = null;
                     _opened = null;
+                    if (!_busy && _requests.Count > 0) { _requests.Clear(); Status = ThreadStatus.Idle; } // Nobody is left to answer.
                     if (_busy) ended = new TurnCompleted(_stopping ? TurnOutcome.Interrupted : TurnOutcome.Failed, exit.Error);
                     break;
             }
