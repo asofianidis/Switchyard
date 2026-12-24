@@ -128,8 +128,14 @@ public sealed partial class ThreadViewModel : ObservableObject
     {
         _loading = true;
         var record = Controller.Record;
-        Providers = _workspace.Catalog.Drivers.Where(d => _workspace.Settings.For(d.Info.Id).Enabled || d.Info.Id == record.ProviderId)
-            .Select(d => new ProviderChoice(d.Info.Id, d.Info.Name, d.Info.Color)).ToList();
+        var available = _workspace.AvailableProviders();
+        if (Controller.Record.Entries.Count == 0 && !Controller.IsBusy && available.Count > 0 && available.All(i => i.Id != record.ProviderId))
+        {
+            record.ProviderId = available[0].Id; // Nothing was sent yet, so move to a provider that works.
+            record.Model = record.Effort = null;
+        }
+        Providers = _workspace.Catalog.Drivers.Select(d => d.Info).Where(i => available.Contains(i) || i.Id == record.ProviderId)
+            .Select(i => new ProviderChoice(i.Id, i.Name, i.Color)).ToList();
         Provider = Providers.FirstOrDefault(p => p.Id == record.ProviderId);
         Mode = Modes.First(m => m.Mode == record.Mode);
         UseWorktree = record.UseWorktree;
