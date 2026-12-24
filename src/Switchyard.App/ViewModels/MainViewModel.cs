@@ -87,6 +87,15 @@ public sealed partial class ProviderViewModel(Workspace workspace, IAgentDriver 
     [RelayCommand] void OpenDocs() => Platform.OpenLink(Info.DocsUrl);
 }
 
+/// <summary>An agent with one of its models, to pick when a task goes to several.</summary>
+public sealed partial class AgentOption(ProviderChoice provider, ModelOption model) : ObservableObject
+{
+    public ProviderChoice Provider { get; } = provider;
+    public ModelOption Model { get; } = model;
+    public string Name => Model.Id == "default" ? Provider.Name : $"{Provider.Name}, {Model.Name}";
+    [ObservableProperty] public partial bool Chosen { get; set; }
+}
+
 /// <summary>One of the threads shown side by side.</summary>
 public sealed partial class PaneViewModel(MainViewModel main) : ObservableObject
 {
@@ -326,7 +335,7 @@ public sealed partial class MainViewModel : ObservableObject
         var pane = new PaneViewModel(this);
         Panes.Insert(Panes.IndexOf(ActivePane) + 1, pane);
         Put(thread, pane);
-        Dispatcher.UIThread.Post(pane.Focus, DispatcherPriority.Background); // Once it is on screen.
+        Dispatcher.UIThread.Post(() => { if (pane == ActivePane) pane.Focus(); }, DispatcherPriority.Background); // Once it is on screen.
     }
 
     /// <summary>Opens a new thread of the same project beside the active one.</summary>
@@ -497,6 +506,54 @@ public sealed partial class MainViewModel : ObservableObject
         if (ShowSettings) { LoadWorktrees(); _ = LoadEditorsAsync(); }
         Archived.Clear();
         foreach (var thread in Workspace.Threads.Where(t => t.Record.Archived).OrderByDescending(t => t.Record.UpdatedAt)) Archived.Add(new ThreadViewModel(Workspace, thread));
+    }
+
+    /// <summary>Goes on from an earlier message in a new thread, and leaves this one as it is.</summary>
+    public void Fork(ThreadViewModel thread, ThreadEntry message)
+    {
+        if (Projects.FirstOrDefault(p => p.Threads.Contains(thread)) is { } project) Open(project, Workspace.Fork(thread.Controller, message));
+    }
+
+    // One task for several agents.
+    [ObservableProperty] public partial IReadOnlyList<AgentOption> AgentOptions { get; set; } = [];
+
+    [RelayCommand]
+    void LoadAgentOptions(ThreadViewModel thread)
+    {
+        AgentOptions = [.. thread.Providers.SelectMany(p => Workspace.GetModels(p.Id).Select(m => new AgentOption(p, m)))];
+        if (AgentOptions.FirstOrDefault(o => o.Provider == thread.Provider && o.Model.Id == thread.Model?.Id) is { } current) current.Chosen = true;
+    }
+
+    [RelayCommand]
+    void SendToSeveral(ThreadViewModel thread)
+    {
+        var chosen = AgentOptions.Where(o => o.Chosen).ToList();
+        if (Projects.FirstOrDefault(p => p.Threads.Contains(thread)) is not { } project || !thread.IsEmpty) return;
+        if (!thread.SendCommand.CanExecute(null)) { Report("Write the task first."); return; }
+        if (chosen.Count is < 2 or > MostPanes) { Report($"Choose two to {MostPanes} agents."); return; }
+        if (!GitService.LooksLikeRepository(project.Project.Path)) { Report("This needs a project that uses git, so that each agent can work in its own copy."); return; }
+
+        var (text, images, from) = (thread.Draft, thread.Attachments.Select(a => a.Path).ToList(), thread.Controller.Record);
+        var threads = new List<ThreadViewModel> { thread };
+        foreach (var _ in chosen.Skip(1))
+        {
+            var controller = Workspace.CreateThread(from.ProjectId, from.ProviderId, null, null, from.Mode, true);
+            controller.Record.WorktreeBase = from.WorktreeBase;
+            var view = Add(project, controller);
+            view.Draft = text;
+            foreach (var image in Workspace.CopyImages(images, controller.Record.Id)) view.Attach(image);
+            threads.Add(view);
+        }
+        if (from.WorktreePath is null) from.UseWorktree = thread.UseWorktree = true;
+        foreach (var (view, option) in threads.Zip(chosen))
+        {
+            view.Provider = view.Providers.FirstOrDefault(p => p.Id == option.Provider.Id);
+            view.Model = view.Models.FirstOrDefault(m => m.Id == option.Model.Id);
+            view.Controller.Rename($"{option.Name}: {ThreadController.TitleFrom(text)}");
+            view.SendCommand.Execute(null);
+            if (!view.IsShown && Panes.Count < MostPanes) OpenBeside(view); // The others are in the sidebar.
+        }
+        Select(thread);
     }
 
     [RelayCommand]

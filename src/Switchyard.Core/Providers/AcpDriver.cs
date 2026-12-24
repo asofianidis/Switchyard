@@ -298,6 +298,8 @@ sealed partial class AcpSession : IAgentSession
         var kind = update.Str("sessionUpdate");
         if (kind == "current_mode_update") OnAgentMode(update.Str("currentModeId"));
         else if (kind == "config_option_update") OnAgentMode(update.Items("configOptions").FirstOrDefault(o => o.Str("category") == "mode").Str("currentValue"));
+        else if (kind == "available_commands_update")
+            _emit(new CommandsUpdated(update.Items("availableCommands").Where(c => c.Str("name") is not null).Select(c => new AgentCommand(c.Str("name")!.TrimStart('/'), c.Str("description"))).ToList()));
         if (_replaying) return;
         switch (kind)
         {

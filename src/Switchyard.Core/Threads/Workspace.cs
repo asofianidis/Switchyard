@@ -63,6 +63,46 @@ public sealed class Workspace : IAsyncDisposable
         return _threads[record.Id] = new ThreadController(this, record);
     }
 
+    /// <summary>
+    /// A new thread with the conversation as it was before one of the user's messages, and that message as its draft.
+    /// It works in the same folder, so changes on disk are not taken back.
+    /// </summary>
+    public ThreadController Fork(ThreadController source, ThreadEntry message)
+    {
+        var from = source.Record;
+        var record = new ThreadRecord
+        {
+            ProjectId = from.ProjectId, ProviderId = from.ProviderId, Model = from.Model, Effort = from.Effort, Mode = from.Mode,
+            UseWorktree = from.UseWorktree, WorktreePath = from.WorktreePath, WorktreeBase = from.WorktreeBase, Title = $"{from.Title} (fork)",
+        };
+        record.Entries = [.. source.Snapshot().Entries.TakeWhile(e => e != message).Select(e => new ThreadEntry
+        {
+            Id = Guid.NewGuid().ToString("n"), Kind = e.Kind, Text = e.Text, Tool = e.Tool, Plan = e.Plan, At = e.At, Images = e.Images is null ? null : CopyImages(e.Images, record.Id),
+        })];
+        (record.Draft, record.DraftImages) = (message.Text, [.. CopyImages(message.Images ?? [], record.Id)]);
+        return _threads[record.Id] = new ThreadController(this, record);
+    }
+
+    /// <summary>Pasted images are deleted with their thread, so another thread needs copies.</summary>
+    public IReadOnlyList<string> CopyImages(IEnumerable<string> paths, string threadId) => [.. paths.Select(path =>
+    {
+        if (!path.StartsWith(Store.Home + Path.DirectorySeparatorChar, StringComparison.Ordinal) || !File.Exists(path)) return path;
+        var copy = Store.NewImagePath(threadId);
+        File.Copy(path, copy);
+        return copy;
+    })];
+
+    public IReadOnlyList<AgentCommand> GetCommands(string providerId, string projectId)
+    {
+        lock (Settings.Gate)
+            return Settings.CommandCache.GetValueOrDefault($"{providerId}/{projectId}") ?? Settings.CommandCache.FirstOrDefault(c => c.Key.StartsWith(providerId + "/", StringComparison.Ordinal)).Value ?? [];
+    }
+
+    internal void ReportCommands(string providerId, string projectId, IReadOnlyList<AgentCommand> commands)
+    {
+        lock (Settings.Gate) Settings.CommandCache[$"{providerId}/{projectId}"] = [.. commands];
+    }
+
     /// <summary>Threads whose title or messages contain the text, titles first and then the latest. The snippet is null for a title.</summary>
     public IReadOnlyList<(ThreadController Thread, string? Snippet)> Search(string text, int limit = 60)
     {

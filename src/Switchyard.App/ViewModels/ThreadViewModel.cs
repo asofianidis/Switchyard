@@ -301,6 +301,7 @@ public sealed partial class ThreadViewModel : ObservableObject
         Age = AgeOf(Controller.Record.UpdatedAt);
         IsBusy = Controller.IsBusy;
         IsEmpty = entries.Count == 0;
+        CanRetry = !IsBusy && entries is [.., { Kind: EntryKind.Error }] && entries.Any(e => e.Kind == EntryKind.User);
         CanChooseWorktree = IsEmpty && Controller.Record.WorktreePath is null;
         QueueLabel = queued.Count == 0 ? null : queued.Count == 1 ? "Sends when this turn ends" : $"{queued.Count} messages send in order when this turn ends";
         if (!queued.SequenceEqual(Queue.Select(q => q.Prompt), ReferenceEqualityComparer.Instance))
@@ -385,6 +386,54 @@ public sealed partial class ThreadViewModel : ObservableObject
         save(path);
         Attach(path);
     }
+
+    // Slash commands and files, offered while typing.
+    [ObservableProperty] public partial IReadOnlyList<Suggestion> Suggestions { get; set; } = [];
+    [ObservableProperty] public partial int SuggestionIndex { get; set; }
+    CompletionToken? _token;
+    (string Folder, DateTimeOffset At, IReadOnlyList<string> Files) _files = ("", default, []);
+
+    public async Task SuggestAsync(string text, int caret)
+    {
+        var token = _token = Completion.At(text, caret);
+        IReadOnlyList<Suggestion> found = [];
+        if (token is { IsCommand: true }) found = Completion.Commands(_workspace.GetCommands(Controller.Record.ProviderId, Controller.Record.ProjectId), token.Query);
+        else if (token is not null)
+        {
+            try
+            {
+                var folder = Controller.WorkingDirectory;
+                if (_files.Folder != folder || DateTimeOffset.Now - _files.At > TimeSpan.FromSeconds(10)) _files = (folder, DateTimeOffset.Now, await _workspace.Git.GetFilesAsync(folder));
+                found = Completion.Files(_files.Files, token.Query);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or FileNotFoundException or TimeoutException) { } // Only a convenience.
+            if (token != _token) return; // Typed on while the files were being listed.
+        }
+        // Nothing is left to complete.
+        if (found is [var only] && token is not null && only.Text[1..] == token.Query) found = [];
+        SuggestionIndex = -1; // The list drops its selection with the old items, so 0 has to be a change.
+        Suggestions = found;
+        SuggestionIndex = found.Count > 0 ? 0 : -1;
+    }
+
+    public void ClearSuggestions() { _token = null; Suggestions = []; }
+
+    /// <summary>Puts a suggestion in place of what was typed. Returns where the caret goes.</summary>
+    public int Accept(Suggestion suggestion)
+    {
+        if (_token is not { } token || token.Start + 1 + token.Query.Length > Draft.Length) return Draft.Length;
+        var rest = Draft[(token.Start + 1 + token.Query.Length)..];
+        var text = suggestion.Text + (rest.StartsWith(' ') ? "" : " ");
+        ClearSuggestions();
+        Draft = Draft[..token.Start] + text + rest;
+        return token.Start + suggestion.Text.Length + 1;
+    }
+
+    [ObservableProperty] public partial bool CanRetry { get; set; }
+    [RelayCommand] void Retry() => Controller.Retry();
+
+    /// <summary>Copies an earlier message into the message box, below what is already there.</summary>
+    public void UseAgain(ThreadEntry message) => AddToDraft(new Prompt(message.Text, _workspace.CopyImages(message.Images ?? [], Controller.Record.Id)));
 
     [RelayCommand(CanExecute = nameof(CanSend))]
     void Send()

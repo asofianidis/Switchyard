@@ -98,7 +98,7 @@ while (Console.In.ReadLine() is { } line)
         case "initialize":
             Reply(new JsonObject { ["protocolVersion"] = 1, ["agentCapabilities"] = new JsonObject { ["loadSession"] = true }, ["authMethods"] = new JsonArray() });
             break;
-        case "session/new": Reply(new JsonObject { ["sessionId"] = "s1", ["modes"] = Modes(), ["models"] = new JsonObject { ["currentModelId"] = "a", ["availableModels"] = new JsonArray(new JsonObject { ["modelId"] = "a", ["name"] = "Model A" }) } }); break;
+        case "session/new": Update(new JsonObject { ["sessionUpdate"] = "available_commands_update", ["availableCommands"] = new JsonArray(new JsonObject { ["name"] = "review", ["description"] = "Reviews" }) }); Reply(new JsonObject { ["sessionId"] = "s1", ["modes"] = Modes(), ["models"] = new JsonObject { ["currentModelId"] = "a", ["availableModels"] = new JsonArray(new JsonObject { ["modelId"] = "a", ["name"] = "Model A" }) } }); break;
         case "session/load":
             if (Environment.GetEnvironmentVariable("FAKE_NO_RESUME") == "1") { Fail(-32002, "unknown session"); break; }
             Say("REPLAYED"); Reply(new JsonObject { ["modes"] = Modes() }); break;

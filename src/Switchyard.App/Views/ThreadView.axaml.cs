@@ -9,6 +9,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Switchyard.App.ViewModels;
+using Switchyard.Core;
 
 namespace Switchyard.App.Views;
 
@@ -21,6 +22,7 @@ public sealed partial class ThreadView : UserControl
     {
         InitializeComponent();
         Input.AddHandler(KeyDownEvent, Input_KeyDown, RoutingStrategies.Tunnel);
+        Input.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty || e.Property == TextBox.CaretIndexProperty) Suggest(); };
         Composer.AddHandler(DragDrop.DropEvent, Composer_Drop);
         Input.PastingFromClipboard += Input_Pasting;
         // Renaming can start here or from the sidebar's menu, which gives focus back as it closes.
@@ -118,8 +120,49 @@ public sealed partial class ThreadView : UserControl
         else thread.FindOlderCommand.Execute(null);
     }
 
+    void Suggest()
+    {
+        if (Input.IsKeyboardFocusWithin && Model?.Selected is { } thread) _ = thread.SuggestAsync(Input.Text ?? "", Input.CaretIndex);
+    }
+
+    void Accept(Suggestion suggestion)
+    {
+        if (Model?.Selected is not { } thread) return;
+        var caret = thread.Accept(suggestion);
+        Input.CaretIndex = caret;
+        Input.Focus();
+    }
+
+    void Suggestion_Tapped(object? sender, TappedEventArgs e) { if ((sender as Control)?.DataContext is Suggestion suggestion) Accept(suggestion); }
+
+    /// <summary>True when the key was for the list of suggestions.</summary>
+    bool SuggestionKey(KeyEventArgs e)
+    {
+        if (e.KeyModifiers != KeyModifiers.None || Model?.Selected is not { Suggestions.Count: > 0 and var count } thread) return false;
+        switch (e.Key)
+        {
+            case Key.Down: thread.SuggestionIndex = (thread.SuggestionIndex + 1) % count; break;
+            case Key.Up: thread.SuggestionIndex = (thread.SuggestionIndex - 1 + count) % count; break;
+            case Key.Escape: thread.ClearSuggestions(); break;
+            case Key.Enter or Key.Tab: Accept(thread.Suggestions[Math.Clamp(thread.SuggestionIndex, 0, count - 1)]); break;
+            default: return false;
+        }
+        return true;
+    }
+
+    void UseAgain_Click(object? sender, RoutedEventArgs e)
+    {
+        if ((sender as Control)?.DataContext is not UserEntry message || Model?.Selected is not { } thread) return;
+        thread.UseAgain(message.Entry);
+        Input.Focus();
+        Input.CaretIndex = Input.Text?.Length ?? 0;
+    }
+
+    void Fork_Click(object? sender, RoutedEventArgs e) { if ((sender as Control)?.DataContext is UserEntry message && Model is { Selected: { } thread } pane) pane.Main.Fork(thread, message.Entry); }
+
     void Input_KeyDown(object? sender, KeyEventArgs e)
     {
+        if (SuggestionKey(e)) { e.Handled = true; return; }
         if (e.Key != Key.Enter || e.KeyModifiers.HasFlag(KeyModifiers.Shift)) return;
         if (Model?.Main.SendWithModifier == true && !e.KeyModifiers.HasFlag(OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)) return;
         e.Handled = true;
@@ -143,7 +186,14 @@ public sealed partial class ThreadView : UserControl
         e.Handled = true;
         Input.Focus();
     }
-    void Branch_Click(object? sender, RoutedEventArgs e) => (sender as Control)?.FindAncestorOfType<FlyoutPresenter>()?.FindLogicalPopup()?.Close();
+
+    void CloseFlyout_Click(object? sender, RoutedEventArgs e)
+    {
+        // A button's command runs after its click, and has lost its parameter if the flyout is gone by then.
+        var popup = (sender as Control)?.FindAncestorOfType<FlyoutPresenter>()?.FindLogicalPopup();
+        Dispatcher.UIThread.Post(() => popup?.Close());
+    }
+
     void AddProject_Click(object? sender, RoutedEventArgs e) => (TopLevel.GetTopLevel(this) as MainWindow)?.AddProject_Click(sender, e);
 
     async void Attach_Click(object? sender, RoutedEventArgs e)

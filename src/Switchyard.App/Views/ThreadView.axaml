@@ -3,12 +3,15 @@
              x:Class="Switchyard.App.Views.ThreadView" x:DataType="vm:PaneViewModel" x:Name="Root">
   <UserControl.Styles>
     <Style Selector="ContentPresenter.found"><Setter Property="Background" Value="{DynamicResource CautionWash}" /><Setter Property="CornerRadius" Value="8" /></Style>
+    <Style Selector="StackPanel.message StackPanel.actions"><Setter Property="Opacity" Value="0" /></Style>
+    <Style Selector="StackPanel.message:pointerover StackPanel.actions, StackPanel.message:focus-within StackPanel.actions"><Setter Property="Opacity" Value="1" /></Style>
     <Style Selector="TextBlock.branch"><Setter Property="MaxWidth" Value="240" /></Style>
     <Style Selector="TextBlock.branch.split"><Setter Property="MaxWidth" Value="110" /></Style>
   </UserControl.Styles>
   <UserControl.DataTemplates>
     <DataTemplate DataType="vm:UserEntry">
-      <Border Background="{DynamicResource Raised}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12,12,3,12" Padding="14,10" HorizontalAlignment="Right" MaxWidth="600" Margin="60,14,0,6">
+     <StackPanel Classes="message" Background="Transparent" Margin="60,14,0,0">
+      <Border Background="{DynamicResource Raised}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12,12,3,12" Padding="14,10" HorizontalAlignment="Right" MaxWidth="600">
         <StackPanel Spacing="8">
           <ItemsControl ItemsSource="{Binding Images}" IsVisible="{Binding Images.Count}">
             <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
@@ -26,6 +29,11 @@
           <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" LineHeight="21" IsVisible="{Binding Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
         </StackPanel>
       </Border>
+      <StackPanel Classes="actions" Orientation="Horizontal" HorizontalAlignment="Right">
+        <Button Classes="quiet small" Content="Use again" Click="UseAgain_Click" ToolTip.Tip="Copy it into the message box" />
+        <Button Classes="quiet small" Content="Fork" Click="Fork_Click" ToolTip.Tip="Change it and go on from here in a new thread. Files stay as they are now" />
+      </StackPanel>
+     </StackPanel>
     </DataTemplate>
     <DataTemplate DataType="vm:AssistantEntry">
       <c:MarkdownView Text="{Binding Text}" Margin="0,6" />
@@ -138,7 +146,7 @@
                         <ItemsControl ItemsSource="{Binding Branches}">
                           <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                              <Button Classes="row" Command="{Binding #Root.((vm:PaneViewModel)DataContext).Main.Repository.CheckoutCommand}" CommandParameter="{Binding}" Click="Branch_Click">
+                              <Button Classes="row" Command="{Binding #Root.((vm:PaneViewModel)DataContext).Main.Repository.CheckoutCommand}" CommandParameter="{Binding}" Click="CloseFlyout_Click">
                                 <TextBlock Text="{ReflectionBinding Name}" TextTrimming="CharacterEllipsis" />
                               </Button>
                             </DataTemplate>
@@ -184,6 +192,7 @@
               <TextBlock Text="{Binding Selected.Controller.WorkingDirectory, FallbackValue=''}" Classes="mono faint" TextWrapping="Wrap" />
             </StackPanel>
             <ItemsControl x:Name="Transcript" ItemsSource="{Binding Selected.Entries}" />
+            <Button Content="Try again" HorizontalAlignment="Left" Margin="0,6" Command="{Binding Selected.RetryCommand}" IsVisible="{Binding Selected.CanRetry, FallbackValue=False}" ToolTip.Tip="Send your last message again" />
             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8" IsVisible="{Binding Selected.Status, Converter={x:Static v:Is.Working}, FallbackValue=False}">
               <Ellipse Classes="lamp go pulse">
                 <Ellipse.Styles>
@@ -286,6 +295,20 @@
             </ScrollViewer>
           </StackPanel>
 
+          <Border Classes="card" Padding="4" IsVisible="{Binding Selected.Suggestions.Count, FallbackValue=False}">
+            <ListBox x:Name="SuggestionList" ItemsSource="{Binding Selected.Suggestions}" SelectedIndex="{Binding Selected.SuggestionIndex, Mode=OneWay}" Background="Transparent" Focusable="False" MaxHeight="280">
+              <ListBox.Styles><Style Selector="ListBoxItem"><Setter Property="Focusable" Value="False" /><Setter Property="Padding" Value="8,5" /><Setter Property="CornerRadius" Value="6" /></Style></ListBox.Styles>
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="core:Suggestion">
+                  <Grid ColumnDefinitions="Auto,*" Background="Transparent" Tapped="Suggestion_Tapped">
+                    <TextBlock Text="{Binding Text}" Classes="mono" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding Detail}" Classes="faint" Margin="12,0,0,0" TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center" />
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </Border>
+
           <Border x:Name="Composer" Classes="card" CornerRadius="12" DataContext="{Binding Selected}" x:DataType="vm:ThreadViewModel" DragDrop.AllowDrop="True">
             <StackPanel>
               <ItemsControl ItemsSource="{Binding Attachments}" Margin="10,8,10,0" IsVisible="{Binding Attachments.Count}">
@@ -320,6 +343,21 @@
                   </ComboBox>
                 </WrapPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Bottom">
+                  <Button Classes="quiet small" Content="Several…" IsVisible="{Binding IsEmpty}" ToolTip.Tip="Give this task to several agents and compare" Command="{Binding #Root.((vm:PaneViewModel)DataContext).Main.LoadAgentOptionsCommand}" CommandParameter="{Binding}">
+                    <Button.Flyout>
+                      <Flyout Placement="TopEdgeAlignedRight">
+                        <StackPanel Width="300" Spacing="10">
+                          <TextBlock Text="Each agent works on this task in a worktree of its own. Changes you have not committed are not included." Classes="soft" TextWrapping="Wrap" />
+                          <ScrollViewer MaxHeight="300">
+                            <ItemsControl ItemsSource="{Binding #Root.((vm:PaneViewModel)DataContext).Main.AgentOptions}">
+                              <ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:AgentOption"><CheckBox IsChecked="{Binding Chosen}" Content="{Binding Name}" /></DataTemplate></ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                          </ScrollViewer>
+                          <Button Classes="primary" Content="Send to these" Command="{Binding #Root.((vm:PaneViewModel)DataContext).Main.SendToSeveralCommand}" CommandParameter="{Binding}" Click="CloseFlyout_Click" />
+                        </StackPanel>
+                      </Flyout>
+                    </Button.Flyout>
+                  </Button>
                   <Button Classes="quiet small" Content="Image" Click="Attach_Click" ToolTip.Tip="Attach an image" />
                   <Button Content="Stop" Command="{Binding StopCommand}" IsVisible="{Binding IsBusy}" />
                   <Button Classes="primary" Content="{Binding IsBusy, Converter={x:Static v:Labels.Send}}" Command="{Binding SendCommand}" />

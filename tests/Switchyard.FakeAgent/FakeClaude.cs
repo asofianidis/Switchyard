@@ -29,7 +29,7 @@ static class FakeClaude
                     var wanted = request["mode"]?.GetValue<string>();
                     var refused = wanted == "bypassPermissions" && started != wanted;
                     if (wanted is not null && !refused) mode = wanted;
-                    Out(new JsonObject { ["type"] = "control_response", ["response"] = new JsonObject { ["subtype"] = refused ? "error" : "success", ["request_id"] = m["request_id"]!.DeepClone(), ["error"] = refused ? "refused" : null, ["response"] = new JsonObject() } });
+                    Out(new JsonObject { ["type"] = "control_response", ["response"] = new JsonObject { ["subtype"] = refused ? "error" : "success", ["request_id"] = m["request_id"]!.DeepClone(), ["error"] = refused ? "refused" : null, ["response"] = new JsonObject { ["commands"] = new JsonArray(new JsonObject { ["name"] = "compact", ["description"] = "Shortens" }) } } });
                     if (wanted is not null && !refused) Say("now " + mode);
                     if (request["subtype"]!.GetValue<string>() == "interrupt") Result();
                     break;

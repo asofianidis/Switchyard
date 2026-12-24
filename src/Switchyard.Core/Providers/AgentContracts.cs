@@ -19,6 +19,8 @@ public sealed record InputRequested(InputRequest Request) : AgentEvent;
 public sealed record InputWithdrawn(string RequestId) : AgentEvent;
 public sealed record UsageUpdated(TokenUsage Usage) : AgentEvent;
 public sealed record LimitsUpdated(IReadOnlyList<UsageWindow> Windows) : AgentEvent;
+/// <summary>The slash commands that the agent understands.</summary>
+public sealed record CommandsUpdated(IReadOnlyList<AgentCommand> Commands) : AgentEvent;
 public sealed record ModelsUpdated(IReadOnlyList<ModelOption> Models) : AgentEvent;
 /// <summary>The agent itself moved to another mode, for example after a plan was approved.</summary>
 public sealed record ModeChanged(PermissionMode Mode) : AgentEvent;
