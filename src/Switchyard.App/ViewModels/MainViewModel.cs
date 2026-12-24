@@ -87,7 +87,7 @@ public sealed partial class MainViewModel : ObservableObject
     public MainViewModel(Workspace workspace)
     {
         Workspace = workspace;
-        Repository = new RepositoryViewModel(workspace, Report);
+        Repository = new RepositoryViewModel(workspace, Report, Ask);
         Repository.StartOnPullRequest += StartOnPullRequestAsync;
         workspace.ProviderChanged += id => _dirtyProviders[id] = true;
         foreach (var project in workspace.Projects)

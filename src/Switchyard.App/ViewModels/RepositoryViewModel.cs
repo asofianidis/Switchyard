@@ -16,6 +16,12 @@ public sealed partial class FileViewModel(FileChange change) : ObservableObject
     public string Letter => Change.Kind switch { ChangeKind.Added or ChangeKind.Untracked => "A", ChangeKind.Deleted => "D", ChangeKind.Renamed => "R", ChangeKind.Conflicted => "!", _ => "M" };
 }
 
+/// <summary>What the changes list shows: uncommitted work when From is null, otherwise the difference between two commits.</summary>
+public sealed record ChangeSource(string Name, string? Detail = null, string? From = null, string? To = null)
+{
+    public static ChangeSource Uncommitted { get; } = new("Uncommitted changes");
+}
+
 public sealed record CheckViewModel(PullRequestCheck Check)
 {
     public bool Passed => Check.State == CheckState.Passed;
@@ -37,7 +43,7 @@ public sealed partial class PullRequestViewModel(PullRequest pr) : ObservableObj
     {
         null => "No checks",
         CheckState.Failed => $"{Pr.Checks.Count(c => c.State == CheckState.Failed)} of {Pr.Checks.Count} checks failed",
-        CheckState.Pending => $"{Pr.Checks.Count(c => c.State == CheckState.Pending)} checks running",
+        CheckState.Pending => Pr.Checks.Count(c => c.State == CheckState.Pending) is var n && n == 1 ? "1 check running" : $"{n} checks running",
         _ => "All checks passed",
     };
     public bool ChecksFailed => Pr.Overall == CheckState.Failed;
@@ -50,7 +56,7 @@ public sealed partial class PullRequestViewModel(PullRequest pr) : ObservableObj
 }
 
 /// <summary>Git and GitHub for the folder of the selected thread.</summary>
-public sealed partial class RepositoryViewModel(Workspace workspace, Action<string> report) : ObservableObject
+public sealed partial class RepositoryViewModel(Workspace workspace, Action<string> report, Action<string, string, Func<Task>> confirm) : ObservableObject
 {
     ThreadViewModel? _thread;
     string? _path;
@@ -85,6 +91,19 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     [ObservableProperty] public partial string NewBody { get; set; } = "";
     [ObservableProperty] public partial bool NewDraft { get; set; }
     [ObservableProperty] public partial bool ConfirmingMerge { get; set; }
+    [ObservableProperty] public partial bool MergeWhenReady { get; set; }
+    [ObservableProperty] public partial string NewComment { get; set; } = "";
+    [ObservableProperty] public partial IReadOnlyList<string> Bases { get; set; } = [];
+    [ObservableProperty] public partial string? NewBase { get; set; }
+    [ObservableProperty] public partial bool Amend { get; set; }
+    [ObservableProperty] public partial bool Diverged { get; set; }
+    [ObservableProperty] public partial IReadOnlyList<Stash> Stashes { get; set; } = [];
+    [ObservableProperty] public partial IReadOnlyList<ChangeSource> Sources { get; set; } = [ChangeSource.Uncommitted];
+    [ObservableProperty] public partial ChangeSource? Source { get; set; } = ChangeSource.Uncommitted;
+    [ObservableProperty] public partial bool ShowsUncommitted { get; set; } = true;
+    [ObservableProperty] public partial IReadOnlyList<FileViewModel> CommittedFiles { get; set; } = [];
+    [ObservableProperty] public partial FileViewModel? SelectedCommittedFile { get; set; }
+    (string?, string?, string?) _sourcesFor;
     [ObservableProperty] public partial bool Working { get; set; }
     [ObservableProperty] public partial int Tab { get; set; }
 
@@ -107,6 +126,12 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         OpenPullRequests = [];
         SelectedFile = null;
         ConfirmingMerge = false;
+        Amend = false;
+        NewComment = "";
+        NewBase = null;
+        Stashes = [];
+        _sourcesFor = default;
+        Sources = [Source = ChangeSource.Uncommitted];
         CommitMessage = thread?.CommitDraft ?? "";
         _suggested = ("", "");
         (NewTitle, NewBody, NewDraft) = thread?.PullRequestDraft ?? ("", "", false);
@@ -127,7 +152,8 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
             if (path != _path) return;
             IsRepository = true;
             Show(status);
-            if (SelectedFile is not null) await LoadDiffAsync();
+            if (ShowsUncommitted && SelectedFile is not null) await LoadDiffAsync();
+            await LoadSourcesAsync(path, status);
             if (status is { HasRemote: true, Branch: { } branch } && (forceGitHub || branch != _pullRequestBranch || DateTimeOffset.Now - _pullRequestAt > TimeSpan.FromSeconds(60)))
                 await RefreshPullRequestAsync(path, branch, status);
             else if (!status.HasRemote || status.Branch is null)
@@ -147,7 +173,8 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         BranchName = status.Branch ?? (status.Head is { } head ? $"detached at {head[..7]}" : "no commits");
         SyncLabel = (status.Ahead, status.Behind) switch { (0, 0) => null, (var a, 0) => $"↑{a}", (0, var b) => $"↓{b}", var (a, b) => $"↑{a} ↓{b}" };
         CanPush = status.HasRemote && status.Branch is not null && status.Head is not null && (status.Upstream is null || status.Ahead > 0);
-        CanPull = status.Behind > 0;
+        CanPull = status.Behind > 0 && !status.Diverged;
+        Diverged = status.Diverged;
         var byPath = Files.ToDictionary(f => f.Change.Path);
         var updated = status.Files.Select(change =>
         {
@@ -163,6 +190,60 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         }
         HasChanges = Files.Count > 0;
         ChangesLabel = Files.Count == 0 ? "Changes" : $"Changes {Files.Count}";
+    }
+
+    async Task LoadSourcesAsync(string path, RepoStatus status)
+    {
+        var stashes = await workspace.Git.GetStashesAsync(path);
+        if (path != _path) return;
+        if (!stashes.SequenceEqual(Stashes)) Stashes = stashes;
+        var key = (path, status.Head, status.DefaultBranch);
+        if (key == _sourcesFor) return;
+        var sources = new List<ChangeSource> { ChangeSource.Uncommitted };
+        if (status is { Head: { } head, DefaultBranch: { } target } && await workspace.Git.GetBranchStartAsync(path, target, status.Remote) is { } start && start != head)
+            sources.Add(new ChangeSource("All commits on this branch", $"since {target}", start, head));
+        sources.AddRange((await workspace.Git.GetHistoryAsync(path)).Select(c => new ChangeSource(c.Subject, $"{c.Id[..7]}  {c.Author}, {c.At.LocalDateTime:g}", $"{c.Id}^", c.Id)));
+        if (path != _path) return;
+        _sourcesFor = key;
+        var chosen = Source;
+        Sources = sources;
+        Source = sources.FirstOrDefault(s => s == chosen) ?? ChangeSource.Uncommitted;
+    }
+
+    partial void OnSourceChanged(ChangeSource? value)
+    {
+        if (value is null) return; // The list is being replaced.
+        ShowsUncommitted = value.From is null;
+        CommittedFiles = [];
+        SelectedCommittedFile = null;
+        _ = ShowsUncommitted ? LoadDiffAsync() : LoadCommittedAsync(value);
+    }
+
+    async Task LoadCommittedAsync(ChangeSource source)
+    {
+        Diff = null;
+        if (_path is not { } path) return;
+        try
+        {
+            var from = source.From!.EndsWith('^') ? await workspace.Git.GetParentAsync(path, source.To!) : source.From;
+            var files = await workspace.Git.GetChangesAsync(path, from, source.To!);
+            if (source == Source && path == _path) CommittedFiles = files.Select(f => new FileViewModel(f)).ToList();
+        }
+        catch (GitException e) { report(e.Message); }
+    }
+
+    partial void OnSelectedCommittedFileChanged(FileViewModel? value) { if (!ShowsUncommitted) _ = LoadCommittedDiffAsync(value); }
+
+    async Task LoadCommittedDiffAsync(FileViewModel? file)
+    {
+        if (file is null || _path is not { } path || Source is not { From: { } start, To: { } to }) { Diff = null; return; }
+        try
+        {
+            var from = start.EndsWith('^') ? await workspace.Git.GetParentAsync(path, to) : start;
+            var diff = await workspace.Git.GetDiffAsync(path, file.Change, from, to);
+            if (file == SelectedCommittedFile) Diff = diff.Length == 0 ? "No text changes to show." : diff;
+        }
+        catch (GitException e) { Diff = e.Message; }
     }
 
     async Task RefreshPullRequestAsync(string path, string branch, RepoStatus status)
@@ -181,16 +262,24 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
             GitHubProblem = null;
             if (_thread is not null) _thread.PullRequestLabel = found is null ? null : $"#{found.Number}";
             CanCreatePullRequest = found is not { IsOpen: true } && branch != status.DefaultBranch;
+            if (CanCreatePullRequest && status.Remote is { } remote)
+            {
+                var bases = (await workspace.Git.GetBranchesAsync(path)).Where(b => b.IsRemote && b.Name.StartsWith(remote + "/", StringComparison.Ordinal)).Select(b => b.Name[(remote.Length + 1)..]).Where(b => b != branch).ToList();
+                if (path != _path) return;
+                var wanted = NewBase ?? status.DefaultBranch;
+                if (!bases.SequenceEqual(Bases)) Bases = bases;
+                NewBase = bases.Contains(wanted ?? "") ? wanted : bases.FirstOrDefault();
+            }
             if (CanCreatePullRequest && NewTitle.Length == 0 && NewBody.Length == 0 && status.DefaultBranch is { } target)
             {
-                var commits = await workspace.Git.GetBranchCommitsAsync(path, target);
+                var commits = await workspace.Git.GetBranchCommitsAsync(path, target, status.Remote);
                 if (path != _path || NewTitle.Length > 0 || NewBody.Length > 0) return;
                 NewTitle = commits.Count == 1 ? commits[0] : commits.Count > 1 ? _thread?.Title ?? "" : "";
                 NewBody = commits.Count > 1 ? string.Join('\n', commits.Select(c => $"- {c}")) : "";
                 _suggested = (NewTitle, NewBody);
             }
         }
-        catch (GitHubException e)
+        catch (Exception e) when (e is GitHubException or GitException)
         {
             if (path != _path) return;
             GitHubProblem = e.Message;
@@ -203,11 +292,12 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
 
     async Task LoadDiffAsync()
     {
+        if (!ShowsUncommitted) return;
         if (SelectedFile is not { } file || _path is not { } path) { Diff = null; return; }
         try
         {
             var diff = await workspace.Git.GetDiffAsync(path, file.Change);
-            if (file == SelectedFile) Diff = diff.Length == 0 ? "No text changes to show." : diff;
+            if (file == SelectedFile && ShowsUncommitted) Diff = diff.Length == 0 ? "No text changes to show." : diff;
         }
         catch (GitException e) { Diff = e.Message; }
     }
@@ -224,10 +314,10 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
 
     async Task CommitCoreAsync(string path)
     {
-        if (string.IsNullOrWhiteSpace(CommitMessage)) throw new GitException("Write a commit message first.");
+        if (string.IsNullOrWhiteSpace(CommitMessage) && !Amend) throw new GitException("Write a commit message first.");
         var thread = _thread;
-        await workspace.Git.CommitAsync(path, Files.Where(f => f.Included).Select(f => f.Change).ToList(), CommitMessage.Trim());
-        if (thread == _thread) CommitMessage = "";
+        await workspace.Git.CommitAsync(path, Files.Where(f => f.Included).Select(f => f.Change).ToList(), CommitMessage.Trim(), Amend);
+        if (thread == _thread) (CommitMessage, Amend) = ("", false);
         else if (thread is not null) thread.CommitDraft = ""; // The user moved on while the commit ran.
     }
 
@@ -235,6 +325,18 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     [RelayCommand] Task CommitAndPush() => RunAsync(async path => { await CommitCoreAsync(path); await workspace.Git.PushAsync(path); }, true);
     [RelayCommand] Task Push() => RunAsync(workspace.Git.PushAsync, true);
     [RelayCommand] Task Pull() => RunAsync(workspace.Git.PullAsync);
+    [RelayCommand] Task PullMerge() => RunAsync(p => workspace.Git.PullDivergedAsync(p, rebase: false), true);
+    [RelayCommand] Task PullRebase() => RunAsync(p => workspace.Git.PullDivergedAsync(p, rebase: true), true);
+    [RelayCommand] Task StashAll() => RunAsync(p => workspace.Git.StashAsync(p, CommitMessage.Trim()));
+    [RelayCommand] Task RestoreStash(Stash stash) => RunAsync(p => workspace.Git.RestoreStashAsync(p, stash));
+
+    [RelayCommand]
+    void Discard(FileViewModel file)
+    {
+        var path = _path;
+        var text = file.Change.Kind == ChangeKind.Untracked ? $"Delete {file.Change.Path}? It was never committed, so this cannot be undone." : $"Discard the changes to {file.Change.Path}? This cannot be undone.";
+        confirm(text, file.Change.Kind == ChangeKind.Untracked ? "Delete" : "Discard", () => path is null || path != _path ? Task.CompletedTask : RunAsync(p => workspace.Git.DiscardAsync(p, file.Change)));
+    }
     [RelayCommand] Task Refresh() => RunAsync(p => Status?.HasRemote == true ? workspace.Git.FetchAsync(p) : Task.CompletedTask, true);
     [RelayCommand] Task Initialize() => RunAsync(workspace.Git.InitializeAsync);
 
@@ -261,7 +363,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     Task CreatePullRequest() => RunAsync(async path =>
     {
         if (string.IsNullOrWhiteSpace(NewTitle)) throw new GitHubException("Give the pull request a title.");
-        var (thread, title, body, target, draft) = (_thread, NewTitle.Trim(), NewBody, Status?.DefaultBranch, NewDraft);
+        var (thread, title, body, target, draft) = (_thread, NewTitle.Trim(), NewBody, NewBase ?? Status?.DefaultBranch, NewDraft);
         if (CanPush) await workspace.Git.PushAsync(path);
         await workspace.GitHub.CreateAsync(path, title, body, target, draft);
         if (thread == _thread) NewTitle = NewBody = "";
@@ -270,17 +372,39 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
 
     [RelayCommand] void OpenPullRequest(PullRequestViewModel? pr) => Platform.OpenLink((pr ?? PullRequest)?.Pr.Url);
     [RelayCommand] void OpenCheck(CheckViewModel check) => Platform.OpenLink(check.Check.Url);
-    [RelayCommand] void AskMerge() => ConfirmingMerge = true;
+    [RelayCommand]
+    void AskMerge()
+    {
+        MergeWhenReady = PullRequest?.ChecksPending == true;
+        ConfirmingMerge = true;
+    }
+
+    [RelayCommand] Task CancelAutoMerge() => OnPullRequest(workspace.GitHub.CancelAutoMergeAsync);
+    [RelayCommand] Task Close() => OnPullRequest(workspace.GitHub.CloseAsync);
+    [RelayCommand] Task Reopen() => OnPullRequest(workspace.GitHub.ReopenAsync);
+
+    [RelayCommand]
+    Task Comment()
+    {
+        if (NewComment.Trim() is not { Length: > 0 } text) return Task.CompletedTask;
+        return OnPullRequest(async (path, number) =>
+        {
+            await workspace.GitHub.CommentAsync(path, number, text);
+            if (path == _path && NewComment.Trim() == text) NewComment = "";
+        });
+    }
+
+    Task OnPullRequest(Func<string, int, Task> action) => PullRequest is { } pr ? RunAsync(p => action(p, pr.Pr.Number), true) : Task.CompletedTask;
     [RelayCommand] void CancelMerge() => ConfirmingMerge = false;
 
     [RelayCommand]
     Task Merge(string method)
     {
         ConfirmingMerge = false;
-        return PullRequest is { } pr ? RunAsync(p => workspace.GitHub.MergeAsync(p, pr.Pr.Number, method), true) : Task.CompletedTask;
+        return PullRequest is { } pr ? RunAsync(p => workspace.GitHub.MergeAsync(p, pr.Pr, method, MergeWhenReady), true) : Task.CompletedTask;
     }
 
-    [RelayCommand] Task MarkReady() => PullRequest is { } pr ? RunAsync(p => workspace.GitHub.MarkReadyAsync(p, pr.Pr.Number), true) : Task.CompletedTask;
+    [RelayCommand] Task MarkReady() => OnPullRequest(workspace.GitHub.MarkReadyAsync);
 
     [RelayCommand]
     Task StartThread(PullRequestViewModel pr) => RunAsync(async _ => { if (StartOnPullRequest is { } start) await start(pr.Pr); });
