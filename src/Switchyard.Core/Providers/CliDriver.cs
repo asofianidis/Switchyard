@@ -11,7 +11,7 @@ public abstract class CliDriver(AppSettings settings) : IAgentDriver
 
     protected async Task<Dictionary<string, string>> EnvironmentAsync()
     {
-        var env = new Dictionary<string, string>(await ShellEnvironment.GetAsync());
+        var env = ShellEnvironment.Copy(await ShellEnvironment.GetAsync());
         if (!settings.For(Info.Id).UseEnvironmentApiKeys)
             foreach (var key in ApiKeyVariables) env.Remove(key);
         return env;

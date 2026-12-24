@@ -81,6 +81,13 @@ public class GitTests
     }
 
     [Fact]
+    public void Copied_environments_follow_the_system_rule_for_names()
+    {
+        var copy = ShellEnvironment.Copy(ShellEnvironment.Copy([new("Path", "tools")]));
+        Assert.Equal(OperatingSystem.IsWindows(), copy.ContainsKey("PATH"));
+    }
+
+    [Fact]
     public void Pull_requests_read_both_kinds_of_check()
     {
         var pr = GitHubService.Read((JsonObject)JsonNode.Parse("""

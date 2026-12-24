@@ -14,9 +14,16 @@ public static class ShellEnvironment
 
     public static Task<IReadOnlyDictionary<string, string>> GetAsync() => Cached.Value;
 
+    /// <summary>
+    /// Copies an environment. Always use this rather than a plain dictionary copy: Windows names the
+    /// variable "Path" and ignores case, and a plain copy would lose that, along with every tool on PATH.
+    /// </summary>
+    public static Dictionary<string, string> Copy(IEnumerable<KeyValuePair<string, string>> env) =>
+        new(env, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
     static async Task<IReadOnlyDictionary<string, string>> LoadAsync()
     {
-        var env = new Dictionary<string, string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var env = Copy([]);
         foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
             env[(string)entry.Key] = (string?)entry.Value ?? "";
 
