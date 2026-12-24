@@ -40,7 +40,12 @@ public sealed partial class MainWindow : Window
         base.OnClosing(e);
     }
 
-    void SetActive(bool active) { if (Model is { } m) m.WindowActive = active; }
+    void SetActive(bool active)
+    {
+        if (Model is not { } model) return;
+        model.WindowActive = active;
+        if (active) model.RescanSoon();
+    }
 
     void OnKey(object? sender, KeyEventArgs e)
     {

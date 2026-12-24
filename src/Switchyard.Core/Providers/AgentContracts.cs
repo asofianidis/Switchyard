@@ -65,7 +65,7 @@ public interface IAgentSession : IAsyncDisposable
 public enum AuthState { Unknown, SignedIn, SignedOut }
 
 public sealed record ProviderStatus(bool Installed, string? ExecutablePath = null, string? Version = null,
-    AuthState Auth = AuthState.Unknown, string? Account = null, string? Problem = null, IReadOnlyList<ModelOption>? Models = null);
+    AuthState Auth = AuthState.Unknown, string? Account = null, string? Problem = null, IReadOnlyList<ModelOption>? Models = null, string? Warning = null);
 
 public sealed record DriverInfo(string Id, string Name, string Subscription, string Color)
 {

@@ -4,10 +4,11 @@
     <StackPanel MaxWidth="720" Margin="28,40,28,40" Spacing="14">
       <DockPanel>
         <Button DockPanel.Dock="Right" Content="Done" Command="{Binding ToggleSettingsCommand}" />
+        <Button DockPanel.Dock="Right" Classes="quiet" Content="Scan again" Command="{Binding ScanCommand}" Margin="0,0,6,0" />
         <TextBlock Text="Providers" FontSize="20" FontWeight="SemiBold" />
       </DockPanel>
-      <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="21" Text="Each provider runs through its own command-line tool, signed in with your account. Switchyard starts that tool and never sees your password or tokens." />
-      <ItemsControl ItemsSource="{Binding Providers}">
+      <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="21" Text="Each provider runs through its own command-line tool, signed in with your account. Switchyard finds the ones on this computer, adds them here, and never sees your password or tokens." />
+      <ItemsControl ItemsSource="{Binding Found}">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="vm:ProviderViewModel">
             <Border Classes="card" Padding="16,14" Margin="0,0,0,10">
@@ -17,25 +18,43 @@
                   <StackPanel Grid.Column="1" Spacing="3">
                     <StackPanel Orientation="Horizontal" Spacing="8"><TextBlock Text="{Binding Info.Name}" Classes="title" FontSize="14" /><TextBlock Text="{Binding Info.Subscription}" Classes="faint" VerticalAlignment="Center" /></StackPanel>
                     <TextBlock Text="{Binding Summary}" Classes="soft" TextWrapping="Wrap" />
-                    <SelectableTextBlock Text="{Binding Info.InstallHint}" TextWrapping="Wrap" Foreground="{DynamicResource InkFaint}" FontSize="12" IsVisible="{Binding IsMissing}" />
                     <SelectableTextBlock Text="{Binding Problem}" TextWrapping="Wrap" Foreground="{DynamicResource Halt}" IsVisible="{Binding Problem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                   </StackPanel>
                   <ToggleSwitch Grid.Column="2" IsChecked="{Binding Enabled}" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Top" ToolTip.Tip="Show in the agent picker" AutomationProperties.Name="Enabled" />
                 </Grid>
-                <Grid ColumnDefinitions="*,Auto" Margin="20,0,0,0">
-                  <TextBox Text="{Binding ExecutablePath}" Classes="mono" PlaceholderText="Executable path (found automatically when empty)" />
-                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="8,0,0,0">
-                    <Button Content="Sign in" Classes="primary" Command="{Binding SignInCommand}" IsVisible="{Binding CanSignIn}" ToolTip.Tip="Opens the provider's own sign-in in your terminal" />
-                    <Button Content="Check again" Command="{Binding CheckCommand}" />
-                    <Button Classes="quiet" Content="Docs" Command="{Binding OpenDocsCommand}" IsVisible="{Binding Info.DocsUrl, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                  </StackPanel>
-                </Grid>
-                <CheckBox Margin="20,0,0,0" FontSize="12" IsChecked="{Binding UseKeys}" Content="Use API keys and cloud accounts from my shell (may bill them instead of your plan)" />
+                <StackPanel Orientation="Horizontal" Spacing="6" Margin="20,0,0,0">
+                  <Button Content="Sign in" Classes="primary small" Command="{Binding SignInCommand}" IsVisible="{Binding CanSignIn}" ToolTip.Tip="Opens the provider's own sign-in in your terminal" />
+                  <Button Classes="quiet small" Content="Advanced" Command="{Binding ToggleAdvancedCommand}" Padding="0,2" />
+                </StackPanel>
+                <StackPanel Margin="20,0,0,0" Spacing="8" IsVisible="{Binding ShowAdvanced}">
+                  <SelectableTextBlock Text="{Binding Location}" TextWrapping="Wrap" Foreground="{DynamicResource InkFaint}" FontSize="12" />
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBox Text="{Binding ExecutablePath}" Classes="mono" PlaceholderText="Use a different copy (optional)" />
+                    <Button Grid.Column="1" Content="Apply" Command="{Binding CheckCommand}" Margin="8,0,0,0" />
+                  </Grid>
+                  <CheckBox FontSize="12" IsChecked="{Binding UseKeys}" Content="Use API keys and cloud accounts from my shell (may bill them instead of your plan)" />
+                </StackPanel>
               </StackPanel>
             </Border>
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
+
+      <StackPanel IsVisible="{Binding Missing.Count}" Spacing="8" Margin="0,4,0,0">
+        <TextBlock Text="Not on this computer" FontSize="16" FontWeight="SemiBold" />
+        <TextBlock Classes="soft" TextWrapping="Wrap" Text="These appear above by themselves once you install them." />
+        <ItemsControl ItemsSource="{Binding Missing}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ProviderViewModel">
+              <Grid ColumnDefinitions="110,*,Auto" Margin="0,4">
+                <TextBlock Text="{Binding Info.Name}" VerticalAlignment="Center" />
+                <SelectableTextBlock Grid.Column="1" Text="{Binding Info.InstallHint}" TextWrapping="Wrap" Foreground="{DynamicResource InkFaint}" FontSize="12" VerticalAlignment="Center" />
+                <Button Grid.Column="2" Classes="small" Content="How to install" Command="{Binding OpenDocsCommand}" IsVisible="{Binding Info.DocsUrl, Converter={x:Static ObjectConverters.IsNotNull}}" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
 
       <TextBlock Text="Add another agent" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
       <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="21" Text="Any agent that speaks the Agent Client Protocol works. Enter the command that starts it over stdio." />

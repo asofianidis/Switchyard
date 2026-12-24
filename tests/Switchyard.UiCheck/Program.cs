@@ -11,8 +11,9 @@ using Switchyard.Core;
 using Switchyard.Core.Threads;
 
 // Drives the real window without a display and saves pictures of it.
-// Usage: UiCheck <output folder> <project folder> <claude executable>
-var (output, projectPath, claude) = (args[0], args[1], args[2]);
+// Usage: UiCheck <output folder> <project folder>
+// Needs an installed, signed-in Claude Code, which the app must find without help.
+var (output, projectPath) = (args[0], args[1]);
 Directory.CreateDirectory(output);
 var failures = 0;
 var session = HeadlessUnitTestSession.StartNew(typeof(Entry));
@@ -20,9 +21,6 @@ var session = HeadlessUnitTestSession.StartNew(typeof(Entry));
 await session.Dispatch<int>(async () =>
 {
     var store = new AppStore(Path.Combine(output, "home"));
-    var settings = store.LoadSettings();
-    settings.For("claude").ExecutablePath = claude;
-    store.SaveSettings(settings);
     var workspace = new Workspace(store);
     var model = new MainViewModel(workspace);
     var window = new MainWindow { DataContext = model, Width = 1360, Height = 860 };
@@ -31,7 +29,8 @@ await session.Dispatch<int>(async () =>
 
     model.AddProject(projectPath);
     var thread = model.Selected!;
-    thread.Provider = thread.Providers.First(p => p.Id == "claude");
+    await Until(() => model.Providers.All(p => p.Summary != "Checking…"), 40, "provider scan");
+    Check(thread.Provider?.Id == "claude" && thread.Providers.All(p => model.Found.Any(f => f.Info.Id == p.Id)), "only installed providers are offered: " + string.Join(", ", thread.Providers.Select(p => p.Name)));
     thread.Model = thread.Models.First(m => m.Id == "haiku");
     await Until(() => model.Repository.PullRequest is not null || model.Repository.GitHubProblem is not null, 40, "pull request");
     Shot("2-new-thread");
@@ -81,6 +80,9 @@ await session.Dispatch<int>(async () =>
     model.ToggleSettingsCommand.Execute(null);
     await Until(() => model.Providers.All(p => p.Summary != "Checking…"), 40, "provider checks");
     Shot("6-providers");
+    model.Found.First().ShowAdvanced = true;
+    await Pump(200);
+    Shot("6b-advanced");
     model.ToggleSettingsCommand.Execute(null);
     Application.Current!.RequestedThemeVariant = ThemeVariant.Light;
     await Pump(300);

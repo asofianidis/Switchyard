@@ -103,6 +103,21 @@ public sealed class Workspace : IAsyncDisposable
         return fallback.Count > 0 ? fallback : [new ModelOption("default", "Default", [])];
     }
 
+    /// <summary>
+    /// The providers to offer: enabled, and installed as far as we know. When nothing is installed
+    /// they are all offered, so that choosing one explains how to get it.
+    /// </summary>
+    public IReadOnlyList<DriverInfo> AvailableProviders()
+    {
+        var enabled = Catalog.Drivers.Select(d => d.Info).Where(i => Settings.For(i.Id).Enabled).ToList();
+        var installed = enabled.Where(i => GetStatus(i.Id) is not { Installed: false }).ToList();
+        return installed.Count > 0 ? installed : enabled;
+    }
+
+    /// <summary>Looks again for providers that were missing or signed out, leaving working ones alone.</summary>
+    public Task RescanAsync() => Task.WhenAll(Catalog.Drivers.Select(d => d.Info.Id)
+        .Where(id => GetStatus(id) is not { Installed: true, Auth: not AuthState.SignedOut, Problem: null }).Select(ProbeAsync));
+
     public Task ProbeAllAsync() => Task.WhenAll(Catalog.Drivers.Select(d => ProbeAsync(d.Info.Id)));
 
     public async Task ProbeAsync(string providerId)

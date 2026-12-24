@@ -27,6 +27,9 @@ public sealed partial class ProviderViewModel(Workspace workspace, IAgentDriver 
     [ObservableProperty] public partial bool NeedsAttention { get; set; }
     [ObservableProperty] public partial bool CanSignIn { get; set; }
     [ObservableProperty] public partial bool IsMissing { get; set; }
+    [ObservableProperty] public partial bool ShowAdvanced { get; set; }
+    [ObservableProperty] public partial string? Location { get; set; }
+    [RelayCommand] void ToggleAdvanced() => ShowAdvanced = !ShowAdvanced;
     [ObservableProperty] public partial bool Enabled { get; set; } = workspace.Settings.For(driver.Info.Id).Enabled;
     [ObservableProperty] public partial bool UseKeys { get; set; } = workspace.Settings.For(driver.Info.Id).UseEnvironmentApiKeys;
     [ObservableProperty] public partial string ExecutablePath { get; set; } = workspace.Settings.For(driver.Info.Id).ExecutablePath ?? "";
@@ -38,7 +41,8 @@ public sealed partial class ProviderViewModel(Workspace workspace, IAgentDriver 
         IsReady = s is { Installed: true, Auth: not AuthState.SignedOut, Problem: null };
         NeedsAttention = s.Installed && !IsReady;
         CanSignIn = s is { Installed: true, Auth: not AuthState.SignedIn } && Info.LoginCommand is not null;
-        Problem = s.Problem;
+        Problem = s.Problem ?? s.Warning;
+        Location = s.ExecutablePath is { } file ? $"Found at {file}" : null;
         Summary = !s.Installed ? "Not installed" : string.Join(" · ", new[]
         {
             s.Auth switch { AuthState.SignedIn => "Signed in", AuthState.SignedOut => "Signed out", _ => "Installed. Sign-in is checked when a thread starts" }, s.Account, s.Version,
@@ -103,6 +107,39 @@ public sealed partial class MainViewModel : ObservableObject
     public RepositoryViewModel Repository { get; }
     public ObservableCollection<ProjectViewModel> Projects { get; } = [];
     public ObservableCollection<ProviderViewModel> Providers { get; } = [];
+    public ObservableCollection<ProviderViewModel> Found { get; } = [];
+    public ObservableCollection<ProviderViewModel> Missing { get; } = [];
+    [ObservableProperty] public partial bool Scanning { get; set; }
+    DateTimeOffset _scannedAt = DateTimeOffset.Now;
+
+    void SortProviders()
+    {
+        static void Update(ObservableCollection<ProviderViewModel> target, List<ProviderViewModel> wanted)
+        {
+            if (target.SequenceEqual(wanted)) return;
+            target.Clear();
+            foreach (var provider in wanted) target.Add(provider);
+        }
+        Update(Found, Providers.Where(p => !p.IsMissing).ToList());
+        Update(Missing, Providers.Where(p => p.IsMissing).ToList());
+    }
+
+    [RelayCommand]
+    async Task Scan()
+    {
+        Scanning = true;
+        ShellEnvironment.Refresh();
+        await Workspace.ProbeAllAsync();
+        Scanning = false;
+    }
+
+    /// <summary>Called when the window comes back: the user may just have installed or signed in to something.</summary>
+    public void RescanSoon()
+    {
+        if (DateTimeOffset.Now - _scannedAt < TimeSpan.FromSeconds(15)) return;
+        _scannedAt = DateTimeOffset.Now;
+        _ = Workspace.RescanAsync();
+    }
 
     [ObservableProperty] public partial ThreadViewModel? Selected { get; set; }
     [ObservableProperty] public partial bool HasProjects { get; set; }
@@ -125,6 +162,7 @@ public sealed partial class MainViewModel : ObservableObject
             view.Sync();
             Providers.Add(view);
         }
+        SortProviders();
     }
 
     IEnumerable<ThreadViewModel> AllThreads => Projects.SelectMany(p => p.Threads);
@@ -143,12 +181,14 @@ public sealed partial class MainViewModel : ObservableObject
             _dirty.TryRemove(controller, out _); // Cleared first, so a change made during the sync is seen next time.
             AllThreads.FirstOrDefault(t => t.Controller == controller)?.Sync(Selected?.Controller == controller);
         }
+        if (_dirtyProviders.IsEmpty) return;
         foreach (var id in _dirtyProviders.Keys)
         {
             _dirtyProviders.TryRemove(id, out _);
             Providers.FirstOrDefault(p => p.Info.Id == id)?.Sync();
-            foreach (var thread in AllThreads.Where(t => t.Provider?.Id == id)) thread.LoadChoices();
         }
+        SortProviders();
+        foreach (var thread in AllThreads) thread.LoadChoices();
     }
 
     void Tick()
@@ -195,10 +235,10 @@ public sealed partial class MainViewModel : ObservableObject
 
     string DefaultProvider()
     {
-        bool Enabled(string id) => Workspace.Settings.For(id).Enabled;
-        if (Workspace.Settings.LastProviderId is { } last && Workspace.Catalog.Drivers.Any(d => d.Info.Id == last) && Enabled(last)) return last;
-        return Workspace.Catalog.Drivers.FirstOrDefault(d => Enabled(d.Info.Id) && Workspace.GetStatus(d.Info.Id) is { Installed: true, Auth: not AuthState.SignedOut })?.Info.Id
-            ?? Workspace.Catalog.Drivers[0].Info.Id;
+        var available = Workspace.AvailableProviders();
+        return (available.FirstOrDefault(i => i.Id == Workspace.Settings.LastProviderId)
+            ?? available.FirstOrDefault(i => Workspace.GetStatus(i.Id) is { Installed: true, Auth: not AuthState.SignedOut })
+            ?? available.FirstOrDefault() ?? Workspace.Catalog.Drivers[0].Info).Id;
     }
 
     void Open(ProjectViewModel project, ThreadController controller)

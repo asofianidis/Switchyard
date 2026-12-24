@@ -19,23 +19,36 @@ public abstract class CliDriver(AppSettings settings) : IAgentDriver
 
     protected string? Locate(IReadOnlyDictionary<string, string> env)
     {
-        if (settings.For(Info.Id).ExecutablePath is { Length: > 0 } custom) return ShellEnvironment.FindExecutable(custom, env);
-        return Commands.Select(c => ShellEnvironment.FindExecutable(c, env)).FirstOrDefault(p => p is not null);
+        if (Override is { } custom && ShellEnvironment.FindExecutable(custom, env) is { } chosen) return chosen;
+        return Commands.Select(c => ExecutableFinder.Find(c, env)).FirstOrDefault(p => p is not null);
     }
 
-    protected string Require(IReadOnlyDictionary<string, string> env) =>
-        Locate(env) ?? throw new AgentException($"{Info.Name} is not installed. {Info.InstallHint}".Trim());
+    string? Override => settings.For(Info.Id).ExecutablePath is { Length: > 0 } path ? path : null;
+
+    /// <summary>Finds the tool, and lets it find what is installed next to it, such as nvm's node.</summary>
+    string? Prepare(Dictionary<string, string> env)
+    {
+        if (Locate(env) is not { } file) return null;
+        var folder = Path.GetDirectoryName(file)!;
+        var path = env.GetValueOrDefault("PATH", "");
+        if (!path.Split(Path.PathSeparator).Contains(folder)) env["PATH"] = $"{path}{Path.PathSeparator}{folder}";
+        return file;
+    }
+
+    protected string Require(Dictionary<string, string> env) =>
+        Prepare(env) ?? throw new AgentException($"{Info.Name} is not installed. {Info.InstallHint}".Trim());
 
     public async Task<ProviderStatus> ProbeAsync(CancellationToken ct = default)
     {
         var env = await EnvironmentAsync();
-        if (Locate(env) is not { } file)
-            return new ProviderStatus(false, Problem: settings.For(Info.Id).ExecutablePath is { Length: > 0 } p ? $"Nothing found at {p}" : null);
+        if (Prepare(env) is not { } file) return new ProviderStatus(false);
+        // An override that no longer exists must not hide a working install, but the user should know.
+        var warning = Override is { } custom && ShellEnvironment.FindExecutable(custom, env) is null ? $"Nothing was found at {custom}, so the detected copy is used." : null;
         try
         {
             var version = await ProcessRunner.RunAsync(file, ["--version"], baseEnv: env, timeout: TimeSpan.FromSeconds(15), ct: ct);
             var status = new ProviderStatus(true, file, version.Ok ? version.Output.Trim().Split('\n')[0] : null);
-            return version.Ok ? await InspectAsync(status, env, ct) : status with { Problem = version.Message };
+            return version.Ok ? await InspectAsync(status, env, ct) with { Warning = warning } : status with { Problem = version.Message };
         }
         catch (Exception e) when (e is TimeoutException or AgentException or System.ComponentModel.Win32Exception)
         {
