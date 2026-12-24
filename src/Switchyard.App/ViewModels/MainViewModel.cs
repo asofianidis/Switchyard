@@ -18,7 +18,17 @@ public sealed partial class ProjectViewModel(Project project) : ObservableObject
     public ObservableCollection<ThreadViewModel> Threads { get; } = [];
     [ObservableProperty] public partial bool Expanded { get; set; } = true;
     [RelayCommand] void Toggle() => Expanded = !Expanded;
+
+    /// <summary>Pinned threads first, then the latest used.</summary>
+    public void Sort()
+    {
+        var wanted = Threads.OrderByDescending(t => t.Pinned).ThenByDescending(t => t.ActiveAt).ToList();
+        for (var i = 0; i < wanted.Count; i++) if (Threads[i] != wanted[i]) Threads.Move(Threads.IndexOf(wanted[i]), i);
+    }
 }
+
+public enum ThreadFilter { All, NeedsYou, Working, Unread }
+public sealed record FilterChoice(ThreadFilter Filter, string Name);
 
 public sealed record SearchHit(ThreadController Thread, string Title, string? Snippet, bool IsArchived)
 {
@@ -104,6 +114,10 @@ public sealed partial class PaneViewModel(MainViewModel main) : ObservableObject
     [ObservableProperty] public partial bool IsActive { get; set; }
     [ObservableProperty] public partial bool IsSplit { get; set; }
 
+    /// <summary>Whether another pane follows on the right, with a divider between them.</summary>
+    [ObservableProperty] public partial bool HasNext { get; set; }
+    public double Weight { get; set; } = 1;
+
     public event Action? FocusRequested;
     public event Action? FindRequested;
     public void Focus() => FocusRequested?.Invoke();
@@ -139,6 +153,7 @@ public sealed partial class MainViewModel : ObservableObject
             Projects.Add(view);
             foreach (var thread in workspace.Threads.Where(t => t.Record.ProjectId == project.Id && !t.Record.Archived).OrderByDescending(t => t.Record.UpdatedAt))
                 view.Threads.Add(Track(thread));
+            view.Sort();
         }
         LoadProviders();
         ApplyTheme();
@@ -155,6 +170,8 @@ public sealed partial class MainViewModel : ObservableObject
                 thread.Sync(true);
                 Panes[^1].Selected = thread;
             }
+            if (workspace.Settings.PaneWeights is { } weights && weights.Count == Panes.Count)
+                foreach (var (pane, weight) in Panes.Zip(weights)) pane.Weight = double.IsFinite(weight) && weight > 0 ? weight : 1;
         }
         if (last is not null) Select(last);
         else if (Projects.Count > 0) NewThread(Projects[0]);
@@ -264,13 +281,39 @@ public sealed partial class MainViewModel : ObservableObject
         return new ThreadViewModel(Workspace, controller);
     }
 
+    // The sidebar's filter.
+    public static IReadOnlyList<FilterChoice> Filters { get; } = [new(ThreadFilter.All, "All threads"), new(ThreadFilter.NeedsYou, "Needs you"), new(ThreadFilter.Working, "Working"), new(ThreadFilter.Unread, "Finished, not read")];
+    [ObservableProperty] public partial FilterChoice Filter { get; set; } = Filters[0];
+    [ObservableProperty] public partial bool NothingListed { get; set; }
+    partial void OnFilterChanged(FilterChoice value) => Arrange();
+
+    void Arrange()
+    {
+        foreach (var project in Projects) project.Sort();
+        foreach (var t in AllThreads)
+            t.IsListed = t.IsSelected && Filter.Filter != ThreadFilter.All ? t.IsListed || Matches(t) : Matches(t); // What was just opened stays until the user moves on.
+        NothingListed = Filter.Filter != ThreadFilter.All && !AllThreads.Any(t => t.IsListed);
+
+        bool Matches(ThreadViewModel t) => Filter.Filter switch
+        {
+            ThreadFilter.NeedsYou => t.Status is ThreadStatus.NeedsInput or ThreadStatus.Failed,
+            ThreadFilter.Working => t.IsBusy,
+            ThreadFilter.Unread => t.Unread,
+            _ => true,
+        };
+    }
+
+    [RelayCommand] void TogglePin(ThreadViewModel thread) => thread.Controller.SetPinned(!thread.Pinned);
+
     public void Flush()
     {
+        var changed = false;
         foreach (var controller in _dirty.Keys)
         {
             _dirty.TryRemove(controller, out _); // Cleared first, so a change made during the sync is seen next time.
-            if (AllThreads.FirstOrDefault(t => t.Controller == controller) is { } view) view.Sync(view.IsShown);
+            if (AllThreads.FirstOrDefault(t => t.Controller == controller) is { } view) { view.Sync(view.IsShown); changed = true; }
         }
+        if (changed) Arrange();
         if (_dirtyProviders.IsEmpty) return;
         foreach (var id in _dirtyProviders.Keys)
         {
@@ -319,14 +362,18 @@ public sealed partial class MainViewModel : ObservableObject
         if (!Panes.Contains(pane)) return; // Its last events can arrive while it closes.
         if (pane != ActivePane) ActivePane.Selected?.EndRenameCommand.Execute(null);
         ActivePane = pane;
-        foreach (var p in Panes) (p.IsActive, p.IsSplit) = (p == pane, Panes.Count > 1);
+        foreach (var p in Panes) (p.IsActive, p.IsSplit, p.HasNext) = (p == pane, Panes.Count > 1, p != Panes[^1]);
         foreach (var t in AllThreads) (t.IsShown, t.IsSelected) = (Panes.Any(p => p.Selected == t), pane.Selected == t);
         Workspace.Settings.OpenThreadIds = [.. Panes.Select(p => p.Selected?.Controller.Record.Id).OfType<string>()];
+        SavePaneWeights();
         Workspace.Settings.LastThreadId = pane.Selected?.Controller.Record.Id;
         if (Selected == pane.Selected) return;
         Selected = pane.Selected;
+        Arrange();
         _ = Repository.ShowAsync(Selected);
     }
+
+    public void SavePaneWeights() => Workspace.Settings.PaneWeights = [.. Panes.Select(p => p.Weight)];
 
     [RelayCommand]
     public void OpenBeside(ThreadViewModel thread)
@@ -334,7 +381,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (thread.IsShown || Selected is null) { Select(thread); return; }
         if (Panes.Count >= MostPanes) { Report($"Up to {MostPanes} threads fit side by side. Close one first."); return; }
         ShowSettings = false;
-        var pane = new PaneViewModel(this);
+        var pane = new PaneViewModel(this) { Weight = Panes.Average(p => p.Weight) };
         Panes.Insert(Panes.IndexOf(ActivePane) + 1, pane);
         Put(thread, pane);
         Dispatcher.UIThread.Post(() => { if (pane == ActivePane) pane.Focus(); }, DispatcherPriority.Background); // Once it is on screen.
@@ -377,8 +424,15 @@ public sealed partial class MainViewModel : ObservableObject
         Open(project, CreateThread(project));
     }
 
-    ThreadController CreateThread(ProjectViewModel project) =>
-        Workspace.CreateThread(project.Project.Id, DefaultProvider(), null, null, Workspace.Settings.LastMode, Workspace.Settings.WorktreeByDefault && GitService.LooksLikeRepository(project.Project.Path));
+    ThreadController CreateThread(ProjectViewModel project) => CreateThread(project, Workspace.Settings.WorktreeByDefault && GitService.LooksLikeRepository(project.Project.Path));
+
+    /// <summary>With the agent, model, effort and mode that were chosen last.</summary>
+    ThreadController CreateThread(ProjectViewModel project, bool worktree, string? directory = null, string? title = null)
+    {
+        var provider = DefaultProvider();
+        var last = Workspace.Settings.For(provider);
+        return Workspace.CreateThread(project.Project.Id, provider, last.LastModel, last.LastEffort, Workspace.Settings.LastMode, worktree, directory, title);
+    }
 
     string DefaultProvider()
     {
@@ -395,6 +449,7 @@ public sealed partial class MainViewModel : ObservableObject
         var view = Track(controller);
         project.Expanded = true;
         project.Threads.Insert(0, view);
+        project.Sort();
         return view;
     }
 
@@ -402,7 +457,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (Projects.FirstOrDefault(p => Selected is not null && p.Threads.Contains(Selected)) is not { } project) return;
         var directory = await Workspace.CheckoutPullRequestAsync(project.Project, pr);
-        Open(project, Workspace.CreateThread(project.Project.Id, DefaultProvider(), null, null, Workspace.Settings.LastMode, true, directory, $"#{pr.Number} {pr.Title}"));
+        Open(project, CreateThread(project, true, directory, $"#{pr.Number} {pr.Title}"));
     }
 
     void Ask(string text, string button, Func<Task> action) { ConfirmOption = null; ConfirmOptionChosen = false; ConfirmAction = button; ConfirmText = text; _confirmed = action; }
@@ -522,10 +577,26 @@ public sealed partial class MainViewModel : ObservableObject
     public async Task ToggleChangesAsync(ThreadViewModel thread, ThreadEntry? message = null)
     {
         message ??= thread.Controller.Snapshot().Entries.LastOrDefault(e => e.Kind == EntryKind.User);
-        if (message is null) return;
-        try { await thread.Controller.ToggleChangesAsync(message); }
-        catch (GitException e) { Report(e.Message); return; }
-        if (Selected == thread) await Repository.RefreshAsync(force: true);
+        if (message?.Changes is not { } changes) return;
+        if (changes.Shared) Ask($"Another thread worked in this folder during this turn, so some of these changes may be its work:\n{string.Join('\n', changes.Names)}{(changes.Count > changes.Names.Count ? $"\nand {changes.Count - changes.Names.Count} more" : "")}", changes.Undone ? "Redo changes" : "Undo changes", ToggleAsync);
+        else await ToggleAsync();
+
+        async Task ToggleAsync()
+        {
+            try { await thread.Controller.ToggleChangesAsync(message); }
+            catch (GitException e) { Report(e.Message); return; }
+            if (Selected == thread) await Repository.RefreshAsync(force: true);
+        }
+    }
+
+    /// <summary>Shows in the side panel what a turn changed; without a message, the latest one.</summary>
+    public void ShowChanges(ThreadViewModel thread, ThreadEntry? message = null)
+    {
+        message ??= thread.Controller.Snapshot().Entries.LastOrDefault(e => e.Kind == EntryKind.User);
+        if (message?.Changes is not { } changes) return;
+        Select(thread);
+        ShowPanel = true;
+        Repository.ShowTurn(changes, ThreadController.TitleFrom(message.Text));
     }
 
     /// <summary>Goes on from an earlier message in a new thread, and leaves this one as it is.</summary>
@@ -567,8 +638,10 @@ public sealed partial class MainViewModel : ObservableObject
         if (from.WorktreePath is null) from.UseWorktree = thread.UseWorktree = true;
         foreach (var (view, option) in threads.Zip(chosen))
         {
+            view.RemembersChoices = false;
             view.Provider = view.Providers.FirstOrDefault(p => p.Id == option.Provider.Id);
             view.Model = view.Models.FirstOrDefault(m => m.Id == option.Model.Id);
+            view.RemembersChoices = true;
             view.Controller.Rename($"{option.Name}: {ThreadController.TitleFrom(text)}");
             view.SendCommand.Execute(null);
             if (!view.IsShown && Panes.Count < MostPanes) OpenBeside(view); // The others are in the sidebar.

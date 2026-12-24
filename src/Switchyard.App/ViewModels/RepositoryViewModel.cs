@@ -104,6 +104,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     [ObservableProperty] public partial IReadOnlyList<FileViewModel> CommittedFiles { get; set; } = [];
     [ObservableProperty] public partial FileViewModel? SelectedCommittedFile { get; set; }
     (string?, string?, string?) _sourcesFor;
+    ChangeSource? _turn;
     [ObservableProperty] public partial bool Working { get; set; }
     [ObservableProperty] public partial int Tab { get; set; }
 
@@ -133,6 +134,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         NewBase = null;
         Stashes = [];
         _sourcesFor = default;
+        _turn = null;
         Sources = [Source = ChangeSource.Uncommitted];
         CommitMessage = thread?.CommitDraft ?? "";
         _suggested = ("", "");
@@ -202,14 +204,26 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         var key = (path, status.Head, status.DefaultBranch);
         if (key == _sourcesFor) return;
         var sources = new List<ChangeSource> { ChangeSource.Uncommitted };
+        var turn = _turn;
+        if (turn is not null) sources.Add(turn);
         if (status is { Head: { } head, DefaultBranch: { } target } && await workspace.Git.GetBranchStartAsync(path, target, status.Remote) is { } start && start != head)
             sources.Add(new ChangeSource("All commits on this branch", $"since {target}", start, head));
         sources.AddRange((await workspace.Git.GetHistoryAsync(path)).Select(c => new ChangeSource(c.Subject, $"{c.Id[..7]}  {c.Author}, {c.At.LocalDateTime:g}", $"{c.Id}^", c.Id)));
-        if (path != _path) return;
+        if (path != _path || turn != _turn) return;
         _sourcesFor = key;
         var chosen = Source;
         Sources = sources;
         Source = sources.FirstOrDefault(s => s == chosen) ?? ChangeSource.Uncommitted;
+    }
+
+    /// <summary>Lists what one turn changed, next to the commits.</summary>
+    public void ShowTurn(TurnChanges changes, string message)
+    {
+        Tab = 0;
+        var before = _turn;
+        _turn = new ChangeSource("Changes of one turn", message, changes.Before, changes.After);
+        Sources = [ChangeSource.Uncommitted, _turn, .. Sources.Where(s => s.From is not null && s != before && s != _turn)];
+        Source = _turn;
     }
 
     partial void OnSourceChanged(ChangeSource? value)
@@ -229,9 +243,11 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         {
             var from = source.From!.EndsWith('^') ? await workspace.Git.GetParentAsync(path, source.To!) : source.From;
             var files = await workspace.Git.GetChangesAsync(path, from, source.To!);
-            if (source == Source && path == _path) CommittedFiles = files.Select(f => new FileViewModel(f)).ToList();
+            if (source != Source || path != _path) return;
+            CommittedFiles = files.Select(f => new FileViewModel(f)).ToList();
+            if (source == _turn) SelectedCommittedFile = CommittedFiles.FirstOrDefault();
         }
-        catch (GitException e) { report(e.Message); }
+        catch (GitException e) { report(source == _turn ? "Git no longer has the earlier versions of these files." : e.Message); }
     }
 
     partial void OnSelectedCommittedFileChanged(FileViewModel? value) { if (!ShowsUncommitted) _ = LoadCommittedDiffAsync(value); }

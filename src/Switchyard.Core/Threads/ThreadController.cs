@@ -31,6 +31,7 @@ public sealed class ThreadController : IAsyncDisposable
     ThreadEntry? _turn;
     Task<string?> _before = Task.FromResult<string?>(null);
     bool _noSnapshots;
+    volatile bool _shared;
     bool _stopping;
     bool _saveScheduled;
     volatile bool _disposed;
@@ -168,6 +169,12 @@ public sealed class ThreadController : IAsyncDisposable
         Touch();
     }
 
+    public void SetPinned(bool pinned)
+    {
+        lock (_gate) { Record.Pinned = pinned; ScheduleSave(); } // Not activity either.
+        Changed?.Invoke(this);
+    }
+
     public void SetArchived(bool archived)
     {
         lock (_gate) Record.Archived = archived;
@@ -241,7 +248,12 @@ public sealed class ThreadController : IAsyncDisposable
                 var path = await _workspace.CreateWorktreeAsync(Record);
                 lock (_gate) Record.WorktreePath = path;
             }
-            if (!retry) lock (_gate) _before = SnapshotAsync(); // Alongside the agent, which is starting.
+            if (!retry)
+            {
+                _shared = false;
+                foreach (var other in _workspace.Threads.Where(t => t != this && t.IsBusy && t.WorkingDirectory == WorkingDirectory)) _shared = other._shared = true;
+                lock (_gate) _before = SnapshotAsync(); // Alongside the agent, which is starting.
+            }
             var fresh = handoff is not null || Record.NativeSessionId is null;
             IAgentSession session;
             bool stopped;
@@ -289,7 +301,7 @@ public sealed class ThreadController : IAsyncDisposable
         finally { _files.Release(); }
     }
 
-    async Task RecordChangesAsync(ThreadEntry turn, Task<string?> earlier)
+    async Task RecordChangesAsync(ThreadEntry turn, Task<string?> earlier, bool shared)
     {
         var after = SnapshotAsync(); // In line before the next turn's.
         if (await earlier is not { } before || await after is not { } now || before == now) return;
@@ -297,7 +309,7 @@ public sealed class ThreadController : IAsyncDisposable
         {
             var files = await _workspace.Git.CompareSnapshotsAsync(WorkingDirectory, before, now);
             if (files.Count == 0) return;
-            lock (_gate) turn.Changes = new TurnChanges(before, now, files.Count, [.. files.Take(10).Select(f => f.Path)]);
+            lock (_gate) turn.Changes = new TurnChanges(before, now, files.Count, [.. files.Take(10).Select(f => f.Path)], Shared: shared);
             Touch();
         }
         catch (GitException) { }
@@ -599,7 +611,7 @@ public sealed class ThreadController : IAsyncDisposable
             next = Record.Queue.FirstOrDefault();
             if (next is not null) Record.Queue.RemoveAt(0);
             _busy = next is not null;
-            if (_turn is { } turn) _ = RecordChangesAsync(turn, _before);
+            if (_turn is { } turn) _ = RecordChangesAsync(turn, _before, _shared);
             _turn = null;
             Status = next is not null ? ThreadStatus.Starting : result.Outcome == TurnOutcome.Failed ? ThreadStatus.Failed : ThreadStatus.Idle;
         }

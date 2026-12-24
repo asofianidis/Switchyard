@@ -88,6 +88,34 @@ public class UndoTests
     }
 
     [Fact]
+    public async Task Work_done_next_to_another_thread_says_so_and_asks_first()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var other = host.Thread("acp");
+        other.Send(new Prompt("slow", []));
+        await WaitAsync(() => Said(other) == "working");
+        var (folder, thread, turn) = await EditedAsync(host);
+        Assert.True(turn.Changes!.Shared);
+        await other.StopAsync();
+        ThreadEntry Slow() => other.Snapshot().Entries[0];
+        await WaitAsync(() => !other.IsBusy && Slow().Changes is not null);
+        Assert.True(Slow().Changes!.Shared);
+
+        var model = new MainViewModel(host.Workspace);
+        var view = model.Projects[0].Threads.Single(t => t.Controller == thread);
+        await model.ToggleChangesAsync(view);
+        Assert.Contains("Another thread", model.ConfirmText);
+        Assert.Equal("agent\n", File.ReadAllText(Path.Combine(folder, "a.txt")));
+        await model.ConfirmCommand.ExecuteAsync(null);
+        Assert.Equal("one\ntwo\n", File.ReadAllText(Path.Combine(folder, "a.txt")));
+
+        thread.Send(new Prompt("edit files", []));
+        await WaitAsync(() => !thread.IsBusy && thread.Snapshot().Entries.Last(e => e.Kind == EntryKind.User).Changes is not null);
+        Assert.False(thread.Snapshot().Entries.Last(e => e.Kind == EntryKind.User).Changes!.Shared); // Alone again.
+    }
+
+    [Fact]
     public async Task Ignored_files_survive_a_changed_gitignore()
     {
         await using var host = new TestHost();

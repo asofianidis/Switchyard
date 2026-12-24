@@ -100,6 +100,15 @@ sealed class WindowHost
         await PumpAsync();
     }
 
+    public async Task DragAsync(Control control, double by)
+    {
+        var from = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), Window)!.Value;
+        Window.MouseDown(from, MouseButton.Left);
+        for (var step = 1; step <= 4; step++) { Window.MouseMove(from + new Point(by * step / 4, 0)); await PumpAsync(40); }
+        Window.MouseUp(from + new Point(by, 0), MouseButton.Left);
+        await PumpAsync();
+    }
+
     public async Task TypeAsync(string text) { Window.KeyTextInput(text); await PumpAsync(); }
 
     public async Task PressAsync(PhysicalKey key, bool command = false)
