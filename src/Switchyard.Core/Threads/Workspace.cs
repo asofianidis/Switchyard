@@ -48,6 +48,12 @@ public sealed class Workspace : IAsyncDisposable
         return project;
     }
 
+    public void SetSetupCommand(Project project, string? command)
+    {
+        project.SetupCommand = string.IsNullOrWhiteSpace(command) ? null : command.Trim();
+        SaveProjects();
+    }
+
     /// <summary>Forgets a project and its threads. Files, branches and worktrees stay on disk.</summary>
     public async Task RemoveProjectAsync(string id)
     {

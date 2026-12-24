@@ -134,12 +134,36 @@ public sealed class MarkdownView : StackPanel
         var body = new ScrollViewer
         {
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Content = new SelectableTextBlock { Text = code, FontFamily = Mono, FontSize = 12.5, LineHeight = 19, Margin = new Thickness(12, 2, 12, 12) },
+            Content = new SelectableTextBlock { FontFamily = Mono, FontSize = 12.5, LineHeight = 19, Margin = new Thickness(12, 2, 12, 12) },
         };
+        Colour((SelectableTextBlock)body.Content, code, Highlighter.For(language));
         var border = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Child = new StackPanel { Children = { header, body } } };
         border[!Border.BackgroundProperty] = border.GetResourceObservable("Sunken").ToBinding();
         border[!Border.BorderBrushProperty] = border.GetResourceObservable("Line").ToBinding();
         return border;
+    }
+
+    static void Colour(SelectableTextBlock block, string code, Highlighter? highlighter)
+    {
+        if (highlighter is null || code.Length > 40_000) { block.Text = code; return; }
+        var (inBlock, plain) = (false, new System.Text.StringBuilder());
+        void Flush() { if (plain.Length > 0) block.Inlines!.Add(new Run(plain.ToString())); plain.Clear(); }
+        foreach (var (line, index) in code.ReplaceLineEndings("\n").Split('\n').Select((l, i) => (l, i)))
+        {
+            if (index > 0) plain.Append('\n');
+            var at = 0;
+            foreach (var token in highlighter.Scan(line, ref inBlock))
+            {
+                plain.Append(line, at, token.Start - at);
+                Flush();
+                var run = new Run(line.Substring(token.Start, token.Length));
+                run[!TextElement.ForegroundProperty] = block.GetResourceObservable($"Code{token.Kind}").ToBinding();
+                block.Inlines!.Add(run);
+                at = token.Start + token.Length;
+            }
+            plain.Append(line, at, line.Length - at);
+        }
+        Flush();
     }
 
     static Control TableOf(Table table)

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Switchyard.App.Controls;
 using Switchyard.Core;
 using Switchyard.Core.Git;
 using Switchyard.Core.Threads;
@@ -11,6 +12,11 @@ public sealed partial class FileViewModel(FileChange change) : ObservableObject
 {
     [ObservableProperty] public partial FileChange Change { get; set; } = change;
     [ObservableProperty] public partial bool Included { get; set; } = true;
+
+    /// <summary>The lines to commit, when it is not the whole file.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(PartLabel))] public partial DiffPart? Part { get; set; }
+    public string? PartLabel => Part is { } part ? part.Lines.Count == 1 ? "1 line" : $"{part.Lines.Count} lines" : null;
+    [RelayCommand] void WholeFile() => Part = null;
     public string Name => Path.GetFileName(Change.Path.TrimEnd('/'));
     public string Folder => Path.GetDirectoryName(Change.Path)?.Replace('\\', '/') ?? "";
     public string Letter => Change.Kind switch { ChangeKind.Added or ChangeKind.Untracked => "A", ChangeKind.Deleted => "D", ChangeKind.Renamed => "R", ChangeKind.Conflicted => "!", _ => "M" };
@@ -79,6 +85,38 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     [ObservableProperty] public partial bool CanPull { get; set; }
     [ObservableProperty] public partial FileViewModel? SelectedFile { get; set; }
     [ObservableProperty] public partial string? Diff { get; set; }
+
+    /// <summary>The lines picked in the diff, for a comment or for a commit of just those.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanPickLines), nameof(PickLabel), nameof(CommentHint))] public partial DiffSelection? Selection { get; set; }
+    [ObservableProperty] public partial string LineComment { get; set; } = "";
+    FileViewModel? ShownFile => ShowsUncommitted ? SelectedFile : SelectedCommittedFile;
+    public string? DiffPath => ShownFile?.Change.Path;
+    public bool CanPickLines => ShowsUncommitted && Selection is { HasChanges: true } && SelectedFile is { Change.Kind: not (ChangeKind.Deleted or ChangeKind.Conflicted) };
+    public string PickLabel => SelectedFile?.Part is null ? "Commit only these lines" : "Commit these lines too";
+    public string CommentHint => $"Comment on {Selection?.Where} for the agent";
+
+    /// <summary>Puts the picked lines and the comment into the message, where more can be added before it is sent.</summary>
+    [RelayCommand]
+    void AddComment()
+    {
+        if (_thread is null || Selection is not { } selection || DiffPath is not { } file || LineComment.Trim() is not { Length: > 0 } comment) return;
+        var fence = "```";
+        while (selection.Text.Contains(fence, StringComparison.Ordinal)) fence += "`";
+        _thread.AddToDraft($"{file}, {selection.Where}:\n{fence}diff\n{selection.Text}\n{fence}\n{comment}");
+        LineComment = "";
+        Selection = null;
+    }
+
+    [RelayCommand]
+    void PickLines()
+    {
+        if (!CanPickLines || Selection is not { } selection || SelectedFile is not { } file || Diff is not { } diff) return;
+        var lines = DiffPart.Split(diff);
+        var picked = Enumerable.Range(selection.First, selection.Last - selection.First + 1).Where(i => lines[i].StartsWith('+') || lines[i].StartsWith('-'));
+        file.Part = new DiffPart(diff, (file.Part?.Lines ?? new HashSet<int>()).Concat(picked).ToHashSet());
+        file.Included = true;
+        Selection = null;
+    }
     [ObservableProperty] public partial string CommitMessage { get; set; } = "";
     [ObservableProperty] public partial string BranchFilter { get; set; } = "";
     [ObservableProperty] public partial IReadOnlyList<Branch> Branches { get; set; } = [];
@@ -307,7 +345,8 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         finally { if (path == _path) LoadingPullRequest = false; }
     }
 
-    partial void OnSelectedFileChanged(FileViewModel? value) => _ = LoadDiffAsync();
+    partial void OnDiffChanged(string? value) => OnPropertyChanged(nameof(DiffPath));
+    partial void OnSelectedFileChanged(FileViewModel? value) { Selection = null; _ = LoadDiffAsync(); }
 
     async Task LoadDiffAsync()
     {
@@ -316,6 +355,11 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         try
         {
             var diff = await workspace.Git.GetDiffAsync(path, file.Change);
+            if (file.Part is { } part && part.Diff != diff)
+            {
+                file.Part = null;
+                report($"{file.Change.Path} has changed, so the lines you chose to commit are no longer chosen.");
+            }
             if (file == SelectedFile && ShowsUncommitted) Diff = diff.Length == 0 ? "No text changes to show." : diff;
         }
         catch (GitException e) { Diff = e.Message; }
@@ -335,7 +379,11 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     {
         if (string.IsNullOrWhiteSpace(CommitMessage) && !Amend) throw new GitException("Write a commit message first.");
         var thread = _thread;
-        await workspace.Git.CommitAsync(path, Files.Where(f => f.Included).Select(f => f.Change).ToList(), CommitMessage.Trim(), Amend);
+        var chosen = Files.Where(f => f.Included).ToList();
+        var whole = chosen.Where(f => f.Part is null).Select(f => f.Change).ToList();
+        if (whole.Count == chosen.Count) await workspace.Git.CommitAsync(path, whole, CommitMessage.Trim(), Amend);
+        else await workspace.Git.CommitPartsAsync(path, whole, [.. chosen.Where(f => f.Part is not null).Select(f => (f.Change, f.Part!))], CommitMessage.Trim(), Amend);
+        foreach (var file in chosen) file.Part = null;
         if (thread == _thread) (CommitMessage, Amend) = ("", false);
         else if (thread is not null) thread.CommitDraft = ""; // The user moved on while the commit ran.
     }

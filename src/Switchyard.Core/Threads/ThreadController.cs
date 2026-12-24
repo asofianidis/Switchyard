@@ -33,6 +33,7 @@ public sealed class ThreadController : IAsyncDisposable
     bool _noSnapshots;
     volatile bool _shared;
     bool _stopping;
+    CancellationTokenSource? _setup;
     bool _saveScheduled;
     volatile bool _disposed;
 
@@ -254,6 +255,7 @@ public sealed class ThreadController : IAsyncDisposable
             {
                 var path = await _workspace.CreateWorktreeAsync(Record);
                 lock (_gate) Record.WorktreePath = path;
+                if (_workspace.GetProject(Record.ProjectId).SetupCommand is { } command) await SetUpAsync(command, path);
             }
             if (!retry)
             {
@@ -292,6 +294,38 @@ public sealed class ThreadController : IAsyncDisposable
             await CloseSessionAsync();
             Finish(new TurnCompleted(TurnOutcome.Failed, e.Message));
         }
+    }
+
+    /// <summary>Prepares a new worktree. The agent starts even if this fails, and the transcript shows what went wrong.</summary>
+    async Task SetUpAsync(string command, string folder)
+    {
+        using var cancel = new CancellationTokenSource();
+        var entry = new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Tool, Streaming = true, Tool = new ToolCall("setup", ToolKind.Execute, "Set up the worktree") { Detail = command } };
+        lock (_gate)
+        {
+            if (_stopping || _disposed) return;
+            _setup = cancel;
+            Add(entry);
+        }
+        Touch();
+        var (status, output) = (ToolStatus.Failed, "");
+        try
+        {
+            // Through a variable, because cmd has its own idea of quotes in arguments.
+            var result = OperatingSystem.IsWindows()
+                ? await ProcessRunner.RunAsync("cmd.exe", ["/d", "/c", "%SWITCHYARD_SETUP%"], folder, new Dictionary<string, string> { ["SWITCHYARD_SETUP"] = command }, timeout: TimeSpan.FromMinutes(20), ct: cancel.Token)
+                : await ProcessRunner.RunAsync("/bin/sh", ["-c", command], folder, timeout: TimeSpan.FromMinutes(20), ct: cancel.Token);
+            (status, output) = (result.Ok ? ToolStatus.Completed : ToolStatus.Failed, $"{result.Output}{result.Error}{(result.Ok ? "" : $"\nIt ended with exit code {result.ExitCode}.")}");
+        }
+        catch (OperationCanceledException) { status = ToolStatus.Cancelled; }
+        catch (Exception e) when (e is TimeoutException or IOException or System.ComponentModel.Win32Exception) { output = e.Message; }
+        lock (_gate)
+        {
+            _setup = null;
+            entry.Streaming = false;
+            entry.Tool = entry.Tool! with { Status = status, Output = Clip(output) };
+        }
+        Touch();
     }
 
     /// <summary>Null when there is nothing to go back to, such as outside a repository. That never stops a turn.</summary>
@@ -447,6 +481,7 @@ public sealed class ThreadController : IAsyncDisposable
             _stopping = true;
             ReturnQueue();
             session = Status == ThreadStatus.Starting ? null : _session;
+            _setup?.Cancel();
         }
         Touch();
         if (session is null) return; // RunAsync sees the flag once the session is open.
@@ -685,6 +720,7 @@ public sealed class ThreadController : IAsyncDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        lock (_gate) _setup?.Cancel();
         await CloseSessionAsync();
         lock (_gate) foreach (var request in _requests) KeepPlan(request, false);
         Save();
@@ -694,6 +730,7 @@ public sealed class ThreadController : IAsyncDisposable
     internal async Task DiscardAsync()
     {
         _disposed = true;
+        lock (_gate) _setup?.Cancel();
         await CloseSessionAsync();
         lock (_saveGate) _workspace.TryDelete(Record.Id);
     }

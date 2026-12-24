@@ -173,22 +173,27 @@ public sealed class GitService
         return null;
     }
 
-    public async Task<string> GetDiffAsync(string path, FileChange file)
+    public async Task<string> GetDiffAsync(string path, FileChange file) => Hunks(await GetPatchAsync(path, file));
+
+    /// <summary>The user's own settings for diffs must not change the format, because parts of it are applied again.</summary>
+    static readonly string[] PlainDiff = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=3", "--src-prefix=a/", "--dst-prefix=b/"];
+
+    static async Task<string> GetPatchAsync(string path, FileChange file)
     {
         // Status paths are relative to the top of the repository, which may be above the open folder.
         var root = (await RunAsync(path, ["rev-parse", "--show-toplevel"])).TrimEnd('\n', '\r');
         ProcessResult result;
         if (file.Kind == ChangeKind.Untracked)
-            result = await TryAsync(root, ["diff", "--no-ext-diff", "--no-index", "--", OperatingSystem.IsWindows() ? "NUL" : "/dev/null", file.Path]);
+            result = await TryAsync(root, [.. PlainDiff, "--no-index", "--", OperatingSystem.IsWindows() ? "NUL" : "/dev/null", file.Path]);
         else
         {
             var hasHead = (await TryAsync(root, ["rev-parse", "--verify", "--quiet", "HEAD"])).Ok;
             string[] paths = file.OriginalPath is null ? [file.Path] : [file.OriginalPath, file.Path];
-            result = await TryAsync(root, ["diff", "--no-ext-diff", hasHead ? "HEAD" : "--cached", "-M", "--", .. paths]);
+            result = await TryAsync(root, [.. PlainDiff, hasHead ? "HEAD" : "--cached", "-M", "--", .. paths]);
         }
         // --no-index exits with 1 when the files differ.
         if (!result.Ok && !(file.Kind == ChangeKind.Untracked && result.ExitCode == 1)) throw new GitException(result.Message);
-        return Hunks(result.Output);
+        return result.Output;
     }
 
     static string Hunks(string diff) => diff.IndexOf("\n@@", StringComparison.Ordinal) is >= 0 and var hunk ? diff[(hunk + 1)..] : diff;
@@ -228,6 +233,35 @@ public sealed class GitService
         await RunAsync(root, ["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], input: paths + "\0");
         // Restricting the commit to these paths leaves anything else the user staged alone.
         return await RunAsync(root, ["commit", .. (string[])(amend ? ["--amend"] : []), .. (string[])(amend && message.Length == 0 ? ["--no-edit"] : ["-m", message]), .. fromInput], TimeSpan.FromMinutes(5), paths);
+    });
+
+    /// <summary>Commits some files whole and only chosen lines of others. What stays behind is still there, uncommitted.</summary>
+    public Task CommitPartsAsync(string path, IReadOnlyList<FileChange> files, IReadOnlyList<(FileChange File, DiffPart Part)> parts, string message, bool amend = false) => LockedAsync(path, async () =>
+    {
+        if (amend) await RequireOwnCommitAsync(path);
+        var root = await GetRootAsync(path);
+        // Everything outside the choice comes from the last commit, which would throw away the other side of a merge.
+        if ((await TryAsync(root, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"])).Ok) throw new GitException("A merge is in progress, so commit whole files.");
+        var hasHead = (await TryAsync(root, ["rev-parse", "--verify", "--quiet", "HEAD"])).Ok;
+        static string Paths(IEnumerable<FileChange> files) => string.Concat(files.SelectMany(f => f.OriginalPath is null ? [f.Path] : new[] { f.OriginalPath, f.Path }).Select(p => p + "\0"));
+        var output = await WithIndexCopyAsync(root, async index =>
+        {
+            await RunAsync(root, hasHead ? ["read-tree", "--reset", "HEAD"] : ["read-tree", "--empty"], index: index);
+            if (files.Count > 0) await RunAsync(root, ["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], input: Paths(files), index: index);
+            foreach (var (file, part) in parts)
+            {
+                var patch = await GetPatchAsync(root, file);
+                if (Hunks(patch) != part.Diff) throw new GitException($"{file.Path} has changed since you chose lines in it. Look at it again first.");
+                if (patch.Contains('\uFFFD')) throw new GitException($"{file.Path} is not UTF-8 text, so it can only be committed whole.");
+                var head = patch.IndexOf("\n@@", StringComparison.Ordinal);
+                if (head < 0 || file.Kind is ChangeKind.Deleted or ChangeKind.Conflicted) throw new GitException($"{file.Path} can only be committed whole.");
+                await RunAsync(root, ["apply", "--cached", "--whitespace=nowarn", "-"], input: patch[..(head + 1)] + part.ToHunks(), index: index);
+            }
+            return await RunAsync(root, ["commit", .. (string[])(amend ? ["--amend"] : []), .. (string[])(amend && message.Length == 0 ? ["--no-edit"] : ["-m", message])], TimeSpan.FromMinutes(5), index: index);
+        });
+        // The user's own index still has the earlier versions, which would look like staged changes back to them.
+        await RunAsync(root, ["reset", "--quiet", "--pathspec-from-file=-", "--pathspec-file-nul"], input: Paths([.. files, .. parts.Select(p => p.File)]));
+        return output;
     });
 
     public Task PushAsync(string path) => LockedAsync(path, async () =>

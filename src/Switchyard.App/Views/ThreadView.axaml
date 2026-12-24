@@ -74,7 +74,7 @@
             <StackPanel>
               <SelectableTextBlock Text="{Binding Detail}" Classes="mono" TextWrapping="Wrap" Margin="12,10" IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
               <ScrollViewer MaxHeight="360" HorizontalScrollBarVisibility="Auto" IsVisible="{Binding Diff, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Margin="0,0,0,8">
-                <c:DiffView Text="{Binding Diff}" FontFamily="{StaticResource Mono}" Added="{DynamicResource AddedWash}" Removed="{DynamicResource RemovedWash}" Muted="{DynamicResource InkFaint}" />
+                <c:DiffView FilePath="{Binding Detail}" Text="{Binding Diff}" FontFamily="{StaticResource Mono}" Added="{DynamicResource AddedWash}" Removed="{DynamicResource RemovedWash}" Muted="{DynamicResource InkFaint}" />
               </ScrollViewer>
               <ScrollViewer MaxHeight="280" HorizontalScrollBarVisibility="Auto" IsVisible="{Binding Output, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <SelectableTextBlock Text="{Binding Output}" Classes="mono" Foreground="{DynamicResource InkSoft}" Margin="12,4,12,12" LineHeight="17" />
@@ -243,7 +243,7 @@
                       <c:MarkdownView Text="{Binding Request.Detail}" IsVisible="{Binding IsPlan}" />
                       <Border Background="{DynamicResource Sunken}" CornerRadius="7" IsVisible="{Binding Request.Diff, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Padding="0,6">
                         <ScrollViewer MaxHeight="220" HorizontalScrollBarVisibility="Auto">
-                          <c:DiffView Text="{Binding Request.Diff}" FontFamily="{StaticResource Mono}" Added="{DynamicResource AddedWash}" Removed="{DynamicResource RemovedWash}" Muted="{DynamicResource InkFaint}" />
+                          <c:DiffView FilePath="{Binding Request.Detail}" Text="{Binding Request.Diff}" FontFamily="{StaticResource Mono}" Added="{DynamicResource AddedWash}" Removed="{DynamicResource RemovedWash}" Muted="{DynamicResource InkFaint}" />
                         </ScrollViewer>
                       </Border>
                       <ItemsControl ItemsSource="{Binding Questions}">

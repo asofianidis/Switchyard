@@ -37,6 +37,9 @@ public sealed class Project
     public string Id { get; set; } = Guid.NewGuid().ToString("n");
     public required string Name { get; set; }
     public required string Path { get; set; }
+
+    /// <summary>Runs in every new worktree before its agent starts, such as `npm install`.</summary>
+    public string? SetupCommand { get; set; }
 }
 
 /// <summary>
