@@ -220,7 +220,24 @@
             </ItemsControl>
           </ScrollViewer>
 
-          <TextBlock Text="{Binding Selected.QueueLabel}" Classes="faint" TextTrimming="CharacterEllipsis" IsVisible="{Binding Selected.QueueLabel, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <StackPanel Spacing="4" IsVisible="{Binding Selected.QueueLabel, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}">
+            <TextBlock Text="{Binding Selected.QueueLabel}" Classes="faint" FontSize="12" Margin="4,0" />
+            <ScrollViewer MaxHeight="132">
+              <ItemsControl ItemsSource="{Binding Selected.Queue}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:QueuedViewModel">
+                    <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="12,2,4,2" Margin="0,2">
+                      <Grid ColumnDefinitions="*,Auto,Auto">
+                        <TextBlock Text="{Binding Text, Converter={x:Static v:Labels.OneLine}}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding Text}" />
+                        <Button Grid.Column="1" Classes="quiet small" Content="Edit" Command="{Binding EditCommand}" ToolTip.Tip="Move it back to the message box" />
+                        <Button Grid.Column="2" Classes="quiet small" Content="Remove" Command="{Binding RemoveCommand}" />
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </StackPanel>
 
           <Border x:Name="Composer" Classes="card" CornerRadius="12" DataContext="{Binding Selected}" x:DataType="vm:ThreadViewModel" DragDrop.AllowDrop="True">
             <StackPanel>

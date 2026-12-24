@@ -52,12 +52,15 @@ public sealed class ThreadController : IAsyncDisposable
     public event Action<ThreadController>? Changed;
     public event Action<ThreadController, TurnOutcome>? TurnEnded;
 
+    /// <summary>The agent stopped to ask for something.</summary>
+    public event Action<ThreadController, InputRequest>? InputNeeded;
+
     public string WorkingDirectory => Record.WorktreePath ?? _workspace.GetProject(Record.ProjectId).Path;
     public bool IsBusy { get { lock (_gate) return _busy; } }
 
-    public (IReadOnlyList<ThreadEntry> Entries, IReadOnlyList<InputRequest> Requests, IReadOnlyList<string> Queued) Snapshot()
+    public (IReadOnlyList<ThreadEntry> Entries, IReadOnlyList<InputRequest> Requests, IReadOnlyList<Prompt> Queued) Snapshot()
     {
-        lock (_gate) return ([.. Record.Entries], [.. _requests], [.. Record.Queue.Select(p => p.Text)]);
+        lock (_gate) return ([.. Record.Entries], [.. _requests], [.. Record.Queue]);
     }
 
     public void Configure(string providerId, string? model, string? effort, PermissionMode mode)
@@ -176,6 +179,20 @@ public sealed class ThreadController : IAsyncDisposable
             else { _busy = true; Status = ThreadStatus.Starting; _ = RunAsync(prompt); }
         }
         Touch();
+    }
+
+    /// <summary>Takes one message out of the queue. False when it has already been sent.</summary>
+    public bool Unqueue(Prompt prompt)
+    {
+        lock (_gate)
+        {
+            // Two queued messages can read the same, so this looks for the very one.
+            var at = Record.Queue.FindIndex(p => ReferenceEquals(p, prompt));
+            if (at < 0) return false;
+            Record.Queue.RemoveAt(at);
+        }
+        Touch();
+        return true;
     }
 
     async Task RunAsync(Prompt prompt, bool retry = false)
@@ -452,6 +469,7 @@ public sealed class ThreadController : IAsyncDisposable
         }
         if (ended is not null) Finish(ended);
         else Touch();
+        if (e is InputRequested asked) InputNeeded?.Invoke(this, asked.Request);
     }
 
     void Merge(ToolUpdated t)

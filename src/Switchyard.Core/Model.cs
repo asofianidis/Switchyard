@@ -117,6 +117,9 @@ public sealed class AppSettings
     public PermissionMode LastMode { get; set; } = PermissionMode.Ask;
     public string? LastThreadId { get; set; }
 
+    /// <summary>Tell the user when an agent finishes or needs them while they are in another app.</summary>
+    public bool Notifications { get; set; } = true;
+
     [JsonIgnore]
     public object Gate { get; } = new();
 

@@ -66,6 +66,14 @@ public sealed partial class AttachmentViewModel(string path, Action<AttachmentVi
     [RelayCommand] void Remove() => remove(this);
 }
 
+public sealed partial class QueuedViewModel(Prompt prompt, Action<QueuedViewModel> edit, Action<QueuedViewModel> remove) : ObservableObject
+{
+    public Prompt Prompt { get; } = prompt;
+    public string Text { get; } = prompt.ImagePaths.Count switch { 0 => prompt.Text, 1 => $"{prompt.Text}  (1 image)", var n => $"{prompt.Text}  ({n} images)" };
+    [RelayCommand] void Edit() => edit(this);
+    [RelayCommand] void Remove() => remove(this);
+}
+
 public sealed partial class ThreadViewModel : ObservableObject
 {
     const int Page = 150;
@@ -101,6 +109,12 @@ public sealed partial class ThreadViewModel : ObservableObject
     /// <summary>Adds below whatever the user has already typed, never over it.</summary>
     public void AddToDraft(string text) => Draft = string.IsNullOrWhiteSpace(Draft) ? text : $"{Draft.TrimEnd()}\n\n{text}";
 
+    void AddToDraft(Prompt prompt)
+    {
+        AddToDraft(prompt.Text);
+        foreach (var image in prompt.ImagePaths) Attach(image);
+    }
+
     /// <summary>Unsent text of the side panel, kept while another thread is shown.</summary>
     public string CommitDraft { get; set; } = "";
     public (string Title, string Body, bool Draft)? PullRequestDraft { get; set; }
@@ -109,6 +123,7 @@ public sealed partial class ThreadViewModel : ObservableObject
     public ObservableCollection<EntryViewModel> Entries { get; } = [];
     public ObservableCollection<RequestViewModel> Requests { get; } = [];
     public ObservableCollection<AttachmentViewModel> Attachments { get; } = [];
+    public ObservableCollection<QueuedViewModel> Queue { get; } = [];
 
     [ObservableProperty] public partial string Title { get; set; } = "";
     [ObservableProperty] public partial ThreadStatus Status { get; set; }
@@ -208,11 +223,7 @@ public sealed partial class ThreadViewModel : ObservableObject
     /// <summary>Copies the controller's state here. Runs on the UI thread, at most once per frame batch.</summary>
     public void Sync(bool full)
     {
-        foreach (var returned in Controller.TakeReturned())
-        {
-            AddToDraft(returned.Text);
-            foreach (var image in returned.ImagePaths) Attach(image);
-        }
+        foreach (var returned in Controller.TakeReturned()) AddToDraft(returned);
         var (entries, requests, queued) = Controller.Snapshot();
         Title = Controller.Record.Title;
         if (Mode.Mode != Controller.Record.Mode) // The agent changed it, for example after a plan was approved.
@@ -229,7 +240,12 @@ public sealed partial class ThreadViewModel : ObservableObject
         IsBusy = Controller.IsBusy;
         IsEmpty = entries.Count == 0;
         CanChooseWorktree = IsEmpty && Controller.Record.WorktreePath is null;
-        QueueLabel = queued.Count == 0 ? null : queued.Count == 1 ? $"Queued: {queued[0]}" : $"{queued.Count} messages queued";
+        QueueLabel = queued.Count == 0 ? null : queued.Count == 1 ? "Sends when this turn ends" : $"{queued.Count} messages send in order when this turn ends";
+        if (!queued.SequenceEqual(Queue.Select(q => q.Prompt), ReferenceEqualityComparer.Instance))
+        {
+            Queue.Clear();
+            foreach (var prompt in queued) Queue.Add(new QueuedViewModel(prompt, q => { if (Controller.Unqueue(q.Prompt)) AddToDraft(q.Prompt); }, q => Controller.Unqueue(q.Prompt)));
+        }
         if (Controller.Record.Usage is { ContextTokens: > 0 } usage)
             UsageLabel = usage.ContextWindow is > 0 and var window ? $"{(double)usage.ContextTokens / window:P0} of context" : $"{usage.ContextTokens / 1000.0:0.#}k tokens";
         if (!full) return;
