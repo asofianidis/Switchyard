@@ -658,6 +658,13 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     }
 
     [RelayCommand]
+    void ResolveConflict()
+    {
+        if (_thread is null || PullRequest is not { } pr) return;
+        _thread.AddToDraft($"Pull request #{pr.Pr.Number} conflicts with its base branch. Fetch {pr.Pr.BaseBranch}, merge it into {pr.Pr.HeadBranch} and resolve the conflicts so that both sides keep working. Run the tests, then tell me what you decided for each conflict before you push.");
+    }
+
+    [RelayCommand]
     void AddressReview()
     {
         if (_thread is null || PullRequest is not { } pr) return;
