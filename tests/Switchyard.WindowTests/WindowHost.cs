@@ -56,7 +56,13 @@ sealed class WindowHost
                 window.Show();
                 model.AddProject(repo);
                 var host = new WindowHost { Repo = repo, Workspace = workspace, Model = model, Window = window };
-                try { await host.PumpAsync(); await test(host); }
+                try
+                {
+                    // Lists fill again when an agent is found, which can take the button away that a test is about to click.
+                    await host.UntilAsync(() => workspace.Catalog.Drivers.All(d => workspace.GetStatus(d.Info.Id) is not null), "the search for agents");
+                    await host.PumpAsync();
+                    await test(host);
+                }
                 catch when (Environment.GetEnvironmentVariable("SWITCHYARD_SHOTS") is { Length: > 0 }) { host.Shot("failed"); throw; }
                 finally { model.CloseTerminals(); window.Close(); await workspace.DisposeAsync(); }
                 return 0;

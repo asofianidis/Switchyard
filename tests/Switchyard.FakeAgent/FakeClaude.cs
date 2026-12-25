@@ -3,6 +3,9 @@ using System.Text.Json.Nodes;
 /// <summary>Speaks enough of Claude Code's streaming JSON to test its driver. The prompt text picks the behaviour.</summary>
 static class FakeClaude
 {
+    /// <summary>A small orange PNG.</summary>
+    public const string Picture = "iVBORw0KGgoAAAANSUhEUgAAAEAAAAAoCAIAAADBrGu+AAAAPUlEQVR42u3PQQkAAAgEsGtpFLPaxgw+hcEKLNP1WgQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQELhZEcIbxuEz/ZgAAAABJRU5ErkJggg==";
+
     static void Out(JsonObject m) { Console.Out.WriteLine(m.ToJsonString()); Console.Out.Flush(); }
     static void Assistant(JsonObject block) => Out(new JsonObject { ["type"] = "assistant", ["message"] = new JsonObject { ["id"] = Guid.NewGuid().ToString(), ["content"] = new JsonArray(block) } });
     static void Say(string text) => Assistant(new JsonObject { ["type"] = "text", ["text"] = text });
@@ -94,6 +97,13 @@ static class FakeClaude
                     {
                         case "plan": Use("c1", "ExitPlanMode", plan); Ask("ExitPlanMode", (JsonObject)plan.DeepClone()); break;
                         case "question": Use("c1", "AskUserQuestion", questions); Ask("AskUserQuestion", (JsonObject)questions.DeepClone()); break;
+                        case "picture":
+                            Use("p1", "Read", new JsonObject { ["file_path"] = "shot.png" });
+                            Out(new JsonObject { ["type"] = "user", ["message"] = new JsonObject { ["content"] = new JsonArray(new JsonObject { ["type"] = "tool_result", ["tool_use_id"] = "p1", ["content"] = new JsonArray(
+                                new JsonObject { ["type"] = "text", ["text"] = "a picture" },
+                                new JsonObject { ["type"] = "image", ["source"] = new JsonObject { ["type"] = "base64", ["media_type"] = "image/png", ["data"] = Picture } }) }) } });
+                            Result();
+                            break;
                         case "tasks":
                             foreach (var id in (string[])["1", "2"])
                             {

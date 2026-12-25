@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -109,10 +110,29 @@ public sealed class AppStore : IDisposable
     string ImageFolder(string threadId) => Path.Combine(Home, "images", threadId);
 
     /// <summary>Where to save an image that has no file yet, such as a pasted one. It is deleted with the thread.</summary>
-    public string NewImagePath(string threadId)
+    public string NewImagePath(string threadId, string extension = ".png")
     {
         Directory.CreateDirectory(ImageFolder(threadId));
-        return Path.Combine(ImageFolder(threadId), $"pasted-{Guid.NewGuid().ToString("n")[..8]}.png");
+        return Path.Combine(ImageFolder(threadId), $"pasted-{Guid.NewGuid().ToString("n")[..8]}{extension}");
+    }
+
+    const int MostImageText = 30_000_000;
+
+    /// <summary>Saves an image that a tool returned, once even when the agent repeats it. Null when it is not one, or too big.</summary>
+    public string? SaveToolImage(string threadId, string data, string? type)
+    {
+        var extension = type switch { "image/png" => ".png", "image/jpeg" or "image/jpg" => ".jpg", "image/gif" => ".gif", "image/webp" => ".webp", _ => null };
+        if (extension is null || data.Length > MostImageText) return null;
+        try
+        {
+            var bytes = Convert.FromBase64String(data);
+            var path = Path.Combine(ImageFolder(threadId), $"tool-{Convert.ToHexStringLower(SHA256.HashData(bytes))[..16]}{extension}");
+            if (File.Exists(path)) return path;
+            Directory.CreateDirectory(ImageFolder(threadId));
+            File.WriteAllBytes(path, bytes);
+            return path;
+        }
+        catch (Exception e) when (e is FormatException or IOException or UnauthorizedAccessException) { Log.Write("Could not keep an image of a tool", e); return null; }
     }
 
     public void DeleteThread(string id)

@@ -521,7 +521,7 @@ sealed partial class AcpSession : IAgentSession
                 "failed" => ToolStatus.Failed,
                 "pending" or "in_progress" => ToolStatus.Running,
                 _ => null,
-            });
+            }) { Images = ToolImage.In(content.Where(c => c.Str("type") == "content").Select(c => c.Obj("content")).OfType<JsonObject>()) };
     }
 
     public ValueTask DisposeAsync() => _peer.DisposeAsync();

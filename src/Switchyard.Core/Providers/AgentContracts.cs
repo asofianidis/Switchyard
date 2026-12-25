@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+
 namespace Switchyard.Core.Providers;
 
 public abstract record AgentEvent;
@@ -14,7 +16,18 @@ public sealed record UserText(string ItemId, string Text, DateTimeOffset? At = n
 public sealed record ReasoningDelta(string ItemId, string Text) : AgentEvent;
 /// <summary>Adds a tool call or merges into it: null fields keep their earlier value.</summary>
 public sealed record ToolUpdated(string ItemId, ToolKind? Kind = null, string? Title = null, string? Detail = null,
-    string? Output = null, string? Diff = null, ToolStatus? Status = null) : AgentEvent;
+    string? Output = null, string? Diff = null, ToolStatus? Status = null) : AgentEvent
+{
+    /// <summary>The images that it returned. None keeps the earlier ones.</summary>
+    public IReadOnlyList<ToolImage> Images { get; init; } = [];
+}
+/// <summary>An image as a file on disk, or as Base64 data of a type such as "image/png".</summary>
+public sealed record ToolImage(string? Path, string? Data = null, string? Type = null)
+{
+    /// <summary>Those among the content of a tool's result, in the form that MCP and ACP share.</summary>
+    internal static IReadOnlyList<ToolImage> In(IEnumerable<JsonObject> content) =>
+        [.. content.Where(c => c.Str("type") == "image" && c.Str("data") is { Length: > 0 }).Select(c => new ToolImage(null, c.Str("data"), c.Str("mimeType")))];
+}
 public sealed record ToolOutputDelta(string ItemId, string Text) : AgentEvent;
 public sealed record PlanUpdated(IReadOnlyList<PlanStep> Steps) : AgentEvent;
 public sealed record InputRequested(InputRequest Request) : AgentEvent;

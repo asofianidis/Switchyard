@@ -95,6 +95,14 @@ async Task<string> Turn(string text)
         Say(r!["decision"]!.GetValue<string>());
         return "end_turn";
     }
+    if (text == "picture")
+    {
+        var content = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "a picture" }, new JsonObject { ["type"] = "image", ["data"] = FakeClaude.Picture, ["mimeType"] = "image/png" });
+        if (codex) Notify("item/completed", new JsonObject { ["threadId"] = "t1", ["item"] = new JsonObject { ["type"] = "mcpToolCall", ["id"] = "p1", ["server"] = "browser", ["tool"] = "shot", ["status"] = "completed", ["result"] = new JsonObject { ["content"] = content } } });
+        else for (var i = 0; i < 2; i++) // Told twice, as agents do that repeat all of a call with every change.
+            Update(new JsonObject { ["sessionUpdate"] = i == 0 ? "tool_call" : "tool_call_update", ["toolCallId"] = "p1", ["title"] = "Shot", ["status"] = "completed", ["content"] = new JsonArray([.. content.Select(c => new JsonObject { ["type"] = "content", ["content"] = c!.DeepClone() })]) });
+        return "end_turn";
+    }
     if (text.EndsWith("more access"))
     {
         var r = await Ask("item/permissions/requestApproval", new JsonObject { ["threadId"] = "t1", ["turnId"] = "u1", ["itemId"] = "p1", ["cwd"] = "/", ["reason"] = null, ["permissions"] = new JsonObject

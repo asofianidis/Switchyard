@@ -19,6 +19,8 @@ public sealed record ToolCall(string Id, ToolKind Kind, string Title)
     public string? Detail { get; init; }
     public string? Output { get; init; }
     public string? Diff { get; init; }
+    /// <summary>Files with the images that it returned, such as screenshots.</summary>
+    public IReadOnlyList<string>? Images { get; init; }
     public ToolStatus Status { get; init; } = ToolStatus.Running;
 }
 

@@ -68,6 +68,7 @@ public sealed partial class ToolEntry : EntryViewModel
     [ObservableProperty] public partial string? Detail { get; set; }
     [ObservableProperty] public partial string? Output { get; set; }
     [ObservableProperty] public partial string? Diff { get; set; }
+    [ObservableProperty] public partial IReadOnlyList<ImageViewModel> Images { get; set; } = [];
     [ObservableProperty] public partial IconKind Icon { get; set; }
     [ObservableProperty] public partial bool IsRunning { get; set; }
     [ObservableProperty] public partial bool IsFailed { get; set; }
@@ -85,6 +86,7 @@ public sealed partial class ToolEntry : EntryViewModel
         Detail = tool.Detail;
         Output = Ansi.Plain(tool.Output ?? "").TrimEnd() is { Length: > 0 } output ? output : null;
         Diff = tool.Diff;
+        if (!(tool.Images ?? []).SequenceEqual(Images.Select(i => i.Path))) Images = [.. (tool.Images ?? []).Select(p => new ImageViewModel(p))];
         IsRunning = tool.Status == ToolStatus.Running;
         IsFailed = tool.Status == ToolStatus.Failed;
         StatusText = tool.Status switch { ToolStatus.Running => "Running", ToolStatus.Failed => "Failed", ToolStatus.Cancelled => "Stopped", _ => "" };
@@ -93,6 +95,7 @@ public sealed partial class ToolEntry : EntryViewModel
             ToolKind.Execute => IconKind.Terminal, ToolKind.Edit => IconKind.Edit, ToolKind.Read => IconKind.File, ToolKind.Search => IconKind.Search,
             ToolKind.Fetch => IconKind.Globe, ToolKind.Agent => IconKind.Agent, _ => IconKind.Dot,
         };
+        if (Images.Count > 0) Counts = Images.Count == 1 ? "1 image" : $"{Images.Count} images";
         if (tool.Diff is { } diff)
         {
             var lines = diff.Split('\n');

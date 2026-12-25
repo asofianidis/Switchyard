@@ -424,7 +424,12 @@ sealed class CodexSession : IAgentSession
                 break;
             case "mcpToolCall":
                 _emit(new ToolUpdated(id, ToolKind.Other, $"{item.Str("server")}: {item.Str("tool")}", item["arguments"]?.ToJsonString(),
-                    done ? (item["error"] ?? item["result"])?.ToJsonString() : null, Status: status));
+                    done ? OutputOf(item) : null, Status: status) { Images = ToolImage.In(item.Obj("result").Items("content")) });
+                break;
+            case "imageView" when item.Str("path") is { } seen: _emit(new ToolUpdated(id, ToolKind.Read, "Look at an image", seen, Status: status) { Images = [new(seen)] }); break;
+            case "imageGeneration":
+                IReadOnlyList<ToolImage> made = !done ? [] : item.Str("savedPath") is { } saved ? [new(saved)] : item.Str("result") is { Length: > 0 } data ? [new(null, data, "image/png")] : [];
+                _emit(new ToolUpdated(id, ToolKind.Other, "Make an image", item.Str("revisedPrompt"), Status: status) { Images = made });
                 break;
             case "webSearch": _emit(new ToolUpdated(id, ToolKind.Fetch, $"Search the web for {item.Str("query")}", Status: status)); break;
             case "collabToolCall" or "collabAgentToolCall":
@@ -433,6 +438,16 @@ sealed class CodexSession : IAgentSession
                 break;
             case "contextCompaction" when done: _emit(new Notice("The conversation was compacted to free up context.")); break;
         }
+    }
+
+    /// <summary>The text of what a server's tool returned. Its images are shown on their own.</summary>
+    static string? OutputOf(JsonObject call)
+    {
+        if (call["error"] is { } error) return error.ToJsonString();
+        var result = call.Obj("result");
+        var content = result.Items("content").ToList();
+        if (content.Count == 0 || content.Any(c => c.Str("type") is not ("text" or "image"))) return result?.ToJsonString();
+        return string.Join('\n', content.Select(c => c.Str("text")).OfType<string>());
     }
 
     void OnRequest(string method, JsonObject p, JsonNode id)
