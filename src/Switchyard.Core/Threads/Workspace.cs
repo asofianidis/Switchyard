@@ -35,7 +35,7 @@ public sealed class Workspace : IAsyncDisposable
     public AppSettings Settings { get; }
     public ProviderCatalog Catalog { get; private set; }
     public GitService Git { get; } = new();
-    public GitHubService GitHub { get; } = new();
+    public GitHubService GitHub { get; internal set; } = new();
     public IReadOnlyList<Project> Projects => _projects;
     public IEnumerable<ThreadController> Threads => _threads.Values;
 
@@ -239,6 +239,42 @@ public sealed class Workspace : IAsyncDisposable
         var start = Math.Max(0, at - 30);
         var end = Math.Min(text.Length, Math.Max(at, 0) + match.Length + 80);
         return $"{(start > 0 ? "…" : "")}{text[start..end].ReplaceLineEndings(" ")}{(end < text.Length ? "…" : "")}";
+    }
+
+    /// <summary>Whether a branch can be a thread's own, which the default one never is. No while that cannot be found out.</summary>
+    public async Task<bool> IsWorkBranchAsync(Project project, string path, string branch)
+    {
+        var (name, certain) = await Git.GetDefaultBranchAsync(path, branch);
+        if (branch == name) return false;
+        if (certain) return true;
+        try { return branch != await GitHub.GetDefaultBranchAsync(project.Path); }
+        catch (GitHubException) { return false; }
+    }
+
+    int _settling;
+
+    /// <summary>Asks GitHub which pull requests were merged, and settles the threads that they came from.</summary>
+    public async Task SettleMergedAsync()
+    {
+        if (Interlocked.Exchange(ref _settling, 1) == 1) return;
+        try
+        {
+            foreach (var project in _projects.ToList())
+            {
+                var open = Threads.Where(t => t.Record is { Archived: false, SettledAt: null } r && r.ProjectId == project.Id && !t.IsBusy).ToList();
+                // A worktree belongs to its thread, so whatever is checked out there now counts.
+                foreach (var thread in open.Where(t => t.Record.WorktreePath is { } path && Directory.Exists(path))) await thread.FindBranchAsync();
+                if (open.All(t => t.Record.Branch is null) || !Directory.Exists(project.Path)) continue;
+                try
+                {
+                    var main = await GitHub.GetDefaultBranchAsync(project.Path); // A branch may have been saved before there was a remote.
+                    foreach (var pr in (await GitHub.ListMergedAsync(project.Path)).Where(p => p.HeadBranch != main))
+                        foreach (var thread in open) thread.SettleIfMerged(pr);
+                }
+                catch (GitHubException) { } // No GitHub, or no connection. The side panel tells the user.
+            }
+        }
+        finally { Volatile.Write(ref _settling, 0); }
     }
 
     public async Task DeleteThreadAsync(ThreadController thread)

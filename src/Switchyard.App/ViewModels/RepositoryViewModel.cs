@@ -386,6 +386,14 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         catch (GitException e) { Diff = e.Message; }
     }
 
+    Task<bool> IsWorkBranchAsync(ThreadViewModel thread, string path, string branch) => workspace.IsWorkBranchAsync(workspace.GetProject(thread.Controller.Record.ProjectId), path, branch);
+
+    /// <summary>The user committed or proposed the thread's work on this branch, so it is the thread's own.</summary>
+    async Task ClaimBranchAsync(ThreadViewModel? thread, string path, string? branch)
+    {
+        if (thread is not null && branch is not null && await IsWorkBranchAsync(thread, path, branch)) thread.Controller.SetBranch(branch);
+    }
+
     async Task RefreshPullRequestAsync(string path, string branch, RepoStatus status)
     {
         _pullRequestAt = DateTimeOffset.Now;
@@ -397,7 +405,13 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
             if (found is not null) found = await workspace.GitHub.GetAsync(path, found.Number);
             var open = await workspace.GitHub.ListOpenAsync(path);
             var me = found is { IsOpen: true } ? await workspace.GitHub.MeAsync(path) : null;
+            var owner = found is not null && workspace.Settings.InboxSidebar && _thread is { } current && await IsWorkBranchAsync(current, path, branch) ? current : null;
             if (path != _path || branch != _pullRequestBranch) return;
+            if (found is not null && owner is { } thread && thread == _thread)
+            {
+                if (thread.Controller.Record.WorktreePath == path) thread.Controller.SetBranch(branch);
+                thread.Controller.SettleIfMerged(found);
+            }
             PullRequest = found is null ? null : new PullRequestViewModel(found) { CanReview = found.IsOpen && found.Author != me };
             OpenPullRequests = open.Where(p => p.Number != found?.Number).Select(p => new PullRequestViewModel(p)).ToList();
             GitHubProblem = null;
@@ -462,7 +476,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     async Task CommitCoreAsync(string path)
     {
         if (string.IsNullOrWhiteSpace(CommitMessage) && !Amend) throw new GitException("Write a commit message first.");
-        var thread = _thread;
+        var (thread, branch) = (_thread, Status?.Branch);
         var chosen = Files.Where(f => f.Included).ToList();
         var whole = chosen.Where(f => f.Part is null).Select(f => f.Change).ToList();
         if (whole.Count == chosen.Count) await workspace.Git.CommitAsync(path, whole, CommitMessage.Trim(), Amend);
@@ -470,6 +484,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         foreach (var file in chosen) file.Part = null;
         if (thread == _thread) (CommitMessage, Amend) = ("", false);
         else if (thread is not null) thread.CommitDraft = ""; // The user moved on while the commit ran.
+        await ClaimBranchAsync(thread, path, branch);
     }
 
     [RelayCommand] Task Commit() => RunAsync(CommitCoreAsync);
@@ -565,7 +580,9 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         if (string.IsNullOrWhiteSpace(NewTitle)) throw new GitHubException("Give the pull request a title.");
         var (thread, title, body, target, draft) = (_thread, NewTitle.Trim(), NewBody, NewBase ?? Status?.DefaultBranch, NewDraft);
         if (CanPush) await workspace.Git.PushAsync(path);
+        var branch = Status?.Branch;
         await workspace.GitHub.CreateAsync(path, title, body, target, draft);
+        await ClaimBranchAsync(thread, path, branch);
         if (thread == _thread) NewTitle = NewBody = "";
         else if (thread is not null) thread.PullRequestDraft = null;
     }, true);
