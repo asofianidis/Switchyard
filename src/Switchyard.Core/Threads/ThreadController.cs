@@ -166,7 +166,7 @@ public sealed class ThreadController : IAsyncDisposable
     public void Rename(string title)
     {
         if (string.IsNullOrWhiteSpace(title)) return;
-        lock (_gate) Record.Title = title.Trim();
+        lock (_gate) (Record.Title, Record.AutoTitle) = (title.Trim(), null);
         Touch();
     }
 
@@ -294,7 +294,7 @@ public sealed class ThreadController : IAsyncDisposable
                     Record.NativeSessionId = null;
                     if (Record.Entries.Count > 0) handoff = Handoff();
                 }
-                if (!Record.Entries.Any(e => e.Kind == EntryKind.User) && Record.Title == "New thread") Record.Title = prompt.Text.Length > 0 ? TitleFrom(prompt.Text) : prompt.ImagePaths is [var first, ..] && !Prompt.IsImage(first) ? Path.GetFileName(first) : "Image";
+                if (!Record.Entries.Any(e => e.Kind == EntryKind.User) && Record.Title == "New thread") NameIt(prompt.Text.Length > 0 ? TitleFrom(prompt.Text) : prompt.ImagePaths is [var first, ..] && !Prompt.IsImage(first) ? Path.GetFileName(first) : "Image", true);
                 if (retry) Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Notice, Text = Restarted });
                 else Add(_turn = new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.User, Text = prompt.Text, Images = prompt.ImagePaths.Count > 0 ? prompt.ImagePaths : null });
             }
@@ -337,13 +337,14 @@ public sealed class ThreadController : IAsyncDisposable
             // A command has to stay as it was typed, so the note waits for the next message.
             if (_setupNote is { } note && !message.Text.StartsWith('/')) { message = message with { Text = $"{message.Text}\n\n{note}".Trim() }; _setupNote = null; }
             await session.SendAsync(handoff is null ? message : message with { Text = handoff + message.Text });
+            if (_unnamed) _ = SuggestTitleAsync(session, prompt.Text);
         }
         catch (Exception e)
         {
             // The process can report a lost session and exit before the message is written.
             // Its output may still be on the way, so allow for a retry to take over.
             if (e is AgentException) await Task.Delay(250);
-            if (Superseded()) return;
+            if (Superseded() || _disposed) return;
             await CloseSessionAsync();
             Finish(new TurnCompleted(TurnOutcome.Failed, e.Message));
         }
@@ -441,6 +442,7 @@ public sealed class ThreadController : IAsyncDisposable
         await _sessionLock.WaitAsync();
         try
         {
+            if (_disposed) throw new AgentException("The thread was closed."); // Nobody would stop an agent that starts now.
             SessionOptions options;
             string providerId;
             lock (_gate)
@@ -521,6 +523,21 @@ public sealed class ThreadController : IAsyncDisposable
         return new StringBuilder("You are continuing a conversation that began in another coding agent. This is its transcript")
             .Append(skipped > 0 ? $" ({skipped} older messages left out)" : "").Append(". The files on disk already include its changes.\n\n<transcript>\n")
             .AppendJoin('\n', kept).Append("</transcript>\n\nThe user's new message:\n\n").ToString();
+    }
+
+    bool _unnamed; // Its title is only the start of a long message.
+
+    void NameIt(string title, bool mayImprove = false)
+    {
+        Record.Title = Record.AutoTitle = title;
+        _unnamed = mayImprove && _prompt is { } prompt && prompt.Text.Trim() is { Length: > 40 } text && !text.StartsWith('/');
+    }
+
+    async Task SuggestTitleAsync(IAgentSession session, string text)
+    {
+        _unnamed = false;
+        try { if (await session.SuggestTitleAsync(text.Length > 4000 ? text[..4000] : text) is { Length: > 0 } title) Apply(new TitleSuggested(title)); }
+        catch (Exception e) when (e is AgentException or IOException or OperationCanceledException or ObjectDisposedException) { Log.Write($"No title was made: {e.Message}"); } // The first words do.
     }
 
     public static string TitleFrom(string text)
@@ -655,6 +672,7 @@ public sealed class ThreadController : IAsyncDisposable
                     KeepPlan(withdrawn, false);
                     if (_requests.Count == 0) Status = _busy ? ThreadStatus.Running : ThreadStatus.Idle; // A server can ask between turns too.
                     break;
+                case TitleSuggested t when Record.AutoTitle is { } auto && Record.Title == auto && t.Title.Trim().Length > 0: NameIt(TitleFrom(t.Title)); break;
                 case UsageUpdated u: Record.Usage = u.Usage with { ContextWindow = u.Usage.ContextWindow ?? Record.Usage?.ContextWindow, CostUsd = u.Usage.CostUsd ?? Record.Usage?.CostUsd }; break;
                 case LimitsUpdated l: _workspace.ReportLimits(Record.ProviderId, l.Windows); break;
                 case CommandsUpdated c: _workspace.ReportCommands(Record.ProviderId, Record.ProjectId, c.Commands); break;

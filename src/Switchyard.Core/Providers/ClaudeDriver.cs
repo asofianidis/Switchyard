@@ -249,6 +249,9 @@ sealed class ClaudeSession : IAgentSession
         if (request.Str("tool_name") == "ExitPlanMode" && decision.Str("behavior") == "allow") _emit(new ModeChanged(PermissionMode.Ask));
     }
 
+    public async Task<string?> SuggestTitleAsync(string text) =>
+        (await ControlAsync(new JsonObject { ["subtype"] = "generate_session_title", ["description"] = text, ["persist"] = false })).Str("title");
+
     static bool IsRule(JsonObject suggestion) => suggestion.Str("type") == "addRules" && suggestion.Str("behavior") == "allow";
 
     Task RespondAsync(string requestId, JsonObject response) => _process.SendAsync(new JsonObject

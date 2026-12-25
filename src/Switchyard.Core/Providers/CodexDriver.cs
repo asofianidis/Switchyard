@@ -275,6 +275,7 @@ sealed class CodexSession : IAgentSession
                 _emit(new PlanUpdated(p.Items("plan").Select(s => new PlanStep(s.Str("step") ?? "",
                     s.Str("status") switch { "completed" => StepStatus.Completed, "inProgress" => StepStatus.InProgress, _ => StepStatus.Pending })).ToList()));
                 break;
+            case "thread/name/updated" when p.Str("threadName") is { Length: > 0 } name: _emit(new TitleSuggested(name)); break;
             case "thread/tokenUsage/updated" when p.Obj("tokenUsage") is { } usage:
                 _emit(new UsageUpdated(new TokenUsage(usage.Obj("last").Long("totalTokens") ?? 0, usage.Long("modelContextWindow"))));
                 break;

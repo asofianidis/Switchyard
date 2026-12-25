@@ -85,6 +85,16 @@ public class LiveClaudeTests
     static bool Paused(ThreadController t) => t.Status == ThreadStatus.NeedsInput || !t.IsBusy;
 
     [Fact]
+    public Task A_long_message_gets_a_short_title() => WithClaudeAsync("haiku", PermissionMode.Ask, async thread =>
+    {
+        thread.Send(new Prompt("When I click the save button on the settings page twice in a row, the whole page freezes. Do not look at any files, only reply with the word OK.", []));
+        await WaitAsync(() => !thread.IsBusy, 90);
+        await WaitAsync(() => !thread.Record.Title.StartsWith("When I click"), 20);
+        TestContext.Current.TestOutputHelper?.WriteLine($"Title: {thread.Record.Title}");
+        Assert.InRange(thread.Record.Title.Length, 3, 60);
+    });
+
+    [Fact]
     public Task Leaving_full_access_mid_turn_makes_the_next_action_ask() => WithClaudeAsync("haiku", PermissionMode.FullAccess, async thread =>
     {
         thread.Send(new Prompt("Do these two steps strictly one after the other, never in parallel. 1: run the shell command `sleep 8` in the foreground. 2: after it has finished, use the Write tool to create after.txt containing hi.", []));

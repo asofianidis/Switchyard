@@ -295,6 +295,27 @@ public class WindowTests
     });
 
     [Fact]
+    public Task Closing_can_leave_the_app_running() => WindowHost.RunAsync(async w =>
+    {
+        w.Model.ShowSettings = true;
+        w.Model.Schedule.AddCommand.Execute(null);
+        w.Model.Schedule.Text = "Look for outdated dependencies and open a pull request for each.\nLeave major versions alone.";
+        w.Model.Schedule.SaveCommand.Execute(null);
+        w.Model.Schedule.AddCommand.Execute(null);
+        await w.PumpAsync();
+        w.Named<TextBox>("TaskText").BringIntoView();
+        await w.PumpAsync();
+        w.Shot("schedule");
+        w.Model.KeepRunning = true;
+        w.Window.Close();
+        await w.PumpAsync();
+        Assert.False(w.Window.IsVisible);
+        w.Model.ShowWindow();
+        Assert.True(w.Window.IsVisible);
+        w.Model.KeepRunning = false;
+    });
+
+    [Fact]
     public Task Lines_can_be_commented_on_and_committed_alone() => WindowHost.RunAsync(async w =>
     {
         await w.SendAsync("hello");

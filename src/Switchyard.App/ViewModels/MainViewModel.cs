@@ -146,6 +146,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         Workspace = workspace;
         Repository = new RepositoryViewModel(workspace, Report, Ask);
+        Schedule = new ScheduleViewModel(workspace, Projects, Report, ShowStarted);
         Repository.StartOnPullRequest += StartOnPullRequestAsync;
         workspace.SavingChanged += problem => Dispatcher.UIThread.Post(() => Report(problem is null ? "Everything is saved again." : $"Your threads and settings cannot be saved right now. {problem}\nSwitchyard keeps trying. Quitting before it works loses the latest messages."));
         if (workspace.Store.Unreadable is { Count: > 0 } left) Report($"{(left.Count == 1 ? "A file" : $"{left.Count} files")} could not be read and {(left.Count == 1 ? "was" : "were")} left out. Nothing was deleted:\n{string.Join('\n', left.Take(5))}");
@@ -654,6 +655,7 @@ public sealed partial class MainViewModel : ObservableObject
         HasProjects = Projects.Count > 0;
         foreach (var folder in folders) await CloseTerminalAsync(folder);
         await Workspace.RemoveProjectAsync(project.Project.Id);
+        Schedule.Sync();
     });
 
     [RelayCommand]
@@ -809,6 +811,43 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>The user clicked a notification.</summary>
     public event Action? ShowWindowRequested;
+    public void ShowWindow() => ShowWindowRequested?.Invoke();
+
+    public static string KeepRunningLabel { get; } = $"Keep running when the window is closed, with an icon in the {(OperatingSystem.IsMacOS() ? "menu bar" : "system tray")}";
+    public bool KeepRunning
+    {
+        get => Workspace.Settings.KeepRunning;
+        set { Workspace.Settings.KeepRunning = value; Save(nameof(KeepRunning)); }
+    }
+
+    public ScheduleViewModel Schedule { get; }
+
+    public void WatchSchedule()
+    {
+        void Look()
+        {
+            foreach (var thread in Workspace.StartDueTasks(DateTime.Now)) ShowStarted(thread);
+            Schedule.Sync();
+        }
+        Look();
+        new DispatcherTimer(TimeSpan.FromSeconds(20), DispatcherPriority.Background, (_, _) => Look()).Start();
+    }
+
+    /// <summary>Lists a thread that began on its own, without taking the user there.</summary>
+    void ShowStarted(ThreadController thread)
+    {
+        if (Projects.FirstOrDefault(p => p.Project.Id == thread.Record.ProjectId) is { } project) Add(project, thread);
+    }
+
+    [RelayCommand] void MoveProjectUp(ProjectViewModel project) => MoveProject(project, -1);
+    [RelayCommand] void MoveProjectDown(ProjectViewModel project) => MoveProject(project, 1);
+    void MoveProject(ProjectViewModel project, int by)
+    {
+        var from = Projects.IndexOf(project);
+        if (from < 0 || from + by < 0 || from + by >= Projects.Count) return;
+        Projects.Move(from, from + by);
+        Workspace.MoveProject(project.Project, by);
+    }
 
     [RelayCommand]
     void RestoreThread(ThreadViewModel thread)

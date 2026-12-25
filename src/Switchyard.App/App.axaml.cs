@@ -3,6 +3,8 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
+using Avalonia.Platform;
+using Avalonia.Threading;
 using Switchyard.App.ViewModels;
 using Switchyard.App.Views;
 using Switchyard.Core;
@@ -23,7 +25,12 @@ public sealed class App : Application
         {
             var store = new AppStore();
             Log.Start(store.Home);
-            if (!store.TryLock()) { Stop("Switchyard is already open. Use the window that is running."); return; } // Two copies would overwrite each other's threads.
+            if (!store.TryLock())
+            {
+                if (store.CallRunning()) { Environment.Exit(0); return; }
+                Stop("Switchyard is already open. Use the window that is running."); // Two copies would overwrite each other's threads.
+                return;
+            }
             workspace = new Workspace(store);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -38,6 +45,28 @@ public sealed class App : Application
         window.RestoreSize(workspace.Settings);
         desktop.MainWindow = window;
         model.WatchForUpdates();
+        model.WatchSchedule();
+        void Show() => Dispatcher.UIThread.Post(model.ShowWindow);
+        workspace.Store.OnCalled(Show);
+        if (this.TryGetFeature<IActivatableLifetime>() is { } activation) activation.Activated += (_, e) => { if (e.Kind == ActivationKind.Reopen) Show(); }; // A click in the Dock.
+        TrayIcon? tray = null;
+        void ShowTray()
+        {
+            if (tray is null && model.KeepRunning)
+            {
+                NativeMenuItem Item(string text, Action action) { var item = new NativeMenuItem(text); item.Click += (_, _) => action(); return item; }
+                tray = new TrayIcon
+                {
+                    Icon = window.Icon, ToolTipText = "Switchyard",
+                    Menu = new NativeMenu { Item("Open Switchyard", Show), Item("New thread", () => { Show(); model.NewThread(null); }), new NativeMenuItemSeparator(), Item("Quit", () => { if (!model.MayQuit(() => desktop.TryShutdown())) Show(); else desktop.TryShutdown(); }) },
+                };
+                tray.Clicked += (_, _) => Show();
+                TrayIcon.SetIcons(this, [tray]);
+            }
+            if (tray is not null) tray.IsVisible = model.KeepRunning;
+        }
+        ShowTray();
+        model.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainViewModel.KeepRunning)) ShowTray(); };
         var closing = false;
         desktop.ShutdownRequested += async (_, e) =>
         {

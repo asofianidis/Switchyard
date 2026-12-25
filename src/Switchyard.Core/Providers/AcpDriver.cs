@@ -340,6 +340,7 @@ sealed partial class AcpSession : IAgentSession
     void OnUpdate(JsonObject update)
     {
         var kind = update.Str("sessionUpdate");
+        if (kind == "session_info_update" && update.Str("title") is { Length: > 0 } title) { _emit(new TitleSuggested(title)); return; }
         if (kind == "current_mode_update") OnAgentMode(update.Str("currentModeId"));
         else if (kind == "config_option_update") OnAgentMode(update.Items("configOptions").FirstOrDefault(o => o.Str("category") == "mode").Str("currentValue"));
         else if (kind == "available_commands_update")
