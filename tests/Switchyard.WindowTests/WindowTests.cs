@@ -332,6 +332,32 @@ public class WindowTests
     });
 
     [Fact]
+    public Task Search_scrolls_to_a_match_in_long_output() => WindowHost.RunAsync(async w =>
+    {
+        await w.SendAsync("hello");
+        await w.UntilAsync(() => w.Thread is { IsBusy: false, Entries.Count: 2 }, "an answer");
+        var output = string.Join('\n', Enumerable.Range(1, 300).Select(i => i == 200 ? "here is the needle" : $"line {i}"));
+        w.Thread.Controller.Record.Entries.Add(new() { Id = "tool", Kind = EntryKind.Tool, Tool = new("tool", ToolKind.Execute, "Run a command") { Detail = "npm test", Output = output, Status = ToolStatus.Completed } });
+        var diff = "@@ -1,200 +1,200 @@\n" + string.Join('\n', Enumerable.Range(1, 200).Select(i => i == 150 ? "+a thimble" : $" line {i}"));
+        w.Thread.Controller.Record.Entries.Add(new() { Id = "edit", Kind = EntryKind.Tool, Tool = new("edit", ToolKind.Edit, "Edit") { Detail = "a.cs", Diff = diff, Status = ToolStatus.Completed } });
+        w.Thread.Sync(true);
+        w.Model.SearchText = "needle";
+        await w.UntilAsync(() => w.Model.SearchHits.Count == 1, "a search result");
+        w.Model.OpenHitCommand.Execute(w.Model.SearchHits[0]);
+        await w.PumpAsync();
+        var block = w.All<SelectableTextBlock>().Single(b => b.Text == output);
+        Assert.Equal("needle", block.SelectedText);
+        bool InView(Control c, double y) => c.FindAncestorOfType<ScrollViewer>() is { } inner && y >= inner.Offset.Y && y < inner.Offset.Y + inner.Viewport.Height
+            && c.TranslatePoint(new Point(0, y), w.Named<ScrollViewer>("Scroller")) is { } at && at.Y >= 0 && at.Y < w.Named<ScrollViewer>("Scroller").Bounds.Height;
+        Assert.True(InView(block, 199 * 17 + 8));
+        w.Shot("search-output");
+        w.Thread.FindText = "thimble";
+        await w.PumpAsync();
+        Assert.True(InView(w.All<DiffView>().Single(d => d.Text == diff), 150 * 18 + 9));
+        w.Shot("search-diff");
+    });
+
+    [Fact]
     public Task Keys_and_clicks_go_to_the_side_they_are_meant_for() => WindowHost.RunAsync(async w =>
     {
         await w.SendAsync("left");

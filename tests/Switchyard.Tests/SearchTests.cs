@@ -1,6 +1,7 @@
 using Switchyard.App.ViewModels;
 using Switchyard.Core;
 using Switchyard.Core.Providers;
+using Switchyard.Core.Threads;
 using static Switchyard.Tests.TestHost;
 
 namespace Switchyard.Tests;
@@ -25,6 +26,54 @@ public class SearchTests
         Assert.Null(found[0].Snippet);
         Assert.Matches("^….*the Needle is here.*…$", found[1].Snippet);
         Assert.Empty(host.Workspace.Search("haystack"));
+    }
+
+    [Fact]
+    public async Task Search_covers_what_tools_did_after_messages()
+    {
+        await using var host = new TestHost();
+        ThreadController With(string title, ThreadEntry entry, int daysAgo)
+        {
+            var thread = host.Thread("acp");
+            thread.Rename(title);
+            thread.Record.Entries.Add(entry);
+            thread.Record.UpdatedAt = DateTimeOffset.Now.AddDays(-daysAgo);
+            return thread;
+        }
+        static ThreadEntry Tool(string id, ToolCall tool) => new() { Id = id, Kind = EntryKind.Tool, Tool = tool };
+        var command = With("a", Tool("1", new("1", ToolKind.Execute, "Run a command") { Detail = "npm run Needle" }), 1);
+        var output = With("b", Tool("2", new("2", ToolKind.Execute, "Run a command") { Detail = "npm test", Output = "ok\n\u001b[31mnee\u001b[0mdle failed" }), 2);
+        var changes = With("c", Tool("3", new("3", ToolKind.Edit, "Edit a.cs") { Diff = "@@ -1 +1 @@\n-old\n+needle" }), 3);
+        var said = With("d", new() { Id = "4", Kind = EntryKind.Assistant, Text = "the needle" }, 4);
+        said.Record.Entries.Add(Tool("5", new("5", ToolKind.Read, "Read needle.txt")));
+        With("e", new() { Id = "6", Kind = EntryKind.Notice, Text = "needle" }, 5);
+
+        var found = host.Workspace.Search("needle");
+        Assert.Equal([said, command, output, changes], found.Select(f => f.Thread));
+        Assert.Equal(["the needle", "Command: npm run Needle", "Output: ok needle failed", "Changes: @@ -1 +1 @@ -old +needle"], found.Select(f => f.Snippet));
+    }
+
+    [Fact]
+    public async Task Find_opens_the_row_of_a_tool_and_closes_it_again()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("acp");
+        foreach (var id in (string[])["1", "2"]) thread.Record.Entries.Add(new() { Id = id, Kind = EntryKind.Tool, Tool = new(id, ToolKind.Execute, "Run") { Output = "a match" } });
+        thread.Record.Entries.Add(new() { Id = "3", Kind = EntryKind.User, Text = "match" });
+        var view = new ThreadViewModel(host.Workspace, thread);
+        view.Sync(true);
+        var rows = view.Entries.OfType<ToolEntry>().ToList();
+        rows[0].Expanded = true; // By the user, so it stays.
+        view.FindAt("match", rows[1].Entry);
+        Assert.Equal("2 of 3", view.FindLabel);
+        Assert.True(rows[1].Expanded);
+        view.FindOlderCommand.Execute(null);
+        Assert.Equal((true, false), (rows[0].Expanded, rows[1].Expanded));
+        view.FindOlderCommand.Execute(null);
+        view.FindOlderCommand.Execute(null);
+        Assert.True(rows[1].Expanded);
+        view.CloseFindCommand.Execute(null);
+        Assert.Equal((true, false), (rows[0].Expanded, rows[1].Expanded));
     }
 
     [Fact]

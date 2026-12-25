@@ -62,7 +62,7 @@ public sealed partial class InboxGroup(string name, string empty) : ObservableOb
 public enum ThreadFilter { All, NeedsYou, Working, Unread }
 public sealed record FilterChoice(ThreadFilter Filter, string Name);
 
-public sealed record SearchHit(ThreadController Thread, string Title, string? Snippet, bool IsArchived)
+public sealed record SearchHit(ThreadController Thread, string Title, string? Snippet, bool IsArchived, ThreadEntry? Entry = null)
 {
     public string? Where => IsArchived ? "Archived" : null;
 }
@@ -1117,7 +1117,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (!IsSearching) { SearchHits = []; return; }
         await Task.Delay(150); // Lets typing settle.
         if (value != SearchText) return;
-        var hits = await Task.Run(() => Workspace.Search(value.Trim()).Select(f => new SearchHit(f.Thread, f.Thread.Record.Title, f.Snippet, f.Thread.Record.Archived)).ToList());
+        var hits = await Task.Run(() => Workspace.Search(value.Trim()).Select(f => new SearchHit(f.Thread, f.Thread.Record.Title, f.Snippet, f.Thread.Record.Archived, f.Entry)).ToList());
         if (value != SearchText) return;
         SearchHits = hits;
         NothingFound = hits.Count == 0;
@@ -1130,9 +1130,8 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (AllThreads.FirstOrDefault(t => t.Controller == hit.Thread) is { } open) Select(open);
         else if (Workspace.Threads.Contains(hit.Thread)) Restore(hit.Thread);
-        if (hit.Snippet is null || Selected?.Controller != hit.Thread) return;
-        Selected.IsFinding = true;
-        Selected.FindText = SearchText.Trim();
+        if (hit.Entry is null || Selected?.Controller != hit.Thread) return;
+        Selected.FindAt(SearchText.Trim(), hit.Entry);
     }
 
     // Preferences.
