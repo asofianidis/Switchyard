@@ -80,6 +80,10 @@ sealed partial class AcpSession : IAgentSession
     readonly AcpLaunch _launch;
     readonly Action<AgentEvent> _emit;
     readonly ConcurrentDictionary<string, JsonNode> _permissions = new();
+    /// <summary>Questions of the agent, each with the form it wants filled in. Null stands for a page to open.</summary>
+    readonly ConcurrentDictionary<string, (JsonNode Id, JsonNode? Form)> _questions = new();
+    /// <summary>Someone is there to answer. Not so when the agent is only asked for its models or its earlier conversations.</summary>
+    bool _attended;
     volatile PermissionMode _mode;
     JsonObject? _modeOption;
     List<string> _modes = [];
@@ -104,7 +108,11 @@ sealed partial class AcpSession : IAgentSession
         _info = info;
         _launch = launch;
         _emit = emit;
-        _peer.OnNotification = (method, p) => { if (method == "session/update") OnUpdate(p.Obj("update") ?? []); };
+        _peer.OnNotification = (method, p) => 
+        {
+            if (method == "session/update") OnUpdate(p.Obj("update") ?? []);
+            else if (method == "$/cancel_request" && p["requestId"] is { } id) Withdraw(id.ToJsonString());
+        };
         _peer.OnRequest = OnRequest;
         _peer.OnExit = reason => emit(new SessionExited(reason));
         process.OnPlainText = line => { if (Url().Match(line) is { Success: true } url) emit(new Notice($"{info.Name} printed a link: {url.Value}")); };
@@ -117,6 +125,7 @@ sealed partial class AcpSession : IAgentSession
     {
         _process.Start();
         var client = new JsonObject { ["fs"] = new JsonObject { ["readTextFile"] = false, ["writeTextFile"] = false }, ["terminal"] = false };
+        if (_attended) client["elicitation"] = new JsonObject { ["form"] = new JsonObject(), ["url"] = new JsonObject() };
         return await _peer.RequestAsync("initialize", new JsonObject
         {
             ["protocolVersion"] = 1,
@@ -175,6 +184,7 @@ sealed partial class AcpSession : IAgentSession
 
     public async Task StartAsync(CancellationToken ct)
     {
+        _attended = !_options.OneQuestion;
         var capabilities = await ConnectAsync(ct);
         JsonNode? session;
         try { session = await OpenSessionAsync(capabilities, ct); }
@@ -370,10 +380,26 @@ sealed partial class AcpSession : IAgentSession
             await AnswerAsync(id, new InputAnswer()); // The specification requires "cancelled" for these.
             _emit(new InputWithdrawn(id));
         }
+        foreach (var id in _questions.Keys)
+            if (_questions.TryRemove(id, out var question))
+            {
+                await _peer.ReplyAsync(question.Id, new JsonObject { ["action"] = "cancel" });
+                _emit(new InputWithdrawn(id));
+            }
+    }
+
+    /// <summary>The agent no longer needs an answer.</summary>
+    void Withdraw(string request)
+    {
+        JsonNode? id = _questions.TryRemove(request, out var question) ? question.Id : _permissions.TryRemove(request, out var permission) ? permission : null;
+        if (id is null) return;
+        _ = _peer.ReplyErrorAsync(id, -32800, "Request cancelled");
+        _emit(new InputWithdrawn(request));
     }
 
     public Task AnswerAsync(string requestId, InputAnswer answer)
     {
+        if (_questions.TryRemove(requestId, out var question)) return _peer.ReplyAsync(question.Id, McpForm.Reply(question.Form, answer));
         if (!_permissions.TryRemove(requestId, out var id)) return Task.CompletedTask;
         return _peer.ReplyAsync(id, new JsonObject
         {
@@ -385,6 +411,21 @@ sealed partial class AcpSession : IAgentSession
 
     void OnRequest(string method, JsonObject p, JsonNode id)
     {
+        if (method == "elicitation/create" && _attended)
+        {
+            var (request, message, form) = (id.ToJsonString(), p.Str("message"), p["requestedSchema"]);
+            if (McpForm.Request(request, _info.Name, message, form, p.Str("url")) is { } asked)
+            {
+                _questions[request] = (id, form?.DeepClone());
+                _emit(new InputRequested(asked));
+            }
+            else
+            {
+                _ = _peer.ReplyAsync(id, McpForm.Reply(null, new InputAnswer()));
+                _emit(McpForm.Declined(_info.Name, message, p.Str("url")));
+            }
+            return;
+        }
         if (method != "session/request_permission")
         {
             _ = _peer.ReplyErrorAsync(id, -32601, "Method not found");
