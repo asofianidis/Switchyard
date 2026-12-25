@@ -600,8 +600,11 @@ public class WindowTests
     [Fact]
     public Task Settings_open_and_close() => WindowHost.RunAsync(async w =>
     {
+        await w.SendAsync("hello");
+        await w.UntilAsync(() => w.Thread is { IsBusy: false, Entries.Count: 2 }, "an answer");
         w.Model.ToggleSettingsCommand.Execute(null);
         await w.PumpAsync(500);
+        Assert.Equal("1 turn", w.Model.Usage.Total?.Turns);
         Assert.Single(w.All<SettingsView>());
         w.Shot("settings");
         foreach (var section in w.All<TabItem>().Where(t => t.FindAncestorOfType<SettingsView>() is not null).ToList())

@@ -20,6 +20,8 @@ public sealed record PlanUpdated(IReadOnlyList<PlanStep> Steps) : AgentEvent;
 public sealed record InputRequested(InputRequest Request) : AgentEvent;
 public sealed record InputWithdrawn(string RequestId) : AgentEvent;
 public sealed record UsageUpdated(TokenUsage Usage) : AgentEvent;
+/// <summary>All that the session has used so far, not only in this turn.</summary>
+public sealed record TotalsUpdated(SessionTotals Totals) : AgentEvent;
 public sealed record LimitsUpdated(IReadOnlyList<UsageWindow> Windows) : AgentEvent;
 /// <summary>The slash commands that the agent understands.</summary>
 public sealed record CommandsUpdated(IReadOnlyList<AgentCommand> Commands) : AgentEvent;

@@ -26,6 +26,7 @@ public sealed class Workspace : IAsyncDisposable
         Settings = Store.LoadSettings();
         Catalog = catalog ?? new ProviderCatalog(Settings);
         _projects = Store.LoadProjects();
+        _usage = Store.LoadUsage();
         foreach (var record in Store.LoadThreads().Where(t => _projects.Any(p => p.Id == t.ProjectId)))
             _threads[record.Id] = new ThreadController(this, record);
         _reaper = new Timer(_ => CloseIdleSessions(), null, TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(5));
@@ -351,6 +352,29 @@ public sealed class Workspace : IAsyncDisposable
         ProviderChanged?.Invoke(providerId);
     }
 
+    readonly List<UsageDay> _usage;
+
+    /// <summary>What the agents used, by day, agent and project.</summary>
+    public IReadOnlyList<UsageDay> GetUsage() { lock (_usage) return [.. _usage]; }
+
+    internal void AddUsage(ThreadRecord thread, int turns, SessionTotals? used = null)
+    {
+        if (_projects.ToList().Find(p => p.Id == thread.ProjectId) is not { } project) return; // Removed just now.
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        lock (_usage)
+        {
+            var day = _usage.Find(d => d.Date == today && d.ProviderId == thread.ProviderId && d.ProjectId == project.Id);
+            if (day is null) _usage.Add(day = new UsageDay { Date = today, ProviderId = thread.ProviderId, ProjectId = project.Id });
+            day.ProjectName = project.Name;
+            day.Turns += turns;
+            day.Input += used?.Input ?? 0;
+            day.Output += used?.Output ?? 0;
+            day.CostUsd += used?.CostUsd ?? 0;
+        }
+        if (turns > 0) SaveUsage(); // Once a turn is enough. Totals can come many times in one.
+    }
+
+    void SaveUsage() => SaveOrRetry("usage", () => { lock (_usage) Store.SaveUsage(_usage); });
     public void SaveSettings() => SaveOrRetry("settings", () => Store.SaveSettings(Settings));
     void SaveProjects() => SaveOrRetry("projects", () => Store.SaveProjects([.. _projects]));
 
@@ -435,6 +459,7 @@ public sealed class Workspace : IAsyncDisposable
         _disposed = true;
         await _reaper.DisposeAsync();
         await Task.WhenAll(Threads.Select(t => t.DisposeAsync().AsTask()));
+        if (_usage.Count > 0) SaveUsage();
         SaveSettings();
     }
 }

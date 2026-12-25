@@ -511,6 +511,13 @@ sealed class ClaudeSession : IAgentSession
     {
         _window = (message.Obj("modelUsage")?.Select(m => m.Value.Long("contextWindow")).Max()) ?? _window;
         _emit(new UsageUpdated(new TokenUsage(_context, _window, (decimal?)message.Num("total_cost_usd"))));
+        // Both go on across turns and when a session is resumed. After a crash they can be zero, which says nothing.
+        if (message.Num("total_cost_usd") is > 0 and var cost)
+        {
+            var used = message.Obj("modelUsage")?.Select(m => m.Value).ToList() ?? [];
+            _emit(new TotalsUpdated(new SessionTotals(used.Sum(m => (m.Long("inputTokens") ?? 0) + (m.Long("cacheReadInputTokens") ?? 0) + (m.Long("cacheCreationInputTokens") ?? 0)),
+                used.Sum(m => m.Long("outputTokens") ?? 0), (decimal)cost)));
+        }
         _inTurn = false;
         var failed = message.Flag("is_error") || message.Str("subtype") is not "success";
         var errors = (message["errors"] as JsonArray)?.Select(e => e?.ToString()).Where(e => e is not null).ToList();

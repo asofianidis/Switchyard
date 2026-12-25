@@ -46,6 +46,7 @@ public sealed class ThreadController : IAsyncDisposable
             entry.Streaming = false;
             if (entry.Tool is { Status: ToolStatus.Running } tool) entry.Tool = tool with { Status = ToolStatus.Cancelled };
         }
+        if (record is { NativeSessionId: not null, Counted: null }) record.CountsFromNext = true; // From before usage was counted.
         _byId = record.Entries.ToDictionary(e => e.Id);
         ReturnQueue();
     }
@@ -246,6 +247,7 @@ public sealed class ThreadController : IAsyncDisposable
         lock (_gate)
         {
             (Record.NativeSessionId, Record.NativeProviderId) = (sessionId, Record.ProviderId);
+            Record.CountsFromNext = true;
             foreach (var e in events) Write(e);
             foreach (var entry in Record.Entries)
             {
@@ -659,11 +661,19 @@ public sealed class ThreadController : IAsyncDisposable
     {
         if (_disposed) return;
         TurnCompleted? ended = null;
+        SessionTotals? used = null;
         lock (_gate)
         {
             switch (e)
             {
-                case SessionStarted s: Record.NativeSessionId = s.NativeSessionId; break;
+                case SessionStarted s:
+                    if (Record.NativeSessionId != s.NativeSessionId) (Record.Counted, Record.CountsFromNext) = (null, false); // Another session counts from zero.
+                    Record.NativeSessionId = s.NativeSessionId;
+                    break;
+                case TotalsUpdated t:
+                    if (!Record.CountsFromNext) used = UsageLedger.Since(Record.Counted, t.Totals);
+                    (Record.Counted, Record.CountsFromNext) = (t.Totals, false);
+                    break;
                 case var said when Write(said): break;
                 case SessionLost when _busy && _prompt is not null:
                     Interlocked.Increment(ref _epoch); // The old process is about to exit; that is not a failure.
@@ -697,6 +707,7 @@ public sealed class ThreadController : IAsyncDisposable
                     break;
             }
         }
+        if (used is not null) _workspace.AddUsage(Record, 0, used);
         if (ended is not null) Finish(ended);
         else Touch();
         if (e is InputRequested asked) InputNeeded?.Invoke(this, asked.Request);
@@ -756,6 +767,7 @@ public sealed class ThreadController : IAsyncDisposable
             Status = next is not null ? ThreadStatus.Starting : result.Outcome == TurnOutcome.Failed ? ThreadStatus.Failed : ThreadStatus.Idle;
         }
         Touch();
+        _workspace.AddUsage(Record, 1);
         TurnEnded?.Invoke(this, result.Outcome);
         if (next is not null) _ = RunAsync(next);
     }
