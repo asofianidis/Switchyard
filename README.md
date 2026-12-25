@@ -65,6 +65,7 @@ dotnet run --project src/Switchyard.App
 - **Terminal.** Your own shells in the thread's folder, in tabs. Programs in them can use the mouse, and input methods work.
 - **Preview.** Your web app next to the conversation, in the system's web view. Servers that a terminal or the agent mentions are offered.
 - **Scheduled tasks.** Start a thread with the same message every day, on weekdays or once a week, with the agent, model and permissions you pick. This works while Switchyard is open, and it can stay in the menu bar or system tray when you close the window.
+- **Awake while agents work.** The computer does not go to sleep by itself until every agent is done or waits for you. Closing the lid still puts it to sleep. Turn this off in Settings, General.
 - **Notifications.** Hear when a thread is done or needs you while you are in another app, and click to open it. On Windows, a click works when Switchyard was installed with the installer.
 - **Editor.** Open files and folders in VS Code, Cursor, Windsurf, Zed, Sublime Text, Rider, IntelliJ IDEA, or with a command of your own.
 - **Appearance.** Light, dark or like the system, at the size you like.

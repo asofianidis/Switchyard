@@ -86,6 +86,29 @@ public class WindowTests
     });
 
     [Fact]
+    public Task The_computer_stays_awake_while_an_agent_works_unless_turned_off() => WindowHost.RunAsync(async w =>
+    {
+        var awake = false;
+        w.Model.BlockSleep = on => awake = on;
+        await w.SendAsync("slow");
+        await w.UntilAsync(() => awake, "staying awake");
+        w.Model.ShowSettings = true;
+        w.Model.SettingsSection = 1;
+        await w.PumpAsync();
+        var toggle = w.All<ToggleSwitch>().Single(t => AutomationProperties.GetName(t) == "Keep the computer awake");
+        toggle.BringIntoView();
+        await w.PumpAsync();
+        w.Shot("keep-awake");
+        await w.ClickAsync(toggle);
+        Assert.False(awake);
+        Assert.False(w.Workspace.Settings.KeepAwake);
+        await w.ClickAsync(toggle);
+        Assert.True(awake);
+        await w.Thread.Controller.StopAsync();
+        await w.UntilAsync(() => !awake, "sleep being allowed again");
+    });
+
+    [Fact]
     public Task A_thread_can_start_without_a_project() => WindowHost.RunAsync(async w =>
     {
         await w.ClickAsync(w.Button("New thread without a project"));
