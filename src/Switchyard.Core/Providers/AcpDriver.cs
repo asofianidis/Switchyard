@@ -97,7 +97,7 @@ sealed partial class AcpSession : IAgentSession
         {
             ["protocolVersion"] = 1,
             ["clientCapabilities"] = new JsonObject { ["fs"] = new JsonObject { ["readTextFile"] = false, ["writeTextFile"] = false }, ["terminal"] = false },
-            ["clientInfo"] = new JsonObject { ["name"] = "switchyard", ["title"] = "Switchyard", ["version"] = "0.1.0" },
+            ["clientInfo"] = new JsonObject { ["name"] = "switchyard", ["title"] = "Switchyard", ["version"] = Updates.Current.ToString() },
         }, TimeSpan.FromSeconds(45), ct);
         var capabilities = hello.Obj("agentCapabilities");
         _images = capabilities.Obj("promptCapabilities").Flag("image");
