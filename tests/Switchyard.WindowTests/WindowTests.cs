@@ -395,11 +395,11 @@ public class WindowTests
         await w.UntilAsync(() => Text().Contains("sum 42") && Text().Contains("a.txt"), "the answer");
         w.Shot("terminal");
 
-        // Drag over the first line, and what is selected can be copied.
+        // Drag over the first lines, and what is selected can be copied. The very first is empty in macOS's bash.
         var top = shell.TranslatePoint(new Point(11, 10), w.Window)!.Value;
         w.Window.MouseDown(top, MouseButton.Left);
-        w.Window.MouseMove(top + new Point(400, 0));
-        w.Window.MouseUp(top + new Point(400, 0), MouseButton.Left);
+        w.Window.MouseMove(top + new Point(400, 60));
+        w.Window.MouseUp(top + new Point(400, 60), MouseButton.Left);
         await w.PumpAsync();
         Assert.False(string.IsNullOrWhiteSpace(shell.SelectedText));
 
