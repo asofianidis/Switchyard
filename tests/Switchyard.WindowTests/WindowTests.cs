@@ -262,6 +262,7 @@ public class WindowTests
         foreach (string[] args in (string[][])[["switch", "-c", "feature"], ["add", "."], ["commit", "-m", "code"]]) Assert.True((await ProcessRunner.RunAsync("git", args, w.Repo)).Ok);
         var head = (await ProcessRunner.RunAsync("git", ["rev-parse", "HEAD"], w.Repo)).Output.Trim();
         var panel = w.Model.Repository;
+        w.Model.WindowActive = false; // Else the next look at git finds no pull request, and takes the one below away.
         await panel.RefreshAsync(force: true);
         panel.Source = panel.Sources.Single(s => s.WholeBranch);
         await w.UntilAsync(() => panel.CommittedFiles.Count == 1, "the files");
