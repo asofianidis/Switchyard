@@ -32,7 +32,7 @@ dotnet run --project src/Switchyard.App
 ### Threads
 
 - **Side by side.** Up to four conversations next to each other, each with its own agent, model and permission mode.
-- **Sidebar.** Pin, rename, archive, filter and search threads, by project. Or turn it into an inbox (Settings, General) that groups them into waiting for you, working and settled. A thread settles when you say so, or when its pull request is merged.
+- **Sidebar.** Pin, rename, archive, filter and search threads, by project. The search covers titles, messages, and the commands, output and changes of tools. Or turn it into an inbox (Settings, General) that groups them into waiting for you, working and settled. A thread settles when you say so, or when its pull request is merged.
 - **Without a project.** Ask an agent something that belongs to no project, with the plus next to “No project”. Each of these threads works in a folder of its own, under `scratch` in the application data folder. The folder stays when you delete the thread, unless it is empty or you choose to delete it too.
 - **One task, several agents.** Send the same message to two to four models, each in its own worktree. Compare their diffs, checks and cost side by side, then keep the one you like. This needs a project that uses git.
 - **Change the agent or model in mid-conversation.** The next message goes to your new choice, and a notice in the thread says who took over. Another agent gets the messages so far, without the output of tools.

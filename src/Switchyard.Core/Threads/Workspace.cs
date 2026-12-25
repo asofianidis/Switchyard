@@ -348,26 +348,23 @@ public sealed class Workspace : IAsyncDisposable
         lock (Settings.Gate) Settings.CommandCache[$"{providerId}/{projectId}"] = [.. commands];
     }
 
-    /// <summary>Threads whose title or messages contain the text, titles first and then the latest. The snippet is null for a title.</summary>
-    public IReadOnlyList<(ThreadController Thread, string? Snippet)> Search(string text, int limit = 60)
+    /// <summary>
+    /// Threads that contain the text, the latest first: those with it in the title, then in a message, then in what tools did.
+    /// Each is listed once, with its best and latest match.
+    /// </summary>
+    public IReadOnlyList<SearchResult> Search(string text, int limit = 60)
     {
-        var found = new List<(ThreadController Thread, string? Snippet)>();
+        List<SearchResult> titles = [], messages = [], tools = [];
         foreach (var thread in Threads.OrderByDescending(t => t.Record.UpdatedAt))
         {
-            if (thread.Record.Title.Contains(text, StringComparison.OrdinalIgnoreCase)) found.Add((thread, null));
-            else if (thread.Snapshot().Entries.LastOrDefault(e => IsMessage(e) && e.Text.Contains(text, StringComparison.OrdinalIgnoreCase)) is { } entry) found.Add((thread, Snippet(entry.Text, text)));
+            if (thread.Record.Title.Contains(text, StringComparison.OrdinalIgnoreCase)) { titles.Add(new(thread, null, null)); continue; }
+            var entries = thread.Snapshot().Entries;
+            var found = entries.LastOrDefault(e => EntrySearch.IsMessage(e) && EntrySearch.Matches(e, text));
+            var list = found is null ? tools : messages;
+            found ??= entries.LastOrDefault(e => EntrySearch.Matches(e, text));
+            if (found is not null && EntrySearch.Find(found, text) is { } part) list.Add(new(thread, found, EntrySearch.Snippet(part, text)));
         }
-        return found.OrderBy(f => f.Snippet is not null).Take(limit).ToList(); // Stable, so the latest stay first.
-    }
-
-    public static bool IsMessage(ThreadEntry entry) => entry.Kind is EntryKind.User or EntryKind.Assistant;
-
-    static string Snippet(string text, string match)
-    {
-        var at = text.IndexOf(match, StringComparison.OrdinalIgnoreCase);
-        var start = Math.Max(0, at - 30);
-        var end = Math.Min(text.Length, Math.Max(at, 0) + match.Length + 80);
-        return $"{(start > 0 ? "…" : "")}{text[start..end].ReplaceLineEndings(" ")}{(end < text.Length ? "…" : "")}";
+        return [.. titles.Concat(messages).Concat(tools).Take(limit)];
     }
 
     /// <summary>Whether a branch can be a thread's own, which the default one never is. No while that cannot be found out.</summary>

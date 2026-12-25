@@ -487,7 +487,27 @@ public sealed partial class ThreadViewModel : ObservableObject
     public event Action<EntryViewModel?>? Reveal;
 
     partial void OnFindTextChanged(string value) { _found = null; Find(0); }
-    partial void OnIsFindingChanged(bool value) { if (!value) { _found = null; Reveal?.Invoke(null); } }
+    partial void OnIsFindingChanged(bool value) { if (!value) { _found = null; Uncover(null); Reveal?.Invoke(null); } }
+
+    /// <summary>Finds a text, beginning at an entry that has it.</summary>
+    public void FindAt(string text, ThreadEntry entry)
+    {
+        IsFinding = true;
+        FindText = text;
+        _found = entry;
+        Find(0);
+    }
+
+    ToolEntry? _uncovered;
+
+    /// <summary>Opens the row of a tool, where the match may be out of sight, and closes the one it opened before.</summary>
+    void Uncover(EntryViewModel? entry)
+    {
+        if (entry == _uncovered && entry is not null) return;
+        if (_uncovered is not null) _uncovered.Expanded = false;
+        _uncovered = null;
+        if (entry is ToolEntry { Expanded: false } tool) (_uncovered = tool).Expanded = true;
+    }
 
     [RelayCommand] void OpenFind() => IsFinding = true;
     [RelayCommand] void CloseFind() => IsFinding = false;
@@ -499,16 +519,18 @@ public sealed partial class ThreadViewModel : ObservableObject
     {
         var entries = Controller.Snapshot().Entries;
         var text = FindText.Trim();
-        var matches = text.Length == 0 ? [] : entries.Where(e => Workspace.IsMessage(e) && e.Text.Contains(text, StringComparison.OrdinalIgnoreCase)).ToList();
+        var matches = text.Length == 0 ? [] : entries.Where(e => EntrySearch.Matches(e, text)).ToList();
         FindLabel = text.Length == 0 ? "" : "No matches";
-        if (matches.Count == 0) { _found = null; Reveal?.Invoke(null); return; }
+        if (matches.Count == 0) { _found = null; Uncover(null); Reveal?.Invoke(null); return; }
         var at = _found is null ? -1 : matches.IndexOf(_found);
         at = at < 0 ? matches.Count - 1 : (at + step + matches.Count) % matches.Count;
         _found = matches[at];
         FindLabel = $"{at + 1} of {matches.Count}";
         _limit = Math.Max(_limit, entries.Count - entries.ToList().IndexOf(_found) + 10); // It may be further back than what is shown.
         Sync(true);
-        Reveal?.Invoke(Entries.FirstOrDefault(e => e.Entry == _found));
+        var shown = Entries.FirstOrDefault(e => e.Entry == _found);
+        Uncover(shown);
+        Reveal?.Invoke(shown);
     }
 
     internal static string AgeOf(DateTimeOffset at) => (DateTimeOffset.Now - at) switch

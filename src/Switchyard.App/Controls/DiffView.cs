@@ -82,6 +82,13 @@ public sealed class DiffView : Control
         return new Size(_gutter + _lines.Max(l => l.Length) * _charWidth + Inset * 2, _lines.Length * LineHeight);
     }
 
+    /// <summary>Where the first line with a text is.</summary>
+    public Rect? Find(string text)
+    {
+        var at = Array.FindIndex(_lines, l => l.Contains(text, StringComparison.OrdinalIgnoreCase));
+        return at < 0 ? null : new Rect(0, at * LineHeight, 1, LineHeight);
+    }
+
     /// <summary>The number each line has in the new file, or in the old one when it was removed. Empty outside hunks.</summary>
     public static string[] Numbers(IReadOnlyList<string> lines)
     {

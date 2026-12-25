@@ -109,8 +109,23 @@ public sealed partial class ThreadView : UserControl
             _marked?.Classes.Remove("found");
             (_marked = container).Classes.Add("found");
             if (container.TranslatePoint(default, Scroller) is { } at) Scroller.Offset = Scroller.Offset.WithY(Math.Max(0, Scroller.Offset.Y + at.Y - 60));
+            if (entry is ToolEntry && _watched?.FindText.Trim() is { Length: > 0 } text) ShowMatch(container, text);
             _follow = false;
         }, DispatcherPriority.Background);
+    }
+
+    /// <summary>Selects the text in the open row of a tool, and scrolls to it there, because output can be long.</summary>
+    static void ShowMatch(Control row, string text)
+    {
+        row.UpdateLayout();
+        foreach (var part in row.GetVisualDescendants().OfType<Control>().Where(c => c.IsEffectivelyVisible))
+        {
+            if (part is DiffView diff && diff.Find(text) is { } line) { diff.BringIntoView(line); return; }
+            if (part is not SelectableTextBlock block || block.Text?.IndexOf(text, StringComparison.OrdinalIgnoreCase) is not (>= 0 and var at)) continue;
+            (block.SelectionStart, block.SelectionEnd) = (at, at + text.Length);
+            block.BringIntoView(block.TextLayout.HitTestTextPosition(at).Inflate(8));
+            return;
+        }
     }
 
     void FocusFind() => Dispatcher.UIThread.Post(() => { FindBox.Focus(); FindBox.SelectAll(); }, DispatcherPriority.Background);
