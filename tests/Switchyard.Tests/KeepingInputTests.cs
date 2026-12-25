@@ -84,6 +84,9 @@ public class KeepingInputTests
         panel.AddressReviewCommand.Execute(null);
         Assert.StartsWith("mine\n\nThese checks failed", thread.Draft);
         Assert.Contains("Read the review comments", thread.Draft);
+        panel.ResolveConflictCommand.Execute(null);
+        Assert.StartsWith("mine\n\nThese checks failed", thread.Draft);
+        Assert.Contains("Fetch main, merge it into f and resolve", thread.Draft);
     }
 
     [Fact]

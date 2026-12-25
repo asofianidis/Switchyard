@@ -145,7 +145,10 @@
                         <TextBlock Classes="mono" Foreground="{DynamicResource Halt}" Text="{Binding Pr.Deletions, StringFormat='−{0}'}" />
                       </StackPanel>
                     </StackPanel>
-                    <TextBlock Text="This branch conflicts with its base branch." Foreground="{DynamicResource Halt}" IsVisible="{Binding HasConflict}" />
+                    <DockPanel IsVisible="{Binding HasConflict}">
+                      <Button DockPanel.Dock="Right" Classes="small" Margin="8,0,0,0" Content="Ask agent to resolve" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).ResolveConflictCommand}" ToolTip.Tip="Puts the request into the message box. Nothing is sent yet" />
+                      <TextBlock Text="This branch conflicts with its base branch." Foreground="{DynamicResource Halt}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </DockPanel>
                     <WrapPanel ItemSpacing="8" LineSpacing="8">
                       <Button Content="Open on GitHub" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).OpenPullRequestCommand}" CommandParameter="{Binding}" />
                       <Button Content="Mark ready" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).MarkReadyCommand}">

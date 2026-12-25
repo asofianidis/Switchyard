@@ -421,6 +421,12 @@ public class WindowTests
         panel.Tab = 1;
         await w.PumpAsync();
         w.Shot("review");
+        Assert.DoesNotContain(w.All<Button>(), b => b.Content as string == "Ask agent to resolve");
+        panel.PullRequest = new PullRequestViewModel(pr with { Mergeable = "CONFLICTING" }) { CanReview = true };
+        await w.PumpAsync();
+        w.Shot("conflict");
+        await w.ClickAsync(w.Button("Ask agent to resolve"));
+        Assert.Contains("resolve the conflicts", w.Thread.Draft);
         await w.ClickAsync(w.Button("Request changes…"));
         Assert.Null(w.Model.ConfirmText); // Says what should change first.
         panel.NewComment = "Too long";
