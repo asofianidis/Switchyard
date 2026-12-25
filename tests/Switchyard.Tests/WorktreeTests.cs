@@ -137,4 +137,25 @@ public class WorktreeTests
         var outside = host.Workspace.CreateThread(host.Project.Id, "codex", null, null, PermissionMode.Ask, true, Path.Combine(host.Root, "mine"));
         Assert.False(host.Workspace.CanRemoveWorktree(outside.Record)); // Not made by Switchyard.
     }
+
+    [Fact]
+    public async Task Worktrees_of_removed_projects_can_still_be_removed()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var folder = (await StartAsync(host)).WorkingDirectory;
+        Assert.Equal(1, host.Workspace.CountWorktrees(host.Project));
+        await host.Workspace.RemoveProjectAsync(host.Project.Id);
+
+        var left = Assert.Single(host.Workspace.GetUnusedWorktrees());
+        Assert.Equal("repo", left.ProjectName);
+        host.Workspace.Store.Unreadable.Add("projects.json"); // Then nobody knows whether it is really unused.
+        Assert.Empty(host.Workspace.GetUnusedWorktrees());
+        host.Workspace.Store.Unreadable.Clear();
+
+        await host.Workspace.Git.RemoveWorktreeAsync(left.Repository, left.Path);
+        Assert.False(Directory.Exists(folder));
+        Assert.Empty(host.Workspace.GetUnusedWorktrees());
+        Assert.Single((await GitAsync(host.Project.Path, "worktree", "list")).Trim().Split('\n')); // Only the repository itself.
+    }
 }

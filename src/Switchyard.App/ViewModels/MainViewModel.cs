@@ -40,11 +40,6 @@ public sealed record SearchHit(ThreadController Thread, string Title, string? Sn
 
 public sealed record EditorChoice(string Name, string? Command);
 
-public sealed record WorktreeViewModel(Project Project, string Path)
-{
-    public string Name => $"{Project.Name}: {System.IO.Path.GetFileName(Path)}";
-}
-
 public sealed partial class ProviderViewModel(Workspace workspace, IAgentDriver driver, Action changed) : ObservableObject
 {
     public DriverInfo Info => driver.Info;
@@ -614,30 +609,30 @@ public sealed partial class MainViewModel : ObservableObject
             Remove(thread);
             Archived.Remove(thread);
             await Workspace.DeleteThreadAsync(thread.Controller); // Ends the agent, which may still hold files open.
-            if (worktree is not null) await RemoveWorktreeAsync(Workspace.GetProject(record.ProjectId), worktree);
+            if (worktree is not null) await RemoveWorktreeAsync(Workspace.GetProject(record.ProjectId).Path, worktree);
         });
         if (removable) ConfirmOption = "Also remove its worktree folder, including ignored files such as .env. It stays if it has uncommitted changes.";
     }
 
-    async Task<bool> RemoveWorktreeAsync(Project project, string path)
+    async Task<bool> RemoveWorktreeAsync(string repository, string path)
     {
         if (AllThreads.All(t => t.Controller.WorkingDirectory != path)) await CloseTerminalAsync(path);
-        try { await Workspace.Git.RemoveWorktreeAsync(project.Path, path); return true; }
+        try { await Workspace.Git.RemoveWorktreeAsync(repository, path); return true; }
         catch (GitException e) { Report($"The worktree at {path} was kept. {e.Message}"); return false; }
     }
 
-    public ObservableCollection<WorktreeViewModel> UnusedWorktrees { get; } = [];
+    public ObservableCollection<UnusedWorktree> UnusedWorktrees { get; } = [];
 
     void LoadWorktrees()
     {
         UnusedWorktrees.Clear();
-        foreach (var (project, path) in Workspace.GetUnusedWorktrees()) UnusedWorktrees.Add(new WorktreeViewModel(project, path));
+        foreach (var worktree in Workspace.GetUnusedWorktrees()) UnusedWorktrees.Add(worktree);
     }
 
     [RelayCommand]
-    void RemoveUnusedWorktree(WorktreeViewModel worktree) => Ask($"Remove {worktree.Path}, including ignored files such as .env? It stays if it has uncommitted changes.", "Remove", async () =>
+    void RemoveUnusedWorktree(UnusedWorktree worktree) => Ask($"Remove {worktree.Path}, including ignored files such as .env? It stays if it has uncommitted changes.", "Remove", async () =>
     {
-        if (await RemoveWorktreeAsync(worktree.Project, worktree.Path)) UnusedWorktrees.Remove(worktree);
+        if (await RemoveWorktreeAsync(worktree.Repository, worktree.Path)) UnusedWorktrees.Remove(worktree);
     });
 
     [RelayCommand]
@@ -660,7 +655,7 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    void RemoveProject(ProjectViewModel project) => Ask($"Remove {project.Project.Name} and its threads from Switchyard? The folder itself is not touched.", "Remove", async () =>
+    void RemoveProject(ProjectViewModel project) => Ask($"Remove {project.Project.Name} and its threads from Switchyard? The folder itself is not touched.{(Workspace.CountWorktrees(project.Project) switch { 0 => "", 1 => " Its worktree stays on disk. You can remove it in the settings, under Projects.", var n => $" Its {n} worktrees stay on disk. You can remove them in the settings, under Projects." })}", "Remove", async () =>
     {
         var folders = project.Threads.Select(t => t.Controller.WorkingDirectory).Append(project.Project.Path).Distinct().ToList();
         foreach (var thread in project.Threads.ToList()) Remove(thread);
@@ -669,6 +664,7 @@ public sealed partial class MainViewModel : ObservableObject
         foreach (var folder in folders) await CloseTerminalAsync(folder);
         await Workspace.RemoveProjectAsync(project.Project.Id);
         Schedule.Sync();
+        if (ShowSettings) LoadWorktrees();
     });
 
     [RelayCommand]

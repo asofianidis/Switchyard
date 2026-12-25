@@ -1,5 +1,5 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:c="using:Switchyard.App.Controls"
-             xmlns:vm="using:Switchyard.App.ViewModels" xmlns:core="using:Switchyard.Core" x:Class="Switchyard.App.Views.SettingsView" x:DataType="vm:MainViewModel" x:Name="Root">
+             xmlns:vm="using:Switchyard.App.ViewModels" xmlns:core="using:Switchyard.Core" xmlns:threads="using:Switchyard.Core.Threads" x:Class="Switchyard.App.Views.SettingsView" x:DataType="vm:MainViewModel" x:Name="Root">
   <UserControl.Styles>
     <Style Selector="TextBlock.heading"><Setter Property="FontSize" Value="22" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="LetterSpacing" Value="-0.3" /></Style>
     <Style Selector="StackPanel.page"><Setter Property="MaxWidth" Value="700" /><Setter Property="Margin" Value="32,36,32,40" /><Setter Property="Spacing" Value="12" /></Style>
@@ -166,11 +166,11 @@
           <TextBlock Text="Add a project first. Its settings appear here." Classes="soft" IsVisible="{Binding !HasProjects}" />
           <StackPanel IsVisible="{Binding UnusedWorktrees.Count}" Spacing="8">
           <TextBlock Text="Unused worktrees" Classes="section" Margin="0,14,0,0" />
-          <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="20" Text="Folders left behind by threads you deleted." />
+          <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="20" Text="Folders left behind by threads you deleted and projects you removed." />
           <Border Classes="card" Padding="16,10">
         <ItemsControl ItemsSource="{Binding UnusedWorktrees}">
           <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="vm:WorktreeViewModel">
+            <DataTemplate x:DataType="threads:UnusedWorktree">
               <Grid ColumnDefinitions="*,Auto" Margin="0,2">
                 <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding Path}" />
                 <Button Grid.Column="1" Classes="small" Content="Remove…" Command="{Binding #Root.((vm:MainViewModel)DataContext).RemoveUnusedWorktreeCommand}" CommandParameter="{Binding}" />
