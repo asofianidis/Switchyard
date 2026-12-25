@@ -25,6 +25,18 @@ osx-*)
   ln -s /Applications "$work/dmg/Applications"
   rm -f "artifacts/$name.dmg"
   hdiutil create -quiet -volname Switchyard -srcfolder "$work/dmg" -format UDZO "artifacts/$name.dmg"
+  if [ "${SIGN_IDENTITY:--}" != "-" ]; then codesign --timestamp --sign "$SIGN_IDENTITY" "artifacts/$name.dmg"; fi
+  if [ -n "${NOTARY_PROFILE:-}" ]; then
+    notary() { xcrun notarytool "$@" --keychain-profile "$NOTARY_PROFILE" ${NOTARY_KEYCHAIN:+--keychain "$NOTARY_KEYCHAIN"}; }
+    # notarytool can succeed although Apple refused the file, so read the answer, and show why.
+    notary submit "artifacts/$name.dmg" --wait --timeout 45m | tee "$work/notary.txt"
+    if ! grep -q 'status: Accepted' "$work/notary.txt"; then
+      notary log "$(sed -n 's/^ *id: //p' "$work/notary.txt" | head -1)" || true
+      exit 1
+    fi
+    xcrun stapler staple "artifacts/$name.dmg"
+    spctl --assess --type open --context context:primary-signature --verbose "artifacts/$name.dmg"
+  fi
   ;;
 win-*)
   iscc=$(command -v iscc || echo "/c/Program Files (x86)/Inno Setup 6/ISCC.exe")
