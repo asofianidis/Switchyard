@@ -9,7 +9,11 @@ using Switchyard.Core.Git;
 namespace Switchyard.App.Controls;
 
 /// <summary>Lines picked in a diff. Text has their +/- column. Where names them as the file numbers them, such as "lines 3 to 5".</summary>
-public sealed record DiffSelection(int First, int Last, string Text, string Where, bool HasChanges);
+public sealed record DiffSelection(int First, int Last, string Text, string Where, bool HasChanges)
+{
+    /// <summary>The same lines by number: in the old file when all of them were removed, else in the new one.</summary>
+    public (int First, int Last, bool Removed) Numbers { get; init; }
+}
 
 /// <summary>
 /// Draws a unified diff directly, which stays quick where one control per line would not. Dragging
@@ -125,7 +129,8 @@ public sealed class DiffView : Control
         var from = numbered.Count > 0 ? numbered : picked;
         var (first, last) = (_numbers[from[0]], _numbers[from[^1]]);
         var where = $"{(numbered.Count == 0 ? "removed " : "")}{(first == last ? $"line {first}" : $"lines {first} to {last}")}";
-        SetCurrentValue(SelectionProperty, new DiffSelection(picked[0], picked[^1], string.Join('\n', picked.Select(i => all[i].TrimEnd('\r'))), where, picked.Any(i => all[i].StartsWith('+') || all[i].StartsWith('-'))));
+        SetCurrentValue(SelectionProperty, new DiffSelection(picked[0], picked[^1], string.Join('\n', picked.Select(i => all[i].TrimEnd('\r'))), where, picked.Any(i => all[i].StartsWith('+') || all[i].StartsWith('-')))
+            { Numbers = (int.Parse(first, CultureInfo.InvariantCulture), int.Parse(last, CultureInfo.InvariantCulture), numbered.Count == 0) });
     }
 
     int LineAt(PointerEventArgs e) => Math.Clamp((int)(e.GetPosition(this).Y / LineHeight), 0, Math.Max(0, _lines.Length - 1));

@@ -524,6 +524,26 @@ public sealed partial class MainViewModel : ObservableObject
         picker.Done();
     }
 
+    [RelayCommand]
+    async Task StartFromIssue(ProjectViewModel? project)
+    {
+        if ((project ?? CurrentProject) is not { } from) return;
+        var picker = OpenPicker("Start from an issue", "Opens a thread with a message about the issue, for you to check and send.", "This repository has no open issues on GitHub.");
+        try
+        {
+            picker.Add((await Workspace.GitHub.ListIssuesAsync(from.Project.Path)).Select(i => new PickerItem($"#{i.Number} {i.Title}", i.Author, ThreadViewModel.AgeOf(i.UpdatedAt), () =>
+            {
+                var controller = CreateThread(from, Workspace.Settings.WorktreeByDefault && GitService.LooksLikeRepository(from.Project.Path), title: $"#{i.Number} {i.Title}");
+                Open(from, controller);
+                // As with review comments, the agent reads the text itself, under its own permission rules.
+                Selected?.AddToDraft($"Read issue #{i.Number} with `gh issue view {i.Number} --comments`. Find out what it takes, then make the change.");
+                return Task.CompletedTask;
+            })));
+            picker.Done();
+        }
+        catch (GitHubException e) { picker.Done(e.Message); }
+    }
+
     async Task ContinueAsync(ProjectViewModel project, DriverInfo provider, PastSession session)
     {
         try { Open(project, await Workspace.ContinueSessionAsync(project.Project, provider.Id, session, Workspace.Settings.LastMode)); }

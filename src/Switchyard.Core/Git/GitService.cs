@@ -404,6 +404,20 @@ public sealed class GitService
         return result.Ok ? result.Output : throw new GitException($"{result.Message}\nThe stash was kept.");
     });
 
+    public Task DropStashAsync(string path, Stash stash) => LockedAsync(path, async () =>
+    {
+        if ((await GetStashesAsync(path)).FirstOrDefault(s => s.Id == stash.Id) is not { } current) throw new GitException("That stash is gone.");
+        return await RunAsync(path, ["stash", "drop", current.Name]);
+    });
+
+    /// <summary>Whether another branch or a tag also holds everything on this branch.</summary>
+    public async Task<bool> IsHeldElsewhereAsync(string path, Branch branch) =>
+        Lines(await RunAsync(path, ["for-each-ref", "--format=%(refname)", "--contains", branch.Reference])).Any(r => r != branch.Reference);
+
+    /// <summary>Also when that loses commits, so ask first. Git refuses while a worktree is on the branch.</summary>
+    public Task DeleteBranchAsync(string path, Branch branch) => branch.IsRemote ? throw new GitException("Only branches on this computer can be deleted here.")
+        : LockedAsync(path, () => RunAsync(path, ["branch", "-D", "--", branch.Name]));
+
     public async Task<IReadOnlyList<Commit>> GetHistoryAsync(string path, int count = 50) =>
         await TryAsync(path, ["log", "-n", $"{count}", "--format=%H%x09%an%x09%cI%x09%s"]) is { Ok: true } log
             ? Lines(log.Output).Select(l => l.Split('\t', 4)).Where(f => f.Length == 4).Select(f => new Commit(f[0], f[1], DateTimeOffset.Parse(f[2], System.Globalization.CultureInfo.InvariantCulture), f[3])).ToList() : [];

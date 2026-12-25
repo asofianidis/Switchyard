@@ -23,7 +23,7 @@ public sealed partial class FileViewModel(FileChange change) : ObservableObject
 }
 
 /// <summary>What the changes list shows: uncommitted work when From is null, otherwise the difference between two commits.</summary>
-public sealed record ChangeSource(string Name, string? Detail = null, string? From = null, string? To = null)
+public sealed record ChangeSource(string Name, string? Detail = null, string? From = null, string? To = null, bool WholeBranch = false)
 {
     public static ChangeSource Uncommitted { get; } = new("Uncommitted changes");
 }
@@ -57,6 +57,9 @@ public sealed partial class PullRequestViewModel(PullRequest pr) : ObservableObj
     public bool ChecksPending => Pr.Overall == CheckState.Pending;
     public bool HasComments => Pr.Comments.Count > 0;
     public string? Review => Pr.ReviewDecision switch { "APPROVED" => "Approved", "CHANGES_REQUESTED" => "Changes requested", "REVIEW_REQUIRED" => "Review required", _ => null };
+    /// <summary>GitHub lets nobody approve their own.</summary>
+    public bool CanReview { get; init; }
+    public bool CanRerun => Pr.IsOpen && Pr.FailedRuns.Count > 0;
     public bool HasConflict => Pr.IsOpen && Pr.Mergeable == "CONFLICTING";
     public bool CanMerge => IsReady && Pr.Mergeable == "MERGEABLE";
 }
@@ -87,13 +90,16 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     [ObservableProperty] public partial string? Diff { get; set; }
 
     /// <summary>The lines picked in the diff, for a comment or for a commit of just those.</summary>
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanPickLines), nameof(PickLabel), nameof(CommentHint))] public partial DiffSelection? Selection { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanPickLines), nameof(CanCommentOnGitHub), nameof(PickLabel), nameof(CommentHint))] public partial DiffSelection? Selection { get; set; }
     [ObservableProperty] public partial string LineComment { get; set; } = "";
     FileViewModel? ShownFile => ShowsUncommitted ? SelectedFile : SelectedCommittedFile;
     public string? DiffPath => ShownFile?.Change.Path;
     public bool CanPickLines => ShowsUncommitted && Selection is { HasChanges: true } && SelectedFile is { Change.Kind: not (ChangeKind.Deleted or ChangeKind.Conflicted) };
     public string PickLabel => SelectedFile?.Part is null ? "Commit only these lines" : "Commit these lines too";
-    public string CommentHint => $"Comment on {Selection?.Where} for the agent";
+    public string CommentHint => $"Comment on {Selection?.Where}";
+
+    /// <summary>Only while the diff shown is the one on GitHub, or the comment would land on other lines.</summary>
+    public bool CanCommentOnGitHub => Selection is not null && PullRequest?.Pr is { IsOpen: true, HeadCommit: { } head } pr && Source is { WholeBranch: true } source && source.To == head && source.Detail == $"since {pr.BaseBranch}";
 
     /// <summary>Puts the picked lines and the comment into the message, where more can be added before it is sent.</summary>
     [RelayCommand]
@@ -105,6 +111,18 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         _thread.AddToDraft($"{file}, {selection.Where}:\n{fence}diff\n{selection.Text}\n{fence}\n{comment}");
         LineComment = "";
         Selection = null;
+    }
+
+    [RelayCommand]
+    Task CommentOnGitHub()
+    {
+        if (!CanCommentOnGitHub || Selection is not { } selection || DiffPath is not { } file || PullRequest is not { } pr || LineComment.Trim() is not { Length: > 0 } text) return Task.CompletedTask;
+        return RunAsync(async path =>
+        {
+            await workspace.GitHub.CommentOnLinesAsync(path, pr.Pr, new DiffLines(file, selection.Numbers.First, selection.Numbers.Last, selection.Numbers.Removed), text);
+            if (LineComment.Trim() == text) LineComment = "";
+            if (Selection == selection) Selection = null;
+        }, true);
     }
 
     [RelayCommand]
@@ -120,7 +138,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     [ObservableProperty] public partial string CommitMessage { get; set; } = "";
     [ObservableProperty] public partial string BranchFilter { get; set; } = "";
     [ObservableProperty] public partial IReadOnlyList<Branch> Branches { get; set; } = [];
-    [ObservableProperty] public partial PullRequestViewModel? PullRequest { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanCommentOnGitHub))] public partial PullRequestViewModel? PullRequest { get; set; }
     [ObservableProperty] public partial IReadOnlyList<PullRequestViewModel> OpenPullRequests { get; set; } = [];
     [ObservableProperty] public partial bool LoadingPullRequest { get; set; }
     [ObservableProperty] public partial string? GitHubProblem { get; set; }
@@ -197,8 +215,12 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
             Show(status);
             if (ShowsUncommitted && SelectedFile is not null) await LoadDiffAsync();
             await LoadSourcesAsync(path, status);
+            var compared = Target(status);
             if (status is { HasRemote: true, Branch: { } branch } && (forceGitHub || branch != _pullRequestBranch || DateTimeOffset.Now - _pullRequestAt > TimeSpan.FromSeconds(60)))
+            {
                 await RefreshPullRequestAsync(path, branch, status);
+                if (path == _path && Target(status) != compared) await LoadSourcesAsync(path, status);
+            }
             else if (!status.HasRemote || status.Branch is null)
             {
                 PullRequest = null;
@@ -235,18 +257,21 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         ChangesLabel = Files.Count == 0 ? "Changes" : $"Changes {Files.Count}";
     }
 
+    /// <summary>The branch this one is compared with: the one its pull request goes into, or the default one.</summary>
+    string? Target(RepoStatus status) => PullRequest?.Pr is { IsOpen: true } pr && pr.HeadBranch.Length > 0 && _pullRequestBranch == status.Branch ? pr.BaseBranch : status.DefaultBranch;
+
     async Task LoadSourcesAsync(string path, RepoStatus status)
     {
         var stashes = await workspace.Git.GetStashesAsync(path);
         if (path != _path) return;
         if (!stashes.SequenceEqual(Stashes)) Stashes = stashes;
-        var key = (path, status.Head, status.DefaultBranch);
+        var key = (path, status.Head, Target(status));
         if (key == _sourcesFor) return;
         var sources = new List<ChangeSource> { ChangeSource.Uncommitted };
         var turn = _turn;
         if (turn is not null) sources.Add(turn);
-        if (status is { Head: { } head, DefaultBranch: { } target } && await workspace.Git.GetBranchStartAsync(path, target, status.Remote) is { } start && start != head)
-            sources.Add(new ChangeSource("All commits on this branch", $"since {target}", start, head));
+        if (status.Head is { } head && Target(status) is { } target && await workspace.Git.GetBranchStartAsync(path, target, status.Remote) is { } start && start != head)
+            sources.Add(new ChangeSource("All commits on this branch", $"since {target}", start, head, true));
         sources.AddRange((await workspace.Git.GetHistoryAsync(path)).Select(c => new ChangeSource(c.Subject, $"{c.Id[..7]}  {c.Author}, {c.At.LocalDateTime:g}", $"{c.Id}^", c.Id)));
         if (path != _path || turn != _turn) return;
         _sourcesFor = key;
@@ -267,6 +292,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
 
     partial void OnSourceChanged(ChangeSource? value)
     {
+        OnPropertyChanged(nameof(CanCommentOnGitHub));
         if (value is null) return; // The list is being replaced.
         ShowsUncommitted = value.From is null;
         CommittedFiles = [];
@@ -313,8 +339,9 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
             var found = await workspace.GitHub.FindForBranchAsync(path, branch);
             if (found is not null) found = await workspace.GitHub.GetAsync(path, found.Number);
             var open = await workspace.GitHub.ListOpenAsync(path);
+            var me = found is { IsOpen: true } ? await workspace.GitHub.MeAsync(path) : null;
             if (path != _path || branch != _pullRequestBranch) return;
-            PullRequest = found is null ? null : new PullRequestViewModel(found);
+            PullRequest = found is null ? null : new PullRequestViewModel(found) { CanReview = found.IsOpen && found.Author != me };
             OpenPullRequests = open.Where(p => p.Number != found?.Number).Select(p => new PullRequestViewModel(p)).ToList();
             GitHubProblem = null;
             if (_thread is not null) _thread.PullRequestLabel = found is null ? null : $"#{found.Number}";
@@ -397,6 +424,27 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     [RelayCommand] Task StashAll() => RunAsync(p => workspace.Git.StashAsync(p, CommitMessage.Trim()));
     [RelayCommand] Task RestoreStash(Stash stash) => RunAsync(p => workspace.Git.RestoreStashAsync(p, stash));
 
+
+    [RelayCommand]
+    void DropStash(Stash stash)
+    {
+        var path = _path;
+        confirm($"Delete the stash \"{stash.Text}\"? The changes in it are lost.", "Delete", () => path is null || path != _path ? Task.CompletedTask : RunAsync(p => workspace.Git.DropStashAsync(p, stash)));
+    }
+
+    [RelayCommand]
+    async Task DeleteBranch(Branch branch)
+    {
+        if (_path is not { } path) return;
+        try
+        {
+            var held = await workspace.Git.IsHeldElsewhereAsync(path, branch);
+            confirm($"Delete the branch {branch.Name} on this computer? {(held ? "Its commits are also on another branch, so nothing is lost." : "It has commits that are on no other branch, and they are lost. If they were squashed into another one, that is fine.")}",
+                "Delete", () => path != _path ? Task.CompletedTask : RunAsync(p => workspace.Git.DeleteBranchAsync(p, branch)));
+        }
+        catch (GitException e) { report(e.Message); }
+    }
+
     [RelayCommand]
     async Task OpenFile(FileViewModel file)
     {
@@ -478,14 +526,35 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     [RelayCommand] Task Close() => OnPullRequest(workspace.GitHub.CloseAsync);
     [RelayCommand] Task Reopen() => OnPullRequest(workspace.GitHub.ReopenAsync);
 
+    [RelayCommand] Task Comment() => NewComment.Trim() is { Length: > 0 } text ? SendAsync(text, (path, number) => workspace.GitHub.CommentAsync(path, number, text)) : Task.CompletedTask;
+    [RelayCommand] Task RerunChecks() => PullRequest is { } pr ? RunAsync(p => workspace.GitHub.RerunFailedAsync(p, pr.Pr), true) : Task.CompletedTask;
+
     [RelayCommand]
-    Task Comment()
+    void Approve() => AskReview(ReviewVerdict.Approve);
+
+    [RelayCommand]
+    void RequestChanges()
     {
-        if (NewComment.Trim() is not { Length: > 0 } text) return Task.CompletedTask;
+        if (NewComment.Trim().Length == 0) report("Write what should change first.");
+        else AskReview(ReviewVerdict.RequestChanges);
+    }
+
+    void AskReview(ReviewVerdict verdict)
+    {
+        if (PullRequest is not { } pr) return;
+        var (path, text) = (_path, NewComment.Trim());
+        var what = verdict == ReviewVerdict.Approve ? "Approve" : "Request changes on";
+        confirm($"{what} {pr.Number} on GitHub{(text.Length > 0 ? ", with your comment" : "")}?", verdict == ReviewVerdict.Approve ? "Approve" : "Request changes",
+            () => path != _path ? Task.CompletedTask : SendAsync(text, (p, number) => workspace.GitHub.ReviewAsync(p, number, verdict, text)));
+    }
+
+    /// <summary>Empties the comment box once what it held has been sent.</summary>
+    Task SendAsync(string text, Func<string, int, Task> send)
+    {
         var thread = _thread;
         return OnPullRequest(async (path, number) =>
         {
-            await workspace.GitHub.CommentAsync(path, number, text);
+            await send(path, number);
             if (thread != _thread) { if (thread?.CommentDraft.Trim() == text) thread.CommentDraft = ""; } // The user moved on while it was sent.
             else if (NewComment.Trim() == text) NewComment = "";
         });

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Switchyard.Core.Providers;
 
 namespace Switchyard.Core.Git;
@@ -10,7 +11,7 @@ public sealed record PullRequestCheck(string Name, CheckState State, string? Url
 
 public sealed record PullRequestComment(string Author, string Body, string? State, DateTimeOffset At, string? Location = null);
 
-public sealed record PullRequest(int Number, string Title, string Url, string State, bool IsDraft, string HeadBranch, string BaseBranch, string Author)
+public sealed partial record PullRequest(int Number, string Title, string Url, string State, bool IsDraft, string HeadBranch, string BaseBranch, string Author)
 {
     public string Body { get; init; } = "";
     public string? ReviewDecision { get; init; }
@@ -23,27 +24,44 @@ public sealed record PullRequest(int Number, string Title, string Url, string St
     public IReadOnlyList<PullRequestComment> Comments { get; init; } = [];
 
     public bool IsOpen => State == "OPEN";
+
+    /// <summary>The GitHub Actions runs that failed checks belong to.</summary>
+    public IReadOnlyList<string> FailedRuns => [.. Checks.Where(c => c.State == CheckState.Failed && c.Url is not null).Select(c => ActionsRun().Match(c.Url!)).Where(m => m.Success).Select(m => m.Groups[1].Value).Distinct()];
+
+    [GeneratedRegex(@"/actions/runs/(\d+)")]
+    private static partial Regex ActionsRun();
+
     public CheckState? Overall => Checks.Count == 0 ? null
         : Checks.Any(c => c.State == CheckState.Failed) ? CheckState.Failed
         : Checks.Any(c => c.State == CheckState.Pending) ? CheckState.Pending : CheckState.Passed;
 }
 
+public sealed record Issue(int Number, string Title, string Author, DateTimeOffset UpdatedAt);
+
+/// <summary>Lines of a pull request's diff. Removed ones are numbered as in the old file.</summary>
+public sealed record DiffLines(string File, int First, int Last, bool Removed);
+
+public enum ReviewVerdict { Approve, RequestChanges }
+
 public sealed class GitHubException(string message) : Exception(message);
 
 /// <summary>GitHub through the user's signed-in `gh`, so Switchyard never holds a token.</summary>
-public sealed class GitHubService
+public sealed class GitHubService(Func<string, IReadOnlyList<string>, string?, Task<ProcessResult>>? run = null)
 {
     const string Summary = "number,title,url,state,isDraft,headRefName,baseRefName,author,reviewDecision,mergeable,additions,deletions,statusCheckRollup,isCrossRepository,headRefOid,autoMergeRequest";
     static readonly Dictionary<string, string> Quiet = new() { ["GH_PROMPT_DISABLED"] = "1", ["GH_NO_UPDATE_NOTIFIER"] = "1", ["NO_COLOR"] = "1", ["GIT_TERMINAL_PROMPT"] = "0" };
 
-    static async Task<ProcessResult> TryAsync(string path, IEnumerable<string> args, string? input = null)
+    string? _me;
+
+    async Task<ProcessResult> TryAsync(string path, IEnumerable<string> args, string? input = null)
     {
+        if (run is not null) return await run(path, [.. args], input);
         try { return await ProcessRunner.RunAsync("gh", args, path, Quiet, timeout: TimeSpan.FromSeconds(90), input: input); }
         catch (FileNotFoundException) { throw new GitHubException("Install the GitHub CLI (https://cli.github.com) to see pull requests."); }
         catch (Exception e) when (e is TimeoutException or System.ComponentModel.Win32Exception or DirectoryNotFoundException) { throw new GitHubException(e.Message); }
     }
 
-    static async Task<string> RunAsync(string path, IEnumerable<string> args, string? input = null)
+    async Task<string> RunAsync(string path, IEnumerable<string> args, string? input = null)
     {
         var result = await TryAsync(path, args, input);
         return result.Ok ? result.Output : throw new GitHubException(result.Message);
@@ -100,6 +118,32 @@ public sealed class GitHubService
 
     public Task CancelAutoMergeAsync(string path, int number) => RunAsync(path, ["pr", "merge", $"{number}", "--disable-auto"]);
     public Task CommentAsync(string path, int number, string body) => RunAsync(path, ["pr", "comment", $"{number}", "--body-file", "-"], body);
+
+    /// <summary>The user's name on GitHub, or null when it cannot be found out.</summary>
+    public async Task<string?> MeAsync(string path) => _me ??= await TryAsync(path, ["api", "user", "--jq", ".login"]) is { Ok: true } me ? me.Output.Trim() : null;
+
+    public Task ReviewAsync(string path, int number, ReviewVerdict verdict, string body) =>
+        RunAsync(path, ["pr", "review", $"{number}", verdict == ReviewVerdict.Approve ? "--approve" : "--request-changes", .. (string[])(body.Length > 0 ? ["--body-file", "-"] : [])], body.Length > 0 ? body : null);
+
+    /// <summary>Comments on lines as they are in the pull request's newest commit.</summary>
+    public Task CommentOnLinesAsync(string path, PullRequest pr, DiffLines lines, string body)
+    {
+        var side = lines.Removed ? "LEFT" : "RIGHT";
+        var comment = new JsonObject { ["body"] = body, ["commit_id"] = pr.HeadCommit, ["path"] = lines.File, ["line"] = lines.Last, ["side"] = side };
+        if (lines.First < lines.Last) (comment["start_line"], comment["start_side"]) = (lines.First, side);
+        return RunAsync(path, ["api", "--method", "POST", $"repos/{{owner}}/{{repo}}/pulls/{pr.Number}/comments", "--input", "-"], comment.ToJsonString());
+    }
+
+    /// <summary>Runs the failed jobs again. Only checks that GitHub Actions ran can be.</summary>
+    public async Task RerunFailedAsync(string path, PullRequest pr)
+    {
+        foreach (var id in pr.FailedRuns) await RunAsync(path, ["run", "rerun", id, "--failed"]);
+    }
+
+    public async Task<IReadOnlyList<Issue>> ListIssuesAsync(string path) =>
+        (Parse(await RunAsync(path, ["issue", "list", "--limit", "200", "--json", "number,title,author,updatedAt"])) as JsonArray)?.OfType<JsonObject>()
+            .Select(i => new Issue((int)(i.Long("number") ?? 0), i.Str("title") ?? "", i.Obj("author").Str("login") ?? "", Date(i.Str("updatedAt")))).ToList() ?? [];
+
     public Task CloseAsync(string path, int number) => RunAsync(path, ["pr", "close", $"{number}"]);
     public Task ReopenAsync(string path, int number) => RunAsync(path, ["pr", "reopen", $"{number}"]);
 
