@@ -350,7 +350,7 @@ public sealed class ThreadController : IAsyncDisposable
             // The process can report a lost session and exit before the message is written.
             // Its output may still be on the way, so allow for a retry to take over.
             if (e is AgentException) await Task.Delay(250);
-            if (Superseded()) return;
+            if (Superseded() || _disposed) return;
             await CloseSessionAsync();
             Finish(new TurnCompleted(TurnOutcome.Failed, e.Message));
         }
@@ -448,6 +448,7 @@ public sealed class ThreadController : IAsyncDisposable
         await _sessionLock.WaitAsync();
         try
         {
+            if (_disposed) throw new AgentException("The thread was closed."); // Nobody would stop an agent that starts now.
             SessionOptions options;
             string providerId;
             lock (_gate)

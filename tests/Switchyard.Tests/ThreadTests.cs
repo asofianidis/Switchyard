@@ -1,5 +1,6 @@
 using Switchyard.Core;
 using Switchyard.Core.Providers;
+using Switchyard.Core.Threads;
 using static Switchyard.Tests.TestHost;
 
 namespace Switchyard.Tests;
@@ -136,5 +137,36 @@ public class ThreadTests
         var status = host.Workspace.GetStatus("codex")!;
         Assert.Equal((AuthState.SignedIn, "ChatGPT plus"), (status.Auth, status.Account));
         Assert.Equal(["default", "g"], host.Workspace.GetModels("codex").Select(m => m.Id));
+    }
+
+    /// <summary>Counts its open sessions.</summary>
+    sealed class CountingDriver : IAgentDriver, IAgentSession
+    {
+        public int Open;
+        public DriverInfo Info { get; } = new("counting", "Counting", "", "");
+        public Task<ProviderStatus> ProbeAsync(CancellationToken ct = default) => Task.FromResult(new ProviderStatus(true));
+        public Task<IAgentSession> OpenAsync(SessionOptions options, Action<AgentEvent> emit, CancellationToken ct = default) { Interlocked.Increment(ref Open); return Task.FromResult<IAgentSession>(this); }
+        public Task SendAsync(Prompt prompt) => Task.CompletedTask;
+        public Task InterruptAsync() => Task.CompletedTask;
+        public Task AnswerAsync(string requestId, InputAnswer answer) => Task.CompletedTask;
+        public ValueTask DisposeAsync() { Interlocked.Decrement(ref Open); return default; }
+    }
+
+    [Fact]
+    public async Task No_agent_is_left_behind_when_a_thread_goes_as_it_starts()
+    {
+        await using var host = new TestHost();
+        var driver = new CountingDriver();
+        await using var workspace = new Workspace(new AppStore(Path.Combine(host.Root, "counting")), new ProviderCatalog([driver]));
+        var project = workspace.AddProject(host.Project.Path);
+        for (var i = 0; i < 200; i++)
+        {
+            var thread = workspace.CreateThread(project.Id, "counting", null, null, PermissionMode.Ask, false);
+            thread.Send(new Prompt("hello", []));
+            if (i % 2 == 0) await Task.Yield();
+            await workspace.DeleteThreadAsync(thread);
+        }
+        await Task.Delay(300);
+        Assert.Equal(0, driver.Open);
     }
 }
