@@ -73,7 +73,7 @@ Set `SWITCHYARD_LIVE_CLAUDE` to a signed-in `claude` executable to include the l
 
 `packaging/package.sh osx-arm64` (or `osx-x64`, `win-x64`, `linux-x64`, `linux-arm64`) builds the downloads for one system into `artifacts/`, on that system.
 
-To publish a release for everyone, open the [Release workflow](https://github.com/asofianidis/Switchyard/actions/workflows/release.yml), choose Run workflow on `main`, and enter a version such as `0.2.0`, or leave it empty for the one in `Directory.Build.props`. It builds all the downloads, and only when every one succeeded makes the tag and the release. It can also prepare a draft, or only build the packages. Nothing else starts it: not pull requests, and not tags.
+To publish a release for everyone, open the [Release workflow](https://github.com/asofianidis/Switchyard/actions/workflows/release.yml), choose Run workflow on `main`, and pick what goes up: the patch, minor or major number. The version follows from the latest `v` tag, so there is nothing to edit; to skip ahead, enter an exact one such as `0.2.0`. A draft has no tag, and so does not count until it is published. The workflow builds all the downloads, and only when every one succeeded makes the tag and the release. It can also prepare a draft, or only build the packages. Nothing else starts it: not pull requests, and not tags.
 
 To sign for macOS, set `SIGN_IDENTITY` to a Developer ID certificate in your keychain. To notarise as well, set `NOTARY_PROFILE` to a profile saved with `xcrun notarytool store-credentials`.
 
