@@ -1,5 +1,5 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:c="using:Switchyard.App.Controls"
-             xmlns:vm="using:Switchyard.App.ViewModels" xmlns:core="using:Switchyard.Core" xmlns:threads="using:Switchyard.Core.Threads" x:Class="Switchyard.App.Views.SettingsView" x:DataType="vm:MainViewModel" x:Name="Root">
+             xmlns:vm="using:Switchyard.App.ViewModels" xmlns:core="using:Switchyard.Core" xmlns:providers="using:Switchyard.Core.Providers" xmlns:threads="using:Switchyard.Core.Threads" x:Class="Switchyard.App.Views.SettingsView" x:DataType="vm:MainViewModel" x:Name="Root">
   <UserControl.Styles>
     <Style Selector="TextBlock.heading"><Setter Property="FontSize" Value="22" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="LetterSpacing" Value="-0.3" /></Style>
     <Style Selector="StackPanel.page"><Setter Property="MaxWidth" Value="700" /><Setter Property="Margin" Value="32,36,32,40" /><Setter Property="Spacing" Value="12" /></Style>
@@ -27,7 +27,7 @@
                 <Grid ColumnDefinitions="Auto,*,Auto">
                   <Ellipse Classes="lamp" Classes.go="{Binding IsReady}" Classes.caution="{Binding NeedsAttention}" Margin="0,7,13,0" VerticalAlignment="Top" />
                   <StackPanel Grid.Column="1" Spacing="3">
-                    <StackPanel Orientation="Horizontal" Spacing="8"><TextBlock Text="{Binding Info.Name}" Classes="title" FontSize="14" /><TextBlock Text="{Binding Info.Subscription}" Classes="faint" VerticalAlignment="Center" /></StackPanel>
+                    <DockPanel HorizontalSpacing="8" Margin="0,0,12,0"><TextBlock Text="{Binding Info.Name}" Classes="title" FontSize="14" /><TextBlock Text="{Binding Info.Subscription}" Classes="faint" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Info.Subscription}" /></DockPanel>
                     <TextBlock Text="{Binding Summary}" Classes="soft" TextWrapping="Wrap" />
                     <SelectableTextBlock Text="{Binding Problem}" TextWrapping="Wrap" Foreground="{DynamicResource Halt}" IsVisible="{Binding Problem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                   </StackPanel>
@@ -35,13 +35,13 @@
                 </Grid>
                 <StackPanel Orientation="Horizontal" Spacing="6" Margin="20,0,0,0">
                   <Button Content="Sign in" Classes="primary small" Command="{Binding SignInCommand}" IsVisible="{Binding CanSignIn}" ToolTip.Tip="Opens the provider's own sign-in in your terminal" />
-                  <Button Classes="small" Content="Edit" IsVisible="{Binding IsCustom}" Command="{Binding #Root.((vm:MainViewModel)DataContext).EditAgentCommand}" CommandParameter="{Binding}" />
-                  <Button Classes="small" Content="Remove…" IsVisible="{Binding IsCustom}" Command="{Binding #Root.((vm:MainViewModel)DataContext).RemoveAgentCommand}" CommandParameter="{Binding}" />
+                  <Button Classes="small" Content="Edit" IsVisible="{Binding CanEdit}" Command="{Binding #Root.((vm:MainViewModel)DataContext).EditAgentCommand}" CommandParameter="{Binding}" />
+                  <Button Classes="small" Content="Remove…" IsVisible="{Binding CanRemove}" Command="{Binding #Root.((vm:MainViewModel)DataContext).RemoveAgentCommand}" CommandParameter="{Binding}" />
                   <Button Classes="quiet small" Content="Advanced" Command="{Binding ToggleAdvancedCommand}" Padding="0,2" />
                 </StackPanel>
                 <StackPanel Margin="20,0,0,0" Spacing="8" IsVisible="{Binding ShowAdvanced}">
                   <SelectableTextBlock Text="{Binding Location}" TextWrapping="Wrap" Foreground="{DynamicResource InkFaint}" FontSize="12" />
-                  <Grid ColumnDefinitions="*,Auto">
+                  <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding CanChooseCopy}">
                     <TextBox Text="{Binding ExecutablePath}" Classes="mono" PlaceholderText="Use a different copy (optional)" />
                     <Button Grid.Column="1" Content="Apply" Command="{Binding CheckCommand}" Margin="8,0,0,0" />
                   </Grid>
@@ -64,8 +64,8 @@
                 <SelectableTextBlock Grid.Column="1" Text="{Binding Info.InstallHint}" TextWrapping="Wrap" Foreground="{DynamicResource InkFaint}" FontSize="12" VerticalAlignment="Center" />
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
                   <Button Classes="small" Content="How to install" Command="{Binding OpenDocsCommand}" IsVisible="{Binding Info.DocsUrl, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                  <Button Classes="small" Content="Edit" IsVisible="{Binding IsCustom}" Command="{Binding #Root.((vm:MainViewModel)DataContext).EditAgentCommand}" CommandParameter="{Binding}" />
-                  <Button Classes="small" Content="Remove…" IsVisible="{Binding IsCustom}" Command="{Binding #Root.((vm:MainViewModel)DataContext).RemoveAgentCommand}" CommandParameter="{Binding}" />
+                  <Button Classes="small" Content="Edit" IsVisible="{Binding CanEdit}" Command="{Binding #Root.((vm:MainViewModel)DataContext).EditAgentCommand}" CommandParameter="{Binding}" />
+                  <Button Classes="small" Content="Remove…" IsVisible="{Binding CanRemove}" Command="{Binding #Root.((vm:MainViewModel)DataContext).RemoveAgentCommand}" CommandParameter="{Binding}" />
                 </StackPanel>
               </Grid>
             </DataTemplate>
@@ -73,6 +73,19 @@
         </ItemsControl>
           </Border>
           </StackPanel>
+          <TextBlock Text="Add another account" Classes="section" Margin="0,14,0,0" IsVisible="{Binding !IsEditingInstance}" />
+          <TextBlock Text="Edit account" Classes="section" Margin="0,14,0,0" IsVisible="{Binding IsEditingInstance}" />
+          <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="20" Text="Claude or Codex once more, set up for another account such as Amazon Bedrock. Switchyard finds aliases, functions and scripts that start them with other settings, and folders such as ~/.claude-work. If yours is missing, enter the command you start it with, or its settings folder." />
+      <Grid ColumnDefinitions="Auto,150,*,Auto">
+        <ComboBox ItemsSource="{x:Static vm:MainViewModel.InstanceTools}" SelectedItem="{Binding InstanceTool}" IsEnabled="{Binding !IsEditingInstance}" MinWidth="100" VerticalAlignment="Center" AutomationProperties.Name="Tool"><ComboBox.ItemTemplate><DataTemplate x:DataType="providers:InstanceTool"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
+        <TextBox Grid.Column="1" x:Name="InstanceName" Text="{Binding InstanceName}" PlaceholderText="Name" Margin="8,0,0,0" />
+        <TextBox Grid.Column="2" x:Name="InstancePlace" Text="{Binding InstancePlace}" IsEnabled="{Binding CanMoveInstance}" Classes="mono" PlaceholderText="claude-work, or ~/.claude-work" Margin="8,0" />
+        <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6">
+          <Button Content="Add account" Command="{Binding SaveInstanceCommand}" IsVisible="{Binding !IsEditingInstance}" />
+          <Button Classes="primary" Content="Save" Command="{Binding SaveInstanceCommand}" IsVisible="{Binding IsEditingInstance}" />
+          <Button Content="Cancel" Command="{Binding CancelEditInstanceCommand}" IsVisible="{Binding IsEditingInstance}" />
+        </StackPanel>
+      </Grid>
           <TextBlock Text="Add another agent" Classes="section" Margin="0,14,0,0" IsVisible="{Binding !IsEditingAgent}" />
           <TextBlock Text="Edit agent" Classes="section" Margin="0,14,0,0" IsVisible="{Binding IsEditingAgent}" />
           <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="20" Text="Any agent that speaks the Agent Client Protocol works. Enter the command that starts it over stdio, with quotes around anything that contains spaces." />

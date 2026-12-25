@@ -62,7 +62,8 @@ static class FakeClaude
 
     public static void Run(string[] args)
     {
-        var started = args[Array.IndexOf(args, "--permission-mode") + 1];
+        // As in the real one, this option wins over the mode.
+        var started = args.Contains("--dangerously-skip-permissions") ? "bypassPermissions" : args[Array.IndexOf(args, "--permission-mode") + 1];
         var mode = started;
         var old = args[Array.IndexOf(args, "--model") + 1] == "claude-opus-4-6"; // Stands for a model without auto mode.
         while (Console.In.ReadLine() is { } line)
@@ -137,6 +138,8 @@ static class FakeClaude
                             Result();
                             break;
                         case "fail later": Say("working"); Thread.Sleep(500); Result(failed: true); break;
+                        case "which account": Say(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") ?? "the usual one"); Result(); break;
+                        case "which cloud": Say(Environment.GetEnvironmentVariable("CLAUDE_CODE_USE_BEDROCK") is "1" ? "Bedrock" : "the plan"); Result(); break;
                         case "which mode": Say(mode); Result(); break;
                         case "which model": Say(Array.IndexOf(args, "--model") is >= 0 and var at ? args[at + 1] : "from the user's settings"); Result(); break;
                         case var q when q.StartsWith("Write a git commit message"):

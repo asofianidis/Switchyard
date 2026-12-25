@@ -34,11 +34,12 @@ static class Platform
     ];
 
     /// <summary>Runs one of our own fixed commands, such as a vendor's sign-in, in the system terminal. False when none opened.</summary>
-    public static bool RunInTerminal(string executable, IEnumerable<string> arguments)
+    public static bool RunInTerminal(string executable, IEnumerable<string> arguments, (string Name, string Value)? variable = null)
     {
         if (OperatingSystem.IsWindows())
         {
-            var info = new ProcessStartInfo("cmd.exe") { UseShellExecute = true };
+            var info = new ProcessStartInfo("cmd.exe") { UseShellExecute = variable is null }; // Either way it gets a window of its own.
+            if (variable is { } extra) info.Environment[extra.Name] = extra.Value;
             foreach (var a in (string[])["/k", executable, .. arguments]) info.ArgumentList.Add(a);
             return TryStart(info);
         }
@@ -46,7 +47,7 @@ static class Platform
         {
             static string Quote(string s) => "'" + s.Replace("'", "'\\''") + "'";
             var script = Path.Combine(Directory.CreateTempSubdirectory("switchyard-").FullName, "sign-in.command");
-            File.WriteAllText(script, $"#!/bin/sh\ncd \"$HOME\"\n{string.Join(' ', arguments.Prepend(executable).Select(Quote))}\nprintf '\\nYou can close this window.\\n'\n");
+            File.WriteAllText(script, $"#!/bin/sh\ncd \"$HOME\"\n{(variable is { } extra ? $"export {extra.Name}={Quote(extra.Value)}\n" : "")}{string.Join(' ', arguments.Prepend(executable).Select(Quote))}\nprintf '\\nYou can close this window.\\n'\n");
             File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             string[][] openers = OperatingSystem.IsMacOS() ? [["open"]] : LinuxTerminals;
             return openers.Any(o => TryStart(new ProcessStartInfo(o[0], [.. o[1..], script])));

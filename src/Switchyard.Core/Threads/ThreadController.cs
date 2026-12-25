@@ -24,6 +24,7 @@ public sealed class ThreadController : IAsyncDisposable
     IAgentSession? _session;
     /// <summary>What the live session was opened with, kept up to date when its mode changes.</summary>
     (string Provider, SessionOptions Options)? _opened;
+    int _openedChanges;
     ThreadEntry? _modeNotice;
     /// <summary>Says that another agent or model gets the next message.</summary>
     ThreadEntry? _switch;
@@ -630,7 +631,7 @@ public sealed class ThreadController : IAsyncDisposable
             {
                 (providerId, var model, var effort) = _agent!.Value;
                 options = new SessionOptions(WorkingDirectory, model, effort, Record.Mode, freshStart ? null : Record.NativeSessionId);
-                if (_session is { } live && _opened == (providerId, options with { ResumeId = null })) return (live, null);
+                if (_session is { } live && _opened == (providerId, options with { ResumeId = null }) && _openedChanges == _workspace.ChangesOf(providerId)) return (live, null);
             }
 
             // Changed settings apply by reopening the same provider session.
@@ -641,6 +642,7 @@ public sealed class ThreadController : IAsyncDisposable
                 _session = null;
             }
             if (!Directory.Exists(options.WorkingDirectory)) throw new AgentException($"The folder {options.WorkingDirectory} no longer exists.{(Record.WorktreePath is null ? " If you moved it, choose its new place in the settings, under Projects." : "")}");
+            var changes = _workspace.ChangesOf(providerId);
             var driver = _workspace.Catalog.Get(providerId);
             string? lost = null;
             var epoch = Interlocked.Increment(ref _epoch);
@@ -681,7 +683,7 @@ public sealed class ThreadController : IAsyncDisposable
             Volatile.Write(ref opening, false);
             lock (_gate)
             {
-                _opened = (providerId, options with { ResumeId = null });
+                (_opened, _openedChanges) = ((providerId, options with { ResumeId = null }), changes);
                 Record.NativeProviderId = providerId;
             }
             return (_session, lost);

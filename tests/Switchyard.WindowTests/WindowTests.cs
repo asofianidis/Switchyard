@@ -468,6 +468,46 @@ public class WindowTests
     });
 
     [Fact]
+    public Task Each_instance_of_an_agent_has_a_tab()
+    {
+        var folder = Directory.CreateTempSubdirectory("switchyard-account-").FullName;
+        ProviderInstance Instance(string name) => new() { Id = $"claude:{name}", ProviderId = "claude", Name = $"Claude {name}", Folder = Directory.CreateDirectory(Path.Combine(folder, name)).FullName, Found = true };
+        return WindowHost.RunAsync(async w =>
+        {
+            foreach (var id in (string[])["claude:Bedrock", "claude:Ergo"]) w.Workspace.Settings.For(id).ExecutablePath = w.Workspace.Settings.For("claude").ExecutablePath;
+            await w.Workspace.ProbeAllAsync();
+            await w.PumpAsync();
+            await w.ClickAsync(w.Button("Model"));
+            Assert.Equal(["claude", "claude:Bedrock", "claude:Ergo"], w.All<Button>().Select(b => b.DataContext).OfType<ProviderTab>().Select(t => t.Provider.Id).Where(id => id.StartsWith("claude")));
+            await w.ClickAsync(w.Button("Claude Ergo"));
+            w.Shot("instances");
+            await w.ClickAsync(w.All<Button>().First(b => b.DataContext is AgentOption { Provider.Id: "claude:Ergo", Model.Id: "opus" }));
+            Assert.Equal(("claude:Ergo", "opus"), (w.Thread.Controller.Record.ProviderId, w.Thread.Controller.Record.Model));
+
+            Assert.Equal("Claude Ergo, Opus 5.6", w.Thread.ModelLabel); // The message box says which one it goes to.
+
+            // Found ones can be renamed and turned off, but only the user's own can be removed.
+            await w.PressAsync(PhysicalKey.Escape);
+            w.Shot("instances-chosen");
+            w.Model.ShowSettings = true;
+            await w.PumpAsync();
+            w.Shot("instances-settings");
+            var ergo = w.Model.Providers.Single(p => p.Info.Id == "claude:Ergo");
+            Assert.Equal((true, false), (ergo.CanEdit, ergo.CanRemove));
+            w.Model.EditAgentCommand.Execute(ergo);
+            w.Model.InstanceName = "Work";
+            await w.Model.SaveInstanceCommand.ExecuteAsync(null);
+            Assert.Equal("Work", w.Thread.Provider!.Name);
+            (w.Model.InstanceName, w.Model.InstancePlace) = ("Mine", w.Repo);
+            await w.Model.SaveInstanceCommand.ExecuteAsync(null);
+            Assert.True(w.Model.Providers.Single(p => p.Info.Name == "Mine").CanRemove);
+            foreach (var scroll in w.All<ScrollViewer>()) scroll.ScrollToEnd();
+            await w.PumpAsync();
+            w.Shot("instances-add");
+        }, [Instance("Bedrock"), Instance("Ergo")]).ContinueWith(t => { Directory.Delete(folder, true); return t; }).Unwrap();
+    }
+
+    [Fact]
     public Task Effort_levels_are_those_of_the_model() => WindowHost.RunAsync(async w =>
     {
         foreach (var id in (string[])["codex", "antigravity", "grok"]) w.Workspace.Settings.For(id).ExecutablePath = w.Workspace.Settings.For("claude").ExecutablePath;
