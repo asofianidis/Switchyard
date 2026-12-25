@@ -179,6 +179,8 @@
                     <MenuItem Header="Open in editor" Command="{Binding Main.OpenInEditorCommand}" />
                     <MenuItem Header="Open folder" Command="{Binding Main.OpenFolderCommand}" />
                     <MenuItem Header="New thread beside this one" Command="{Binding Main.SplitCommand}" />
+                    <MenuItem Header="Instructions and rules…" Command="{Binding Main.ShowInstructionsCommand}" />
+                    <MenuItem Header="MCP servers…" Command="{Binding Main.ShowServersCommand}" />
                     <MenuItem Header="Export…" Click="Export_Click" />
                   </MenuFlyout>
                 </Button.Flyout>
@@ -273,7 +275,7 @@
                           <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="8" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                           <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:ChoiceViewModel">
-                              <Button Content="{Binding Choice.Label}" Classes.primary="{Binding IsPrimary}" Command="{Binding #ChoiceList.((vm:RequestViewModel)DataContext).ChooseCommand}" CommandParameter="{Binding}" />
+                              <Button Content="{Binding Choice.Label}" ToolTip.Tip="{Binding Choice.Detail}" Classes.primary="{Binding IsPrimary}" Command="{Binding #ChoiceList.((vm:RequestViewModel)DataContext).ChooseCommand}" CommandParameter="{Binding}" />
                             </DataTemplate>
                           </ItemsControl.ItemTemplate>
                         </ItemsControl>

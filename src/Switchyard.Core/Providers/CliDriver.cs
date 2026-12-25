@@ -65,6 +65,8 @@ public abstract class CliDriver(AppSettings settings) : IAgentDriver
     public virtual Task<IReadOnlyList<PastSession>> ListSessionsAsync(string folder, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<PastSession>>([]);
     public virtual Task ReplayAsync(string folder, string sessionId, Action<AgentEvent> emit, CancellationToken ct = default) => throw new AgentException($"{Info.Name} cannot show earlier conversations.");
 
+    public virtual Task<IReadOnlyList<McpServer>?> ListServersAsync(string folder, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<McpServer>?>(null);
+
     protected static string MimeType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".jpg" or ".jpeg" => "image/jpeg",

@@ -73,6 +73,17 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
         return found;
     }
 
+    public override async Task<IReadOnlyList<McpServer>?> ListServersAsync(string folder, CancellationToken ct = default)
+    {
+        await using var session = (ClaudeSession)await OpenAsync(new SessionOptions(folder, null, null, PermissionMode.Ask, null), _ => { }, ct);
+        for (var tries = 0; ; tries++)
+        {
+            var servers = await session.ListServersAsync(ct);
+            if (tries == 20 || servers.All(s => s.State != ServerState.Starting)) return servers;
+            await Task.Delay(500, ct);
+        }
+    }
+
     async Task<string> HomeAsync() => (await EnvironmentAsync()).GetValueOrDefault("CLAUDE_CONFIG_DIR") is { Length: > 0 } home ? home : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
     public override async Task<IReadOnlyList<PastSession>> ListSessionsAsync(string folder, CancellationToken ct = default) { var home = await HomeAsync(); return await Task.Run(() => ClaudeHistory.List(home, folder), ct); }
     public override async Task ReplayAsync(string folder, string sessionId, Action<AgentEvent> emit, CancellationToken ct = default) { var home = await HomeAsync(); await Task.Run(() => ClaudeHistory.Replay(home, folder, sessionId, emit), ct); }
@@ -99,6 +110,7 @@ sealed class ClaudeSession : IAgentSession
     readonly HashSet<string> _streamed = [];
     readonly Dictionary<long, string> _blocks = [];
     readonly Dictionary<string, (string Name, JsonObject Input)> _hidden = [];
+    readonly HashSet<string> _subagents = [];
     readonly List<(string Id, PlanStep Step)> _tasks = [];
     string _messageId = "";
     string? _sessionId;
@@ -122,7 +134,7 @@ sealed class ClaudeSession : IAgentSession
     public async Task InitializeAsync(CancellationToken ct)
     {
         _process.Start();
-        var response = await ControlAsync(new JsonObject { ["subtype"] = "initialize" }, ct);
+        var response = await ControlAsync(new JsonObject { ["subtype"] = "initialize", ["forwardSubagentText"] = true }, ct);
         var models = response.Items("models")
             .Where(m => m.Str("value") is not null)
             .Select(m => new ModelOption(m.Str("value")!, m.Str("displayName") ?? m.Str("value")!,
@@ -132,6 +144,16 @@ sealed class ClaudeSession : IAgentSession
         var commands = response.Items("commands").Where(c => c.Str("name") is not null).Select(c => new AgentCommand(c.Str("name")!, c.Str("description"))).ToList();
         if (commands.Count > 0) _emit(new CommandsUpdated(commands));
     }
+
+    public async Task<IReadOnlyList<McpServer>> ListServersAsync(CancellationToken ct) =>
+        [.. (await ControlAsync(new JsonObject { ["subtype"] = "mcp_status" }, ct)).Items("mcpServers").Select(s => new McpServer(s.Str("name") ?? "", s.Str("status") switch
+        {
+            "connected" => ServerState.Connected,
+            "pending" => ServerState.Starting,
+            "needs-auth" => ServerState.NeedsSignIn,
+            "disabled" => ServerState.Off,
+            _ => ServerState.Failed,
+        }, s.Items("tools").Count(), s.Str("error")))];
 
     async Task<JsonNode?> ControlAsync(JsonObject request, CancellationToken ct = default)
     {
@@ -199,7 +221,7 @@ sealed class ClaudeSession : IAgentSession
         if (_forms.TryRemove(requestId, out var form)) { await RespondAsync(requestId, McpForm.Reply(form, answer)); return; }
         if (!_permissions.TryRemove(requestId, out var request)) return;
         JsonObject decision;
-        if (answer.ChoiceId is "allow" or "always" || answer.Answers is not null)
+        if (answer.ChoiceId is "allow" or "always" or "here" || answer.Answers is not null)
         {
             var input = request.Obj("input")?.DeepClone() as JsonObject ?? [];
             if (answer.Answers is { } answers)
@@ -207,14 +229,15 @@ sealed class ClaudeSession : IAgentSession
             decision = new JsonObject { ["behavior"] = "allow", ["updatedInput"] = input };
             if (request.Str("tool_name") == "ExitPlanMode")
                 decision["updatedPermissions"] = new JsonArray(new JsonObject { ["type"] = "setMode", ["mode"] = "default", ["destination"] = "session" });
-            if (answer.ChoiceId == "always")
+            if (answer.ChoiceId is "always" or "here")
             {
                 var updates = new JsonArray();
                 foreach (var suggestion in request.Items("permission_suggestions"))
                 {
-                    // Keep the grant inside this session instead of writing to the user's settings files.
+                    if (answer.ChoiceId == "here" && !IsRule(suggestion)) continue;
+                    // Written to the user's settings only when that is what they chose.
                     var update = (JsonObject)suggestion.DeepClone();
-                    update["destination"] = "session";
+                    update["destination"] = answer.ChoiceId == "here" ? "localSettings" : "session";
                     updates.Add(update);
                 }
                 decision["updatedPermissions"] = updates;
@@ -225,6 +248,8 @@ sealed class ClaudeSession : IAgentSession
         await RespondAsync(requestId, decision);
         if (request.Str("tool_name") == "ExitPlanMode" && decision.Str("behavior") == "allow") _emit(new ModeChanged(PermissionMode.Ask));
     }
+
+    static bool IsRule(JsonObject suggestion) => suggestion.Str("type") == "addRules" && suggestion.Str("behavior") == "allow";
 
     Task RespondAsync(string requestId, JsonObject response) => _process.SendAsync(new JsonObject
     {
@@ -301,6 +326,8 @@ sealed class ClaudeSession : IAgentSession
         var view = ClaudeTools.Describe(name, input);
         List<InputChoice> choices = [new("allow", "Allow", ChoiceKind.Allow)];
         if (request.Items("permission_suggestions").Any()) choices.Add(new("always", "Allow for this session", ChoiceKind.AllowAlways));
+        var rules = request.Items("permission_suggestions").Where(IsRule).SelectMany(s => s.Items("rules")).Select(r => r.Str("ruleContent") is { } content ? $"{r.Str("toolName")}({content})" : r.Str("toolName")).ToList();
+        if (rules.Count > 0) choices.Add(new("here", "Always allow in this project", ChoiceKind.AllowAlways) { Detail = $"Claude Code saves this in .claude/settings.local.json:\n{string.Join('\n', rules)}" });
         choices.Add(new("deny", "Deny", ChoiceKind.Deny));
         _emit(new InputRequested(new InputRequest(id, view.Title ?? name, view.Detail, view.Diff, choices, [])));
     }
@@ -359,13 +386,18 @@ sealed class ClaudeSession : IAgentSession
             n++;
             if (block.Str("type") == "text" && parent is null && !streamed)
                 _emit(new TextCompleted($"{body.Str("id")}:full:{n}", block.Str("text") ?? "")); // Local command output is never streamed.
+            if (block.Str("type") == "text" && parent is not null) _emit(new ToolOutputDelta(parent, $"{block.Str("text")?.Trim()}\n\n"));
             if (block.Str("type") != "tool_use") continue;
             var name = block.Str("name") ?? "Tool";
             var input = block.Obj("input") ?? [];
             var view = ClaudeTools.Describe(name, input);
-            if (parent is not null) _emit(new ToolOutputDelta(parent, $"{view.Title}\n"));
+            if (parent is not null) _emit(new ToolOutputDelta(parent, $"> {view.Title}\n\n"));
             else if (ClaudeTools.IsHidden(name) && block.Str("id") is { } hidden) _hidden[hidden] = (name, input);
-            else _emit(new ToolUpdated(block.Str("id")!, view.Kind, view.Title, view.Detail, Diff: view.Diff));
+            else
+            {
+                if (view.Kind == ToolKind.Agent) _subagents.Add(block.Str("id")!);
+                _emit(new ToolUpdated(block.Str("id")!, view.Kind, view.Title, view.Detail, Diff: view.Diff));
+            }
             if (parent is null && name == "TodoWrite") _emit(new PlanUpdated(input.Items("todos").Select(t => new PlanStep(t.Str("content") ?? "", PlanStatus(t.Str("status")))).ToList()));
         }
     }
@@ -386,7 +418,12 @@ sealed class ClaudeSession : IAgentSession
                 if (hidden.Name != "AskUserQuestion") continue;
                 title = failed ? "Question skipped" : "Question answered"; // The card is gone, so this row keeps the answer.
             }
-            var output = ClaudeTools.OutputOf(block);
+            string? output = ClaudeTools.OutputOf(block);
+            if (_subagents.Remove(id)) // What it did on the way stays above its result.
+            {
+                _emit(new ToolOutputDelta(id, $"Result:\n{output}"));
+                output = null;
+            }
             _emit(new ToolUpdated(id, Title: title, Output: output, Status: failed ? ToolStatus.Failed : ToolStatus.Completed));
         }
     }
