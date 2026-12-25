@@ -44,7 +44,8 @@ public class ScheduleTests
         await thread.AnswerAsync(thread.Snapshot().Requests[0].Id, new InputAnswer("deny"));
         await thread.StopAsync();
         await WaitAsync(() => !thread.IsBusy);
-        Assert.Single(host.Workspace.StartDueTasks(day.AddDays(1).AddHours(10)));
+        var next = Assert.Single(host.Workspace.StartDueTasks(day.AddDays(1).AddHours(10)));
+        await WaitAsync(() => next.Status == ThreadStatus.NeedsInput); // Else its agent is still starting in the folder that goes away.
     }
 
     [Fact]
