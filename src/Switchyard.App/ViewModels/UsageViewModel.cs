@@ -28,7 +28,7 @@ public sealed partial class UsageViewModel(Workspace workspace) : ObservableObje
         Total = days.Count == 0 ? null : Row("Total", days);
         if (days.Count == 0) { Tables = []; return; }
         string Agent(string id) => workspace.Catalog.Drivers.FirstOrDefault(d => d.Info.Id == id)?.Info.Name ?? "An agent that was removed";
-        string Project(IEnumerable<UsageDay> of) => of.MaxBy(d => d.Date) is var last && workspace.Projects.FirstOrDefault(p => p.Id == last!.ProjectId)?.Name is { } name ? name : $"{last!.ProjectName} (removed)";
+        string Project(IEnumerable<UsageDay> of) => of.MaxBy(d => d.Date) is var last && workspace.FindProject(last!.ProjectId)?.Name is { } name ? name : $"{last!.ProjectName} (removed)";
         Tables =
         [
             new("By agent", [.. days.GroupBy(d => d.ProviderId).OrderByDescending(g => g.Sum(d => d.Turns)).Select(g => Row(Agent(g.Key), g))]),

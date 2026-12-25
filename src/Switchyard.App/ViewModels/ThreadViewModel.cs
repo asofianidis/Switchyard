@@ -185,6 +185,9 @@ public sealed partial class ThreadViewModel : ObservableObject
     [RelayCommand] void ToggleSettled() => Controller.SetSettled(!IsSettled);
     public string ProjectName { get; }
 
+    /// <summary>False for a thread in a folder of its own.</summary>
+    public bool InProject => Controller.Record.Folder is null;
+
     /// <summary>False while the sidebar's filter leaves it out.</summary>
     [ObservableProperty] public partial bool IsListed { get; set; } = true;
 
@@ -405,7 +408,7 @@ public sealed partial class ThreadViewModel : ObservableObject
         CanSettle = IsSettled || !IsBusy && !IsEmpty && requests.Count == 0;
         LastChanges = IsBusy ? null : entries.LastOrDefault(e => e.Kind == EntryKind.User)?.Changes;
         CanRetry = !IsBusy && entries is [.., { Kind: EntryKind.Error }] && entries.Any(e => e.Kind == EntryKind.User);
-        CanChooseWorktree = IsEmpty && Controller.Record.WorktreePath is null;
+        CanChooseWorktree = IsEmpty && InProject && Controller.Record.WorktreePath is null;
         QueueLabel = queued.Count == 0 ? null : queued.Count == 1 ? "Sends when this turn ends" : $"{queued.Count} messages send in order when this turn ends";
         if (!queued.SequenceEqual(Queue.Select(q => q.Prompt), ReferenceEqualityComparer.Instance))
         {

@@ -59,7 +59,7 @@ public sealed class GitService
     /// <summary>A quick look for a .git entry here or above, without starting git.</summary>
     public static bool LooksLikeRepository(string path)
     {
-        for (var folder = new DirectoryInfo(path); folder is not null; folder = folder.Parent)
+        for (var folder = new DirectoryInfo(path); folder is not null && !ShellEnvironment.IsCeiling(folder.FullName); folder = folder.Parent)
             if (Path.Exists(Path.Combine(folder.FullName, ".git"))) return true;
         return false;
     }
