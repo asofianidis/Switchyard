@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Switchyard.App.Controls;
 using Switchyard.Core;
 
 namespace Switchyard.App.ViewModels;
@@ -64,7 +65,7 @@ public sealed partial class ToolEntry : EntryViewModel
     [ObservableProperty] public partial string? Detail { get; set; }
     [ObservableProperty] public partial string? Output { get; set; }
     [ObservableProperty] public partial string? Diff { get; set; }
-    [ObservableProperty] public partial string Icon { get; set; } = "";
+    [ObservableProperty] public partial IconKind Icon { get; set; }
     [ObservableProperty] public partial bool IsRunning { get; set; }
     [ObservableProperty] public partial bool IsFailed { get; set; }
     [ObservableProperty] public partial string? Counts { get; set; }
@@ -86,8 +87,8 @@ public sealed partial class ToolEntry : EntryViewModel
         StatusText = tool.Status switch { ToolStatus.Running => "Running", ToolStatus.Failed => "Failed", ToolStatus.Cancelled => "Stopped", _ => "" };
         Icon = tool.Kind switch
         {
-            ToolKind.Execute => "›_", ToolKind.Edit => "±", ToolKind.Read => "≡", ToolKind.Search => "⌕",
-            ToolKind.Fetch => "↗", ToolKind.Agent => "⑂", _ => "·",
+            ToolKind.Execute => IconKind.Terminal, ToolKind.Edit => IconKind.Edit, ToolKind.Read => IconKind.File, ToolKind.Search => IconKind.Search,
+            ToolKind.Fetch => IconKind.Globe, ToolKind.Agent => IconKind.Agent, _ => IconKind.Dot,
         };
         if (tool.Diff is { } diff)
         {

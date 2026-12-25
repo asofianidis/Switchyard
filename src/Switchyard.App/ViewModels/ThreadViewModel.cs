@@ -197,16 +197,46 @@ public sealed partial class ThreadViewModel : ObservableObject
     [ObservableProperty] public partial IReadOnlyList<ProviderChoice> Providers { get; set; } = [];
     [ObservableProperty] public partial IReadOnlyList<ModelOption> Models { get; set; } = [];
     [ObservableProperty] public partial IReadOnlyList<string> Efforts { get; set; } = [];
-    [ObservableProperty] public partial ProviderChoice? Provider { get; set; }
-    [ObservableProperty] public partial ModelOption? Model { get; set; }
-    [ObservableProperty] public partial string? Effort { get; set; }
-    [ObservableProperty] public partial ModeChoice Mode { get; set; } = Modes[0];
-    [ObservableProperty] public partial bool UseWorktree { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ModelLabel), nameof(ModelTip))] public partial ProviderChoice? Provider { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ModelLabel), nameof(ModelTip))] public partial ModelOption? Model { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(EffortLabel), nameof(ModelTip))] public partial string? Effort { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsFullAccess))] public partial ModeChoice Mode { get; set; } = Modes[0];
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(PlaceLabel))] public partial bool UseWorktree { get; set; }
     [ObservableProperty] public partial bool CanChooseWorktree { get; set; }
     [ObservableProperty] public partial bool CanChooseBase { get; set; }
     [ObservableProperty] public partial IReadOnlyList<BaseChoice> Bases { get; set; } = [CurrentCommit];
-    [ObservableProperty] public partial BaseChoice? Base { get; set; } = CurrentCommit;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(PlaceLabel))] public partial BaseChoice? Base { get; set; } = CurrentCommit;
     static readonly BaseChoice CurrentCommit = new("From current commit", null);
+
+    // What the buttons under the message box say.
+    public string ModelLabel => Model is null or { Id: "default" } ? Provider?.Name ?? "Choose a model" : Model.Name;
+
+    /// <summary>Null while the agent decides how hard to think.</summary>
+    public string? EffortLabel => Effort is null || Effort == Efforts.FirstOrDefault() ? null : EffortName(Effort);
+    public string ModelTip => string.Join(", ", new[] { Provider?.Name, Model?.Name, EffortLabel is { } e ? $"{e.ToLowerInvariant()} effort" : null }.OfType<string>());
+    public bool IsFullAccess => Mode?.Mode == PermissionMode.FullAccess;
+    public string PlaceLabel => !UseWorktree ? "Project folder" : Base?.Reference is null ? "New worktree" : $"New worktree {char.ToLowerInvariant(Base.Name[0])}{Base.Name[1..]}";
+
+    public static string EffortName(string effort) => effort switch
+    {
+        "Default effort" => "Default",
+        "xhigh" => "Extra high",
+        { Length: > 0 } => char.ToUpperInvariant(effort[0]) + effort[1..],
+        _ => effort,
+    };
+
+    /// <summary>Changes the agent and its model in one go.</summary>
+    public void Choose(string providerId, string modelId)
+    {
+        if (Provider?.Id != providerId && Providers.FirstOrDefault(p => p.Id == providerId) is { } provider) Provider = provider;
+        if (Provider?.Id == providerId && Model?.Id != modelId && Models.FirstOrDefault(m => m.Id == modelId) is { } model) Model = model;
+    }
+
+    [RelayCommand] void PickEffort(string effort) => Effort = effort;
+    [RelayCommand] void PickMode(ModeChoice mode) => Mode = mode;
+    [RelayCommand] void PickBase(BaseChoice choice) => Base = choice;
+    [RelayCommand] void WorkInFolder() => UseWorktree = false;
+    [RelayCommand] void WorkInWorktree() => UseWorktree = true;
 
     /// <summary>Raised when the working folder may have changed on disk.</summary>
     public event Action? Sent;

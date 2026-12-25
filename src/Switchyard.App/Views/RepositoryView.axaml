@@ -1,7 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Switchyard.App.ViewModels" xmlns:c="using:Switchyard.App.Controls" xmlns:git="using:Switchyard.Core.Git"
              x:Class="Switchyard.App.Views.RepositoryView" x:DataType="vm:RepositoryViewModel" x:Name="Root">
-  <Border BorderBrush="{DynamicResource Line}" BorderThickness="1,0,0,0" Background="{DynamicResource Ground}">
+  <Border Classes="sheet">
     <TabControl SelectedIndex="{Binding Tab}">
       <TabItem Header="{Binding ChangesLabel}">
         <Panel>
@@ -11,7 +11,7 @@
           </StackPanel>
           <Grid RowDefinitions="Auto,Auto,*,Auto" IsVisible="{Binding IsRepository}">
             <StackPanel>
-              <ComboBox ItemsSource="{Binding Sources}" SelectedItem="{Binding Source}" HorizontalAlignment="Stretch" Margin="14,10,14,2" AutomationProperties.Name="Changes to show">
+              <ComboBox ItemsSource="{Binding Sources}" SelectedItem="{Binding Source}" HorizontalAlignment="Stretch" Margin="12,2,12,2" AutomationProperties.Name="Changes to show">
                 <ComboBox.ItemTemplate>
                   <DataTemplate x:DataType="vm:ChangeSource">
                     <StackPanel MaxWidth="320" HorizontalAlignment="Left">
@@ -26,7 +26,7 @@
               </TextBlock>
             </StackPanel>
             <ListBox Grid.Row="1" ItemsSource="{Binding CommittedFiles}" SelectedItem="{Binding SelectedCommittedFile}" MaxHeight="280" Background="Transparent" IsVisible="{Binding !ShowsUncommitted}" Margin="6,6,6,0">
-              <ListBox.Styles><Style Selector="ListBoxItem"><Setter Property="Padding" Value="8,3" /><Setter Property="CornerRadius" Value="6" /></Style></ListBox.Styles>
+              <ListBox.Styles><Style Selector="ListBoxItem"><Setter Property="Padding" Value="8,4" /><Setter Property="CornerRadius" Value="8" /></Style></ListBox.Styles>
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="vm:FileViewModel">
                   <Grid ColumnDefinitions="Auto,16,Auto,*,Auto" ToolTip.Tip="{Binding Change.Path}" Background="Transparent">
@@ -44,7 +44,7 @@
             </ListBox>
             <ListBox Grid.Row="1" ItemsSource="{Binding Files}" SelectedItem="{Binding SelectedFile}" MaxHeight="280" Background="Transparent" Margin="6,6,6,0">
               <ListBox.IsVisible><MultiBinding Converter="{x:Static BoolConverters.And}"><Binding Path="HasChanges" /><Binding Path="ShowsUncommitted" /></MultiBinding></ListBox.IsVisible>
-              <ListBox.Styles><Style Selector="ListBoxItem"><Setter Property="Padding" Value="8,3" /><Setter Property="CornerRadius" Value="6" /></Style></ListBox.Styles>
+              <ListBox.Styles><Style Selector="ListBoxItem"><Setter Property="Padding" Value="8,4" /><Setter Property="CornerRadius" Value="8" /></Style></ListBox.Styles>
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="vm:FileViewModel">
                   <Grid ColumnDefinitions="Auto,16,Auto,*,Auto" ToolTip.Tip="{Binding Change.Path}" Background="Transparent">
@@ -79,7 +79,7 @@
               </ScrollViewer>
               </DockPanel>
             </Border>
-            <StackPanel Grid.Row="3" Margin="14,12" Spacing="8" IsVisible="{Binding ShowsUncommitted}">
+            <StackPanel Grid.Row="3" Margin="12" Spacing="10" IsVisible="{Binding ShowsUncommitted}">
               <TextBox Text="{Binding CommitMessage}" PlaceholderText="Commit message" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="120" IsVisible="{Binding HasChanges}" />
               <CheckBox Content="Add to the last commit (amend)" FontSize="12" IsChecked="{Binding Amend}" IsVisible="{Binding HasChanges}" ToolTip.Tip="Only while that commit is on this branch alone. An empty message keeps the old one." />
               <WrapPanel ItemSpacing="8" LineSpacing="8" IsEnabled="{Binding !Working}">
@@ -103,7 +103,7 @@
                               <DataTemplate x:DataType="git:Stash">
                                 <Grid ColumnDefinitions="*,Auto">
                                   <Button Classes="row" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).RestoreStashCommand}" CommandParameter="{Binding}" ToolTip.Tip="Bring these changes back"><TextBlock Text="{Binding Text}" TextWrapping="Wrap" /></Button>
-                                  <Button Grid.Column="1" Classes="quiet small" Content="×" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).DropStashCommand}" CommandParameter="{Binding}" ToolTip.Tip="Delete this stash" AutomationProperties.Name="Delete this stash" />
+                                  <Button Grid.Column="1" Classes="icon small" VerticalAlignment="Center" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).DropStashCommand}" CommandParameter="{Binding}" ToolTip.Tip="Delete this stash" AutomationProperties.Name="Delete this stash"><c:Icon Kind="Close" Size="13" /></Button>
                                 </Grid>
                               </DataTemplate>
                             </ItemsControl.ItemTemplate>
@@ -114,7 +114,7 @@
                   </Button.Flyout>
                 </Button>
                 <Button Content="Copy to project folder" Command="{Binding CopyToProjectCommand}" IsVisible="{Binding IsWorktree}" ToolTip.Tip="Bring what this thread changed in its worktree into the project's own folder" />
-                <Button Classes="quiet" Content="Refresh" Command="{Binding RefreshCommand}" />
+                <Button Classes="icon" Height="32" Command="{Binding RefreshCommand}" ToolTip.Tip="Refresh" AutomationProperties.Name="Refresh"><c:Icon Kind="Refresh" /></Button>
               </WrapPanel>
             </StackPanel>
           </Grid>
@@ -123,7 +123,7 @@
 
       <TabItem Header="Pull request">
         <ScrollViewer>
-          <StackPanel Margin="18,16" Spacing="16">
+          <StackPanel Margin="16,8,16,18" Spacing="18">
             <TextBlock Text="{Binding GitHubProblem}" Classes="soft" TextWrapping="Wrap" LineHeight="20" IsVisible="{Binding GitHubProblem, Converter={x:Static ObjectConverters.IsNotNull}}" />
 
             <TextBlock Text="Looking for this branch's pull request…" Classes="faint" IsVisible="{Binding LoadingPullRequest}" />

@@ -110,6 +110,7 @@ public sealed partial class MainWindow : Window
         {
             case Key.N: model.NewThread(null); break;
             case Key.K: SearchBox.Focus(); SearchBox.SelectAll(); break;
+            case Key.L when !model.ShowSettings: model.ActivePane.ChooseModel(); break;
             case Key.F when !model.ShowSettings: model.ActivePane.Find(); break;
             case Key.D when !model.ShowSettings: model.Split(); break;
             case Key.W when model.Panes.Count > 1 && !model.ShowSettings: model.ClosePane(model.ActivePane); break;
