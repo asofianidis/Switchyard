@@ -460,7 +460,7 @@ public sealed class ThreadController : IAsyncDisposable
 
             // Changed settings apply by reopening the same provider session.
             if (_session is not null) { await _session.DisposeAsync(); _session = null; }
-            if (!Directory.Exists(options.WorkingDirectory)) throw new AgentException($"The folder {options.WorkingDirectory} no longer exists.");
+            if (!Directory.Exists(options.WorkingDirectory)) throw new AgentException($"The folder {options.WorkingDirectory} no longer exists.{(Record.WorktreePath is null ? " If you moved it, choose its new place in the settings, under Projects." : "")}");
             var driver = _workspace.Catalog.Get(providerId);
             string? lost = null;
             var epoch = Interlocked.Increment(ref _epoch);

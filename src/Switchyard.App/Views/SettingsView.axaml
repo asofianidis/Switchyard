@@ -10,7 +10,7 @@
   </UserControl.Styles>
   <Border Classes="sheet">
   <Panel>
-    <TabControl x:Name="Sections" TabStripPlacement="Left">
+    <TabControl x:Name="Sections" TabStripPlacement="Left" SelectedIndex="{Binding SettingsSection}">
       <TabItem Header="Agents">
         <ScrollViewer>
         <StackPanel Classes="page">
@@ -148,14 +148,30 @@
         <StackPanel Classes="page">
           <TextBlock Text="Projects" Classes="heading" />
           <StackPanel IsVisible="{Binding HasProjects}" Spacing="8">
-          <TextBlock Text="Preparing worktrees" Classes="section" Margin="0,4,0,0" />
+          <Border Classes="card" Padding="16,10">
+        <ItemsControl ItemsSource="{Binding Projects}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ProjectViewModel">
+              <Grid ColumnDefinitions="180,*,Auto" ColumnSpacing="12" Margin="0,3">
+                <TextBox Text="{Binding Name, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="Project name" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Path}" Classes="mono faint" TextTrimming="PrefixCharacterEllipsis" ToolTip.Tip="{Binding Path}" />
+                  <TextBlock Text="This folder is gone. If you moved it, choose its new place." Foreground="{DynamicResource Halt}" FontSize="12" TextWrapping="Wrap" IsVisible="{Binding IsLost}" />
+                </StackPanel>
+                <Button Grid.Column="2" Classes="small" Content="Change folder…" Click="MoveProject_Click" VerticalAlignment="Center" ToolTip.Tip="For a project that you moved. Its threads stay" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+          </Border>
+          <TextBlock Text="Preparing worktrees" Classes="section" Margin="0,14,0,0" />
           <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="20" Text="A command to run in every new worktree before the agent starts, such as: npm install. It does not run for pull requests, whose code may not be yours." />
           <Border Classes="card" Padding="16,10">
         <ItemsControl ItemsSource="{Binding Projects}">
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:ProjectViewModel">
               <Grid ColumnDefinitions="180,*" Margin="0,3">
-                <TextBlock Text="{Binding Project.Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding Project.Path}" />
+                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding Path}" />
                 <TextBox Grid.Column="1" Classes="mono" Text="{Binding SetupCommand, UpdateSourceTrigger=LostFocus}" PlaceholderText="No command" />
               </Grid>
             </DataTemplate>
@@ -231,7 +247,7 @@
           <StackPanel Spacing="10">
             <TextBox x:Name="TaskText" Text="{Binding Text}" PlaceholderText="What should the agent do?" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="200" />
             <WrapPanel ItemSpacing="8" LineSpacing="8">
-              <ComboBox ItemsSource="{Binding Projects}" SelectedItem="{Binding Project}" AutomationProperties.Name="Project"><ComboBox.ItemTemplate><DataTemplate x:DataType="vm:ProjectViewModel"><TextBlock Text="{Binding Project.Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
+              <ComboBox ItemsSource="{Binding Projects}" SelectedItem="{Binding Project}" AutomationProperties.Name="Project"><ComboBox.ItemTemplate><DataTemplate x:DataType="vm:ProjectViewModel"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
               <ComboBox ItemsSource="{Binding Agents}" SelectedItem="{Binding Agent}" DisplayMemberBinding="{ReflectionBinding Name}" AutomationProperties.Name="Agent" />
               <ComboBox ItemsSource="{Binding Models}" SelectedItem="{Binding Model}" AutomationProperties.Name="Model"><ComboBox.ItemTemplate><DataTemplate x:DataType="core:ModelOption"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
               <ComboBox ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}" IsVisible="{Binding Efforts.Count}" AutomationProperties.Name="Effort"><ComboBox.ItemTemplate><DataTemplate x:DataType="vm:EffortChoice"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>

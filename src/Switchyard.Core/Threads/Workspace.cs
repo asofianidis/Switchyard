@@ -60,6 +60,36 @@ public sealed class Workspace : IAsyncDisposable
         SaveProjects();
     }
 
+    public void RenameProject(Project project, string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return;
+        project.Name = name.Trim();
+        SaveProjects();
+    }
+
+    /// <summary>
+    /// Points a project at the folder it was moved to. Its threads stay, and worktrees that lost their repository because
+    /// it moved find it again. Returns what the user should know, if anything.
+    /// </summary>
+    /// <exception cref="ArgumentException">The folder cannot be used. The message says why.</exception>
+    public async Task<string?> MoveProjectToAsync(Project project, string path)
+    {
+        path = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+        if (path == project.Path) return null;
+        if (!Directory.Exists(path)) throw new ArgumentException($"The folder {path} does not exist.");
+        if (_projects.Find(p => p != project && p.Path == path) is { } other) throw new ArgumentException($"That folder already belongs to the project {other.Name}.");
+        var threads = Threads.Where(t => t.Record.ProjectId == project.Id).ToList();
+        if (threads.Any(t => t.IsBusy)) throw new ArgumentException("An agent is still working in this project. Wait until it has finished, or stop it first.");
+        project.Path = path;
+        SaveProjects();
+        await Task.WhenAll(threads.Select(t => t.CloseSessionAsync())); // They run in the old folder. The next message opens a new one.
+        var lost = threads.Select(t => t.Record.WorktreePath).OfType<string>().Distinct().Where(w => File.Exists(Path.Combine(w, ".git")) && GitService.FindRepository(w) is null).ToList();
+        if (lost.Count == 0) return null;
+        try { await Git.RepairWorktreesAsync(path, lost); }
+        catch (GitException e) { return $"The project was moved, but its worktrees could not be connected to the new folder. {e.Message}"; }
+        return lost.Any(w => GitService.FindRepository(w) is null) ? "The project was moved, but some of its worktrees belong to another repository and could not be connected to the new folder." : null;
+    }
+
     /// <summary>Forgets a project and its threads. Files, branches and worktrees stay on disk.</summary>
     public async Task RemoveProjectAsync(string id)
     {

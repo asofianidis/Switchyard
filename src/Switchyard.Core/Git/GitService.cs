@@ -506,6 +506,9 @@ public sealed class GitService
         }
     }
 
+    /// <summary>Connects worktrees with a repository that was moved.</summary>
+    public Task RepairWorktreesAsync(string repository, IReadOnlyList<string> worktrees) => LockedAsync(repository, () => RunAsync(repository, ["worktree", "repair", .. worktrees]));
+
     /// <summary>
     /// The folder of the repository that a worktree belongs to, as the worktree's own files say. Null when it is gone.
     /// </summary>

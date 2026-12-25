@@ -16,6 +16,11 @@ namespace Switchyard.App.ViewModels;
 public sealed partial class ProjectViewModel(Project project, Workspace workspace) : ObservableObject
 {
     public string SetupCommand { get => Project.SetupCommand ?? ""; set { workspace.SetSetupCommand(Project, value); OnPropertyChanged(); } }
+    public string Name { get => Project.Name; set { workspace.RenameProject(Project, value); OnPropertyChanged(); } }
+    public string Path => Project.Path;
+    public bool IsLost => !Directory.Exists(Project.Path);
+
+    public void Moved() { OnPropertyChanged(nameof(Path)); OnPropertyChanged(nameof(IsLost)); }
 
     public Project Project { get; } = project;
     public ObservableCollection<ThreadViewModel> Threads { get; } = [];
@@ -654,6 +659,29 @@ public sealed partial class MainViewModel : ObservableObject
         else Activate(pane);
     }
 
+    [ObservableProperty] public partial int SettingsSection { get; set; }
+    public const int ProjectsSection = 2;
+
+    [RelayCommand]
+    void ShowProjectSettings()
+    {
+        SettingsSection = ProjectsSection;
+        if (!ShowSettings) ToggleSettings();
+    }
+
+    public async Task MoveProjectToAsync(ProjectViewModel project, string path)
+    {
+        var old = project.Project.Path;
+        string? note;
+        try { note = await Workspace.MoveProjectToAsync(project.Project, path); }
+        catch (ArgumentException e) { Report(e.Message); return; }
+        project.Moved();
+        if (project.Project.Path != old) await CloseTerminalAsync(old);
+        if (note is not null) Report(note);
+        LoadWorktrees();
+        await Repository.ShowAsync(Selected);
+    }
+
     [RelayCommand]
     void RemoveProject(ProjectViewModel project) => Ask($"Remove {project.Project.Name} and its threads from Switchyard? The folder itself is not touched.{(Workspace.CountWorktrees(project.Project) switch { 0 => "", 1 => " Its worktree stays on disk. You can remove it in the settings, under Projects.", var n => $" Its {n} worktrees stay on disk. You can remove them in the settings, under Projects." })}", "Remove", async () =>
     {
@@ -683,7 +711,7 @@ public sealed partial class MainViewModel : ObservableObject
     void ToggleSettings()
     {
         ShowSettings = !ShowSettings;
-        if (ShowSettings) { LoadWorktrees(); _ = LoadEditorsAsync(); }
+        if (ShowSettings) { LoadWorktrees(); foreach (var project in Projects) project.Moved(); _ = LoadEditorsAsync(); }
         Archived.Clear();
         foreach (var thread in Workspace.Threads.Where(t => t.Record.Archived).OrderByDescending(t => t.Record.UpdatedAt)) Archived.Add(new ThreadViewModel(Workspace, thread));
     }
