@@ -27,6 +27,19 @@ public partial class ImageViewModel : ObservableObject
         catch (Exception) { return null; } // Decoders throw many kinds; the name is shown instead.
     });
 
+    /// <summary>Reads an image and makes it smaller if it is higher than that. Null when it is gone or unreadable.</summary>
+    public static Bitmap? Read(string path, int height)
+    {
+        try
+        {
+            using var file = File.OpenRead(path);
+            var full = new Bitmap(file);
+            if (full.PixelSize.Height <= height) return full;
+            using (full) return full.CreateScaledBitmap(new Avalonia.PixelSize(Math.Max(1, (int)((long)full.PixelSize.Width * height / full.PixelSize.Height)), height));
+        }
+        catch (Exception) { return null; } // Decoders throw many kinds.
+    }
+
     /// <summary>Other files are only shown in their folder, because opening one could run it.</summary>
     [RelayCommand]
     void Open()

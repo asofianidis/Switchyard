@@ -587,16 +587,40 @@ public sealed class GitService
             if (branch is null && (await RunAsync(directory, ["for-each-ref", "--count=1", "--contains", "HEAD"])).Trim().Length == 0)
                 throw new GitException("The worktree has commits that are on no branch.");
         }
-        await RunAsync(repository, ["worktree", "remove", directory], TimeSpan.FromMinutes(2));
+        await RemoveFolderAsync(repository, directory);
         if (branch?.StartsWith("switchyard/", StringComparison.Ordinal) == true) await TryAsync(repository, ["branch", "-d", "--", branch]);
         return directory;
     });
+
+    /// <summary>
+    /// Windows keeps a folder for a moment after a program that worked in it has ended. Git has emptied it by then, and
+    /// reports an error although nothing is left but the folder.
+    /// </summary>
+    async Task RemoveFolderAsync(string repository, string directory, params string[] options)
+    {
+        try { await RunAsync(repository, ["worktree", "remove", .. options, directory], TimeSpan.FromMinutes(2)); }
+        catch (GitException) when (IsEmptied(directory))
+        {
+            for (var i = 0; i < 20 && Directory.Exists(directory); i++)
+            {
+                try { Directory.Delete(directory, recursive: true); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { await Task.Delay(100); }
+            }
+            await TryAsync(repository, ["worktree", "prune"]);
+        }
+    }
+
+    static bool IsEmptied(string directory)
+    {
+        try { return Directory.Exists(directory) && !Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories).Any(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
 
     /// <summary>Removes a worktree with everything in it, also what was never committed, and its branch when Switchyard made that.</summary>
     public Task DiscardWorktreeAsync(string repository, string directory) => LockedAsync(repository, async () =>
     {
         var branch = Directory.Exists(directory) && await TryAsync(directory, ["symbolic-ref", "--quiet", "--short", "HEAD"]) is { Ok: true } head ? head.Output.Trim() : null;
-        await RunAsync(repository, ["worktree", "remove", "--force", directory], TimeSpan.FromMinutes(2));
+        await RemoveFolderAsync(repository, directory, "--force");
         if (branch?.StartsWith("switchyard/", StringComparison.Ordinal) == true) await RunAsync(repository, ["branch", "-D", "--", branch]);
         return directory;
     });

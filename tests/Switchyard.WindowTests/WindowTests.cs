@@ -53,6 +53,22 @@ public class WindowTests
     });
 
     [Fact]
+    public Task Images_on_this_computer_are_shown_in_an_answer() => WindowHost.RunAsync(async w =>
+    {
+        w.Window.CaptureRenderedFrame()!.Save(Path.Combine(w.Thread.Folder!, "shot.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        File.WriteAllText(Path.Combine(w.Thread.Folder!, "broken.png"), "not an image");
+        await w.SendAsync("see ![the window](shot.png) ![broken](broken.png) ![gone](gone.png) ![web](https://example.com/a.png)");
+        await w.UntilAsync(() => w.All<MarkdownView>().SelectMany(m => m.GetVisualDescendants().OfType<Image>()).Any(i => i.IsEffectivelyVisible && i.Source is not null), "the image");
+        await w.PumpAsync();
+        w.Shot("images");
+        var view = w.All<MarkdownView>().Single();
+        var shown = Assert.Single(view.GetVisualDescendants().OfType<Image>(), i => i.IsEffectivelyVisible);
+        Assert.InRange(shown.Bounds.Height, 100, 360);
+        Assert.Equal(2, view.GetVisualDescendants().OfType<Button>().Count()); // The file that is gone and the one on the web are not even tried.
+        Assert.Contains("[image: web]", view.GetVisualDescendants().OfType<SelectableTextBlock>().Single().Inlines!.Text);
+    });
+
+    [Fact]
     public Task The_sidebar_can_be_an_inbox() => WindowHost.RunAsync(async w =>
     {
         await w.SendAsync("hello");
