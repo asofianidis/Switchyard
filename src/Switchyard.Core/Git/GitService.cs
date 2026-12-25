@@ -32,10 +32,10 @@ public sealed class GitService
     /// <summary>File names are never patterns. Stash takes no names here, and with this flag it silently skips new files; check-ignore refuses the flag.</summary>
     static string[] Literal(IEnumerable<string> args) => args.First() is "stash" or "check-ignore" ? [] : ["--literal-pathspecs"];
 
-    static async Task<ProcessResult> TryAsync(string path, IEnumerable<string> args, TimeSpan? timeout = null, string? input = null, string? index = null)
+    static async Task<ProcessResult> TryAsync(string path, IEnumerable<string> args, TimeSpan? timeout = null, string? input = null, string? index = null, int? outputLimit = null)
     {
         var env = index is null ? Quiet : new(Quiet) { ["GIT_INDEX_FILE"] = index };
-        try { return await ProcessRunner.RunAsync("git", [.. Literal(args), .. args], path, env, timeout: timeout, input: input); }
+        try { return await ProcessRunner.RunAsync("git", [.. Literal(args), .. args], path, env, timeout: timeout, input: input, outputLimit: outputLimit); }
         catch (Exception e) when (e is FileNotFoundException or TimeoutException or System.ComponentModel.Win32Exception or DirectoryNotFoundException) { throw new GitException(e.Message); }
     }
 
@@ -175,21 +175,41 @@ public sealed class GitService
 
     public async Task<string> GetDiffAsync(string path, FileChange file) => Hunks(await GetPatchAsync(path, file));
 
+    /// <summary>At least this many characters of a diff, if it has them, without reading all of a huge one.</summary>
+    public async Task<string> GetDiffStartAsync(string path, FileChange file, int length) => Hunks(await GetPatchAsync(path, file, length + 20_000)); // The rest is for the lines above the first hunk.
+
+    /// <summary>The branch, and a text that differs once that, the last commit or one of the files on disk has changed.</summary>
+    public async Task<(string? Branch, string State)> GetStampAsync(string path, IReadOnlyList<FileChange> files)
+    {
+        var root = await GetRootAsync(path);
+        var branch = await TryAsync(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]) is { Ok: true } found ? found.Output.Trim() : null;
+        var state = new StringBuilder($"{branch}\n{(await TryAsync(root, ["rev-parse", "--verify", "--quiet", "HEAD"])).Output}");
+        foreach (var file in files)
+        {
+            var info = new FileInfo(Path.Combine(root, file.Path));
+            state.Append($"{file.Kind} {file.OriginalPath} {file.Path} ");
+            if (Directory.Exists(info.FullName) && info.LinkTarget is null) state.Append((await TryAsync(info.FullName, ["rev-parse", "HEAD"])).Output); // A submodule.
+            else if (info.Exists || info.LinkTarget is not null) state.Append($"{(info.LinkTarget is null ? info.Length : 0)} {info.LastWriteTimeUtc.Ticks} {info.LinkTarget} {(OperatingSystem.IsWindows() ? null : info.UnixFileMode)}");
+            state.Append('\n');
+        }
+        return (branch, state.ToString());
+    }
+
     /// <summary>The user's own settings for diffs must not change the format, because parts of it are applied again.</summary>
     static readonly string[] PlainDiff = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=3", "--src-prefix=a/", "--dst-prefix=b/"];
 
-    static async Task<string> GetPatchAsync(string path, FileChange file)
+    static async Task<string> GetPatchAsync(string path, FileChange file, int? limit = null)
     {
         // Status paths are relative to the top of the repository, which may be above the open folder.
         var root = (await RunAsync(path, ["rev-parse", "--show-toplevel"])).TrimEnd('\n', '\r');
         ProcessResult result;
         if (file.Kind == ChangeKind.Untracked)
-            result = await TryAsync(root, [.. PlainDiff, "--no-index", "--", OperatingSystem.IsWindows() ? "NUL" : "/dev/null", file.Path]);
+            result = await TryAsync(root, [.. PlainDiff, "--no-index", "--", OperatingSystem.IsWindows() ? "NUL" : "/dev/null", file.Path], outputLimit: limit);
         else
         {
             var hasHead = (await TryAsync(root, ["rev-parse", "--verify", "--quiet", "HEAD"])).Ok;
             string[] paths = file.OriginalPath is null ? [file.Path] : [file.OriginalPath, file.Path];
-            result = await TryAsync(root, [.. PlainDiff, hasHead ? "HEAD" : "--cached", "-M", "--", .. paths]);
+            result = await TryAsync(root, [.. PlainDiff, hasHead ? "HEAD" : "--cached", "-M", "--", .. paths], outputLimit: limit);
         }
         // --no-index exits with 1 when the files differ.
         if (!result.Ok && !(file.Kind == ChangeKind.Untracked && result.ExitCode == 1)) throw new GitException(result.Message);
@@ -421,6 +441,8 @@ public sealed class GitService
     public async Task<IReadOnlyList<Commit>> GetHistoryAsync(string path, int count = 50) =>
         await TryAsync(path, ["log", "-n", $"{count}", "--format=%H%x09%an%x09%cI%x09%s"]) is { Ok: true } log
             ? Lines(log.Output).Select(l => l.Split('\t', 4)).Where(f => f.Length == 4).Select(f => new Commit(f[0], f[1], DateTimeOffset.Parse(f[2], System.Globalization.CultureInfo.InvariantCulture), f[3])).ToList() : [];
+
+    public async Task<string> GetLastMessageAsync(string path) => (await RunAsync(path, ["log", "-1", "--format=%B"])).Trim();
 
     /// <summary>The commit where this branch left the base branch; null when they share none or are the same.</summary>
     public async Task<string?> GetBranchStartAsync(string path, string baseBranch, string? remote)

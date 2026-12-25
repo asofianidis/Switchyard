@@ -97,7 +97,11 @@ public sealed record Prompt(string Text, IReadOnlyList<string> ImagePaths)
     }
 }
 
-public sealed record SessionOptions(string WorkingDirectory, string? Model, string? Effort, PermissionMode Mode, string? ResumeId);
+public sealed record SessionOptions(string WorkingDirectory, string? Model, string? Effort, PermissionMode Mode, string? ResumeId)
+{
+    /// <summary>For one question that the prompt holds all of. Agents that can, leave out tools and hooks, and do not remember the session.</summary>
+    public bool OneQuestion { get; init; }
+}
 
 public interface IAgentSession : IAsyncDisposable
 {

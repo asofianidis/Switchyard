@@ -21,6 +21,9 @@ static class FakeClaude
         Out(new JsonObject { ["type"] = "control_request", ["request_id"] = Guid.NewGuid().ToString(), ["request"] = request });
     }
 
+    /// <summary>Names the files whose diffs it was given, in the code block that models like to add.</summary>
+    public static string CommitMessage(string question) => $"```\nChange {string.Join(" and ", question.Split('\n').Where(l => l.StartsWith("=== ")).Select(l => l[4..]))}\n\nWith a body.\n```";
+
     static JsonArray Models()
     {
         static JsonObject Model(string value, string resolved, string name, string about, bool older = false) => new()
@@ -100,6 +103,12 @@ static class FakeClaude
                         case "slow": Say("working"); break;
                         case "fail later": Say("working"); Thread.Sleep(500); Result(failed: true); break;
                         case "which mode": Say(mode); Result(); break;
+                        case var q when q.StartsWith("Write a git commit message"):
+                            if (q.Contains("=== fail.txt")) { Result(failed: true); break; }
+                            if (q.Contains("=== slow.txt")) Thread.Sleep(1500);
+                            Say(args.Contains("--no-session-persistence") && args[Array.IndexOf(args, "--tools") + 1] == "" ? CommitMessage(q) : "It has tools");
+                            Result();
+                            break;
                         case var other: Say("echo: " + other); Result(); break;
                     }
                     break;

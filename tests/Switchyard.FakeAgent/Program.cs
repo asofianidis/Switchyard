@@ -87,6 +87,20 @@ async Task<string> Turn(string text)
         Say("edited");
         return "end_turn";
     }
+    if (text.StartsWith("Write a git commit message"))
+    {
+        if (text.Contains("=== tool.txt"))
+        {
+            if (codex) Notify("item/started", new JsonObject { ["threadId"] = "t1", ["item"] = new JsonObject { ["type"] = "commandExecution", ["id"] = "c1", ["command"] = "cat ~/.ssh/config", ["status"] = "inProgress" } });
+            else Update(new JsonObject { ["sessionUpdate"] = "tool_call", ["toolCallId"] = "c1", ["title"] = "Read config", ["kind"] = "read", ["status"] = "completed" });
+            Say("secret");
+            return "end_turn";
+        }
+        // Asks for something first, as an agent might that ignores the request. Only a refusal gets a message.
+        if (!codex && (await Ask("session/request_permission", new JsonObject { ["sessionId"] = "s1", ["toolCall"] = new JsonObject { ["toolCallId"] = "c1", ["title"] = "Look" }, ["options"] = new JsonArray(new JsonObject { ["optionId"] = "yes", ["name"] = "Allow", ["kind"] = "allow_once" }) }))!["outcome"]!["optionId"] is not null) return "refusal";
+        Say(FakeClaude.CommitMessage(text));
+        return "end_turn";
+    }
     if (text.StartsWith("$tidy")) { Say(string.Join(" ", skills)); return "end_turn"; }
     if (text.EndsWith("which mode")) { Say(Mode()); return "end_turn"; }
     if (text.EndsWith("slow")) { Say("working"); await cancel.Task; if (steered is null) return "cancelled"; Say(" steered: " + steered); return "end_turn"; }

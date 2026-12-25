@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using Switchyard.App.Controls;
 using Switchyard.Core;
 using Switchyard.Core.Git;
+using Switchyard.Core.Providers;
 using Switchyard.Core.Threads;
 
 namespace Switchyard.App.ViewModels;
@@ -137,7 +138,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         file.Included = true;
         Selection = null;
     }
-    [ObservableProperty] public partial string CommitMessage { get; set; } = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(PushLabel))] public partial string CommitMessage { get; set; } = "";
     [ObservableProperty] public partial string BranchFilter { get; set; } = "";
     [ObservableProperty] public partial IReadOnlyList<Branch> Branches { get; set; } = [];
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanCommentOnGitHub))] public partial PullRequestViewModel? PullRequest { get; set; }
@@ -153,7 +154,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     [ObservableProperty] public partial string NewComment { get; set; } = "";
     [ObservableProperty] public partial IReadOnlyList<string> Bases { get; set; } = [];
     [ObservableProperty] public partial string? NewBase { get; set; }
-    [ObservableProperty] public partial bool Amend { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(PushLabel))] public partial bool Amend { get; set; }
     [ObservableProperty] public partial bool Diverged { get; set; }
     [ObservableProperty] public partial IReadOnlyList<Stash> Stashes { get; set; } = [];
     [ObservableProperty] public partial IReadOnlyList<ChangeSource> Sources { get; set; } = [ChangeSource.Uncommitted];
@@ -401,14 +402,42 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         if (_path is not { } path || Working) return;
         Working = true;
         try { await action(path); }
-        catch (Exception e) when (e is GitException or GitHubException) { report(e.Message); }
+        catch (Exception e) when (e is GitException or GitHubException or AgentException) { report(e.Message); }
         finally { Working = false; }
         await RefreshAsync(gitHub);
     }
 
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(GenerateLabel))] public partial bool Generating { get; set; }
+    public string GenerateLabel => Generating ? "Writing message…" : "Generate message";
+
+    /// <summary>An amended commit without a message keeps the one it has.</summary>
+    bool NeedsMessage => string.IsNullOrWhiteSpace(CommitMessage) && !Amend;
+    public string PushLabel => NeedsMessage ? "Generate message, commit and push" : "Commit and push";
+
+    /// <summary>Puts the message in the box of the thread it was asked for. False when the user has typed there in the meantime, which stays.</summary>
+    async Task<bool> GenerateCoreAsync(string path, IReadOnlyList<FileViewModel> chosen)
+    {
+        if (_thread is not { } thread) return false;
+        var before = CommitMessage;
+        string message;
+        Generating = true;
+        try { message = await workspace.WriteCommitMessageAsync(thread.Controller.Record, path, [.. chosen.Select(f => (f.Change, f.Part))], Amend); }
+        finally { Generating = false; }
+        if ((thread == _thread ? CommitMessage : thread.CommitDraft) != before) return false;
+        if (thread == _thread) CommitMessage = message;
+        else thread.CommitDraft = message;
+        return true;
+    }
+
+    [RelayCommand]
+    Task GenerateMessage() => RunAsync(async path =>
+    {
+        if (!await GenerateCoreAsync(path, [.. Files.Where(f => f.Included)])) report("You changed the commit message in the meantime, so yours was kept.");
+    });
+
     async Task CommitCoreAsync(string path)
     {
-        if (string.IsNullOrWhiteSpace(CommitMessage) && !Amend) throw new GitException("Write a commit message first.");
+        if (NeedsMessage) throw new GitException("Write a commit message first.");
         var thread = _thread;
         var chosen = Files.Where(f => f.Included).ToList();
         var whole = chosen.Where(f => f.Part is null).Select(f => f.Change).ToList();
@@ -420,7 +449,29 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     }
 
     [RelayCommand] Task Commit() => RunAsync(CommitCoreAsync);
-    [RelayCommand] Task CommitAndPush() => RunAsync(async path => { await CommitCoreAsync(path); await workspace.Git.PushAsync(path); }, true);
+
+    /// <summary>Writes the message too when there is none.</summary>
+    [RelayCommand]
+    Task CommitAndPush() => RunAsync(async path =>
+    {
+        if (NeedsMessage)
+        {
+            List<(FileViewModel File, DiffPart? Part)> Chosen() => [.. Files.Where(f => f.Included).Select(f => (f, f.Part))];
+            var (thread, chosen, shown) = (_thread, Chosen(), Status?.Branch);
+            var changes = chosen.Select(c => c.File.Change).ToList();
+            var before = await workspace.Git.GetStampAsync(path, changes);
+            if (before.Branch != shown) throw new GitException("The branch has changed, so nothing was committed. Look at it again first.");
+            var written = await GenerateCoreAsync(path, [.. chosen.Select(c => c.File)]);
+            var after = await workspace.Git.GetStampAsync(path, changes);
+            // The message stays in the box, to be looked at and committed by hand.
+            if (thread != _thread) throw new GitException("You went to another thread while the commit message was written, so nothing was committed.");
+            if (!written || Amend) throw new GitException("You changed the commit message in the meantime, so nothing was committed.");
+            if (after.Branch != before.Branch) throw new GitException($"The branch changed to {after.Branch ?? "none"} while the message was written, so nothing was committed.");
+            if (after != before || !chosen.SequenceEqual(Chosen())) throw new GitException("The files to commit changed while the message was written, so nothing was committed. Check the message first.");
+        }
+        await CommitCoreAsync(path);
+        await workspace.Git.PushAsync(path);
+    }, true);
     [RelayCommand] Task Push() => RunAsync(workspace.Git.PushAsync, true);
     [RelayCommand] Task Pull() => RunAsync(workspace.Git.PullAsync);
     [RelayCommand] Task PullMerge() => RunAsync(p => workspace.Git.PullDivergedAsync(p, rebase: false), true);

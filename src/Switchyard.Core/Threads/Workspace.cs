@@ -254,6 +254,20 @@ public sealed class Workspace : IAsyncDisposable
         return directory;
     }
 
+    /// <summary>A message for a commit of these changes, by the thread's agent and model. A part stands for a file that is not committed whole.</summary>
+    public async Task<string> WriteCommitMessageAsync(ThreadRecord thread, string path, IReadOnlyList<(FileChange File, DiffPart? Part)> changes, bool amend = false)
+    {
+        if (changes.Count == 0) throw new GitException("Select at least one file to commit.");
+        var (provider, model) = (thread.ProviderId, thread.Model);
+        // This needs little thought. Effort stays unset where "low" is not offered.
+        var effort = GetModels(provider).FirstOrDefault(m => m.Id == (model ?? "default"))?.Efforts.Contains("low") == true ? "low" : null;
+        var question = await CommitWriter.DescribeAsync(Git, path, changes, amend);
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        try { return await CommitWriter.AskAsync(Catalog.Get(provider), model, effort, question, limit.Token); }
+        catch (OperationCanceledException) { throw new AgentException("The agent took too long to write a commit message."); }
+        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception) { throw new AgentException(e.Message); }
+    }
+
     public ProviderStatus? GetStatus(string providerId) => _statuses.GetValueOrDefault(providerId);
     public IReadOnlyList<UsageWindow> GetLimits(string providerId) => _limits.GetValueOrDefault(providerId) ?? [];
 
