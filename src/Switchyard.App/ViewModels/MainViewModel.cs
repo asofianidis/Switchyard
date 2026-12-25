@@ -479,17 +479,49 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if ((project ?? CurrentProject) is not { } from) return;
         var picker = OpenPicker("Continue a conversation", "These were started in this folder outside of Switchyard. Leave the other window before you go on here, or both will write to the same conversation.", "The agents on this computer remember no conversations in this folder.");
+        await AskAgentsAsync(picker, async provider => (await Workspace.ListSessionsAsync(from.Project, provider.Id))
+            .Select(s => new PickerItem(s.Title, provider.Name, s.At == DateTimeOffset.MinValue ? null : ThreadViewModel.AgeOf(s.At), () => ContinueAsync(from, provider, s))));
+    }
+
+    /// <summary>Asks all agents at once, and shows what each says as it comes in.</summary>
+    async Task AskAgentsAsync(PickerViewModel picker, Func<DriverInfo, Task<IEnumerable<PickerItem>>> ask)
+    {
         var problems = await Task.WhenAll(Workspace.AvailableProviders().Select(async provider =>
         {
-            try
-            {
-                var sessions = await Workspace.ListSessionsAsync(from.Project, provider.Id);
-                picker.Add(sessions.Select(s => new PickerItem(s.Title, provider.Name, s.At == DateTimeOffset.MinValue ? null : ThreadViewModel.AgeOf(s.At), () => ContinueAsync(from, provider, s))));
-                return null;
-            }
+            try { picker.Add(await ask(provider)); return null; }
             catch (Exception e) when (e is AgentException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { return $"{provider.Name} could not be asked. {e.Message}"; }
         }));
         picker.Done(problems.OfType<string>().ToList() is { Count: > 0 } found ? string.Join('\n', found) : null);
+    }
+
+    [RelayCommand]
+    async Task ShowServers(ProjectViewModel? project)
+    {
+        if ((project ?? CurrentProject) is not { } from) return;
+        var picker = OpenPicker("MCP servers", "What the agents are set up with in this project. Add servers and sign in to them with the agent's own command, such as claude mcp or codex mcp.", "No MCP servers are set up here, or the agents cannot tell.");
+        await AskAgentsAsync(picker, async provider => (await Workspace.Catalog.Get(provider.Id).ListServersAsync(from.Project.Path) ?? [])
+            .Select(s => new PickerItem(s.Name, string.Join("  ", new[] { provider.Name, s.Problem?.ReplaceLineEndings(" ") }.OfType<string>()), s.State switch
+            {
+                ServerState.Connected => s.Tools == 1 ? "1 tool" : $"{s.Tools} tools",
+                ServerState.Starting => "Still starting",
+                ServerState.NeedsSignIn => "Needs sign-in",
+                ServerState.Off => "Turned off",
+                _ => "Failed",
+            }, null)));
+    }
+
+    [RelayCommand]
+    void ShowInstructions(ProjectViewModel? project)
+    {
+        if ((project ?? CurrentProject) is not { } from) return;
+        var picker = OpenPicker("Instructions and rules", "Files that tell the agents how to work. They open in your editor, and one that does not exist yet is made first.", "");
+        picker.Add(AgentFiles.For(from.Project.Path).Select(f => new PickerItem(f.Name, f.Purpose, File.Exists(f.Path) ? null : "Not made yet", async () =>
+        {
+            try { AgentFiles.Create(f); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Report($"{f.Path} could not be made. {e.Message}"); return; }
+            await OpenFileAsync(Path.GetDirectoryName(f.Path)!, new FileLink(f.Path, null));
+        })));
+        picker.Done();
     }
 
     async Task ContinueAsync(ProjectViewModel project, DriverInfo provider, PastSession session)

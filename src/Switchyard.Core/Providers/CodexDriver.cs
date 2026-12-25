@@ -75,6 +75,18 @@ public sealed class CodexDriver(AppSettings settings) : CliDriver(settings)
             t.Str("name") is { Length: > 0 } name ? name : t.Str("preview") is { Length: > 0 } preview ? preview : "Conversation", DateTimeOffset.FromUnixTimeSeconds(t.Long("updatedAt") ?? 0)))];
     }
 
+    public override async Task<IReadOnlyList<McpServer>?> ListServersAsync(string folder, CancellationToken ct = default)
+    {
+        var env = await EnvironmentAsync();
+        await using var peer = await ConnectAsync(Require(env), folder, env, _ => { }, ct);
+        var result = await peer.RequestAsync("mcpServerStatus/list", new JsonObject { ["detail"] = "toolsAndAuthOnly" }, TimeSpan.FromSeconds(60), ct);
+        return [.. result.Items("data").Select(s => new McpServer(s.Str("name") ?? "",
+            s.Str("authStatus") == "notLoggedIn" || s.Str("runtimeStatus") == "authenticationRequired" ? ServerState.NeedsSignIn
+                : s.Str("runtimeStatus") == "disabled" ? ServerState.Off
+                : s.Str("toolsError") is not null || s.Str("runtimeStatus") == "failed" ? ServerState.Failed : ServerState.Connected,
+            s.Obj("tools")?.Count ?? 0, s.Str("toolsError")))];
+    }
+
     public override async Task ReplayAsync(string folder, string sessionId, Action<AgentEvent> emit, CancellationToken ct = default)
     {
         var env = await EnvironmentAsync();
@@ -133,7 +145,9 @@ sealed class CodexSession : IAgentSession
     readonly Action<AgentEvent> _emit;
     readonly ConcurrentDictionary<string, (JsonNode Id, string Method)> _requests = new();
     readonly ConcurrentDictionary<string, JsonNode?> _forms = new();
+    readonly ConcurrentDictionary<string, JsonArray> _rules = new();
     readonly ConcurrentDictionary<string, (string Paths, string Diff)> _edits = new();
+    readonly ConcurrentDictionary<string, string> _subagents = new();
     volatile IReadOnlyList<CodexSkill> _skills = [];
     string _lastText = "";
     string _threadId = "";
@@ -237,7 +251,13 @@ sealed class CodexSession : IAgentSession
 
     void OnNotification(string method, JsonObject p)
     {
-        if (_threadId.Length > 0 && p.Str("threadId") is { } thread && thread != _threadId) return; // A subagent's thread.
+        if (_threadId.Length > 0 && p.Str("threadId") is { } thread && thread != _threadId) // A subagent's thread.
+        {
+            if (method != "item/completed" || !_subagents.TryGetValue(thread, out var call) || p.Obj("item") is not { } step) return;
+            var line = step.Str("type") switch { "agentMessage" => step.Str("text")?.Trim(), "commandExecution" => $"> {step.Str("command")}", "fileChange" => $"> Edit {string.Join(", ", step.Items("changes").Select(c => c.Str("path")))}", _ => null };
+            if (line is { Length: > 0 }) _emit(new ToolOutputDelta(call, line + "\n\n"));
+            return;
+        }
         var item = p.Str("itemId") ?? "";
         switch (method)
         {
@@ -313,7 +333,10 @@ sealed class CodexSession : IAgentSession
                     done ? (item["error"] ?? item["result"])?.ToJsonString() : null, Status: status));
                 break;
             case "webSearch": _emit(new ToolUpdated(id, ToolKind.Fetch, $"Search the web for {item.Str("query")}", Status: status)); break;
-            case "collabToolCall" or "collabAgentToolCall": _emit(new ToolUpdated(id, ToolKind.Agent, "Subagent", item.Str("prompt"), Status: status)); break;
+            case "collabToolCall" or "collabAgentToolCall":
+                foreach (var agent in item["receiverThreadIds"] as JsonArray ?? []) if (agent?.ToString() is { } started) _subagents.TryAdd(started, id);
+                _emit(new ToolUpdated(id, ToolKind.Agent, "Subagent", item.Str("prompt"), Status: status));
+                break;
             case "contextCompaction" when done: _emit(new Notice("The conversation was compacted to free up context.")); break;
         }
     }
@@ -331,6 +354,11 @@ sealed class CodexSession : IAgentSession
         {
             case "item/commandExecution/requestApproval":
                 _requests[key] = (id, method);
+                if (p["proposedExecpolicyAmendment"] is JsonArray { Count: > 0 } rule)
+                {
+                    _rules[key] = (JsonArray)rule.DeepClone();
+                    choices.Insert(2, new("rule", "Always allow", ChoiceKind.AllowAlways) { Detail = $"Codex remembers this for every project. Commands that start with:\n{string.Join(' ', rule.Select(r => r?.ToString()))}" });
+                }
                 _emit(new InputRequested(new InputRequest(key, p.Str("reason") ?? "Run a command", p.Str("command"), null, choices, [])));
                 break;
             case "item/fileChange/requestApproval":
@@ -374,6 +402,9 @@ sealed class CodexSession : IAgentSession
                 ["answers"] = new JsonObject((answer.Answers ?? new Dictionary<string, string>()).Select(a =>
                     KeyValuePair.Create<string, JsonNode?>(a.Key, new JsonObject { ["answers"] = new JsonArray(a.Value) }))),
             });
+        _rules.TryRemove(requestId, out var rule);
+        if (answer.ChoiceId == "rule" && rule is not null)
+            return _peer.ReplyAsync(request.Id, new JsonObject { ["decision"] = new JsonObject { ["acceptWithExecpolicyAmendment"] = new JsonObject { ["execpolicy_amendment"] = rule } } });
         return _peer.ReplyAsync(request.Id, new JsonObject { ["decision"] = answer.ChoiceId ?? "decline" });
     }
 

@@ -34,7 +34,11 @@ public enum TurnOutcome { Completed, Interrupted, Failed }
 
 public enum ChoiceKind { Allow, AllowAlways, Deny }
 
-public sealed record InputChoice(string Id, string Label, ChoiceKind Kind);
+public sealed record InputChoice(string Id, string Label, ChoiceKind Kind)
+{
+    /// <summary>What exactly is allowed, for choices that last.</summary>
+    public string? Detail { get; init; }
+}
 
 public sealed record QuestionOption(string Label, string? Description);
 
@@ -123,6 +127,11 @@ public sealed record DriverInfo(string Id, string Name, string Subscription, str
     public IReadOnlyList<ModelOption> FallbackModels { get; init; } = [];
 }
 
+public enum ServerState { Connected, Starting, NeedsSignIn, Failed, Off }
+
+/// <summary>An MCP server that an agent is set up with.</summary>
+public sealed record McpServer(string Name, ServerState State, int Tools, string? Problem = null);
+
 /// <summary>A conversation the agent itself remembers, for example from its own command line.</summary>
 public sealed record PastSession(string Id, string Title, DateTimeOffset At);
 
@@ -140,6 +149,9 @@ public interface IAgentDriver
 
     /// <summary>Earlier conversations in a folder, the latest first. Empty when the agent cannot tell.</summary>
     Task<IReadOnlyList<PastSession>> ListSessionsAsync(string folder, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<PastSession>>([]);
+
+    /// <summary>The MCP servers an agent has in a folder. Starts them, as a conversation would. Null when the agent cannot tell.</summary>
+    Task<IReadOnlyList<McpServer>?> ListServersAsync(string folder, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<McpServer>?>(null);
 
     /// <summary>Tells what was said and done in one of them, as events.</summary>
     Task ReplayAsync(string folder, string sessionId, Action<AgentEvent> emit, CancellationToken ct = default) => throw new AgentException($"{Info.Name} cannot show earlier conversations.");

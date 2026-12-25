@@ -3,7 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Switchyard.App.ViewModels;
 
-public sealed record PickerItem(string Title, string? Detail, string? Aside, Func<Task> Choose);
+public sealed record PickerItem(string Title, string? Detail, string? Aside, Func<Task>? Choose);
 
 /// <summary>A list over the window to choose one thing from. Typing narrows it down.</summary>
 public sealed partial class PickerViewModel(string title, string? note, string empty, Action close) : ObservableObject
@@ -37,10 +37,12 @@ public sealed partial class PickerViewModel(string title, string? note, string e
         Status = Items.Count > 0 ? null : !_done ? "Looking…" : _all.Count == 0 ? empty : "Nothing matches";
     }
 
-    [RelayCommand]
+    static bool CanChoose(PickerItem? item) => item?.Choose is not null;
+
+    [RelayCommand(CanExecute = nameof(CanChoose))]
     async Task Choose(PickerItem item)
     {
-        if (Busy) return;
+        if (Busy || item.Choose is null) return;
         Busy = true;
         Status = "Opening…";
         try { await item.Choose(); }

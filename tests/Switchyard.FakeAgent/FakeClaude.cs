@@ -35,13 +35,14 @@ static class FakeClaude
                     var wanted = request["mode"]?.GetValue<string>();
                     var refused = wanted == "bypassPermissions" && started != wanted;
                     if (wanted is not null && !refused) mode = wanted;
-                    Out(new JsonObject { ["type"] = "control_response", ["response"] = new JsonObject { ["subtype"] = refused ? "error" : "success", ["request_id"] = m["request_id"]!.DeepClone(), ["error"] = refused ? "refused" : null, ["response"] = new JsonObject { ["commands"] = new JsonArray(new JsonObject { ["name"] = "compact", ["description"] = "Shortens" }) } } });
+                    Out(new JsonObject { ["type"] = "control_response", ["response"] = new JsonObject { ["subtype"] = refused ? "error" : "success", ["request_id"] = m["request_id"]!.DeepClone(), ["error"] = refused ? "refused" : null, ["response"] = new JsonObject { ["commands"] = new JsonArray(new JsonObject { ["name"] = "compact", ["description"] = "Shortens" }), ["mcpServers"] = new JsonArray(new JsonObject { ["name"] = "tracker", ["status"] = "connected", ["tools"] = new JsonArray(new JsonObject { ["name"] = "find" }) }, new JsonObject { ["name"] = "broken", ["status"] = "failed", ["error"] = "exit 1" }) } } });
                     if (wanted is not null && !refused) Say("now " + mode);
                     if (request["subtype"]!.GetValue<string>() == "interrupt") Result();
                     break;
                 case "control_response":
                     var answer = m["response"]!["response"]!;
                     if (answer["updatedPermissions"]?[0]?["mode"] is { } next) mode = next.GetValue<string>();
+                    if (answer["updatedPermissions"]?.AsArray().Any(u => u!["rules"] is not null) == true) { Say(answer["updatedPermissions"]!.ToJsonString()); Result(); break; }
                     if (answer["action"] is not null) { Say(answer.ToJsonString()); Result(); break; }
                     Done("c1", "answered");
                     if (answer["message"] is { } told) Say(told.GetValue<string>());
@@ -63,6 +64,17 @@ static class FakeClaude
                             }
                             Use("t3", "TaskUpdate", new JsonObject { ["taskId"] = "1", ["status"] = "completed" });
                             Done("t3", "updated", new JsonObject { ["success"] = true, ["taskId"] = "1" });
+                            Result();
+                            break;
+                        case "run":
+                            Out(new JsonObject { ["type"] = "control_request", ["request_id"] = "r1", ["request"] = new JsonObject { ["subtype"] = "can_use_tool", ["tool_name"] = "Bash", ["input"] = new JsonObject { ["command"] = "npm test" }, ["permission_suggestions"] = new JsonArray(
+                                new JsonObject { ["type"] = "setMode", ["mode"] = "acceptEdits", ["destination"] = "session" },
+                                new JsonObject { ["type"] = "addRules", ["behavior"] = "allow", ["destination"] = "localSettings", ["rules"] = new JsonArray(new JsonObject { ["toolName"] = "Bash", ["ruleContent"] = "npm test:*" }) }) } });
+                            break;
+                        case "subagent":
+                            Use("g1", "Task", new JsonObject { ["description"] = "Look around", ["prompt"] = "look" });
+                            Out(new JsonObject { ["type"] = "assistant", ["parent_tool_use_id"] = "g1", ["message"] = new JsonObject { ["id"] = "sub", ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "Looking" }, new JsonObject { ["type"] = "tool_use", ["id"] = "g2", ["name"] = "Bash", ["input"] = new JsonObject { ["command"] = "ls" } }) } });
+                            Done("g1", "Nothing here");
                             Result();
                             break;
                         case "form": Elicit(new JsonObject { ["mode"] = "form", ["requested_schema"] = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject { ["count"] = new JsonObject { ["type"] = "integer" } }, ["required"] = new JsonArray("count") } }); break;

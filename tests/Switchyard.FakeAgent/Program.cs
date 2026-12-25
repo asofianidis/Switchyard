@@ -68,6 +68,16 @@ async Task<string> Turn(string text)
         Say(r!["decision"]!.GetValue<string>());
         return "end_turn";
     }
+    if (text.EndsWith("subagent"))
+    {
+        JsonObject Call(string status) => new() { ["threadId"] = "t1", ["item"] = new JsonObject { ["type"] = "collabAgentToolCall", ["id"] = "g1", ["status"] = status, ["prompt"] = "look", ["receiverThreadIds"] = new JsonArray("t2") } };
+        Notify("item/started", Call("inProgress"));
+        Notify("item/completed", new JsonObject { ["threadId"] = "t2", ["item"] = new JsonObject { ["type"] = "commandExecution", ["id"] = "x", ["command"] = "ls" } });
+        Notify("item/completed", new JsonObject { ["threadId"] = "t2", ["item"] = new JsonObject { ["type"] = "agentMessage", ["id"] = "y", ["text"] = "Nothing here" } });
+        Notify("item/completed", new JsonObject { ["threadId"] = "t3", ["item"] = new JsonObject { ["type"] = "agentMessage", ["id"] = "z", ["text"] = "Not ours" } });
+        Notify("item/completed", Call("completed"));
+        return "end_turn";
+    }
     if (text.EndsWith("crash")) { Console.Error.WriteLine("boom from stderr"); Environment.Exit(3); }
     if (text.EndsWith("edit files"))
     {
@@ -86,8 +96,8 @@ async Task<string> Turn(string text)
         if (codex)
         {
             Notify("item/started", new JsonObject { ["threadId"] = "t1", ["item"] = new JsonObject { ["type"] = "commandExecution", ["id"] = "c1", ["command"] = "touch x", ["status"] = "inProgress" } });
-            var r = await Ask("item/commandExecution/requestApproval", new JsonObject { ["threadId"] = "t1", ["turnId"] = "u1", ["itemId"] = "c1", ["command"] = "touch x" });
-            outcome = r!["decision"]!.GetValue<string>();
+            var r = await Ask("item/commandExecution/requestApproval", new JsonObject { ["threadId"] = "t1", ["turnId"] = "u1", ["itemId"] = "c1", ["command"] = "touch x", ["proposedExecpolicyAmendment"] = new JsonArray("touch") });
+            outcome = r!["decision"] is JsonObject rule ? rule.ToJsonString() : r["decision"]!.GetValue<string>();
             Notify("item/completed", new JsonObject { ["threadId"] = "t1", ["item"] = new JsonObject { ["type"] = "commandExecution", ["id"] = "c1", ["command"] = "touch x", ["status"] = outcome == "decline" ? "declined" : "completed", ["aggregatedOutput"] = "ok" } });
         }
         else
@@ -130,6 +140,7 @@ while (Console.In.ReadLine() is { } line)
             new JsonObject { ["type"] = "userMessage", ["id"] = "i1", ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "Fix it" }) },
             new JsonObject { ["type"] = "commandExecution", ["id"] = "i2", ["command"] = "make", ["status"] = "completed", ["aggregatedOutput"] = "ok" },
             new JsonObject { ["type"] = "agentMessage", ["id"] = "i3", ["text"] = "Fixed" }) }) } }); break;
+        case "mcpServerStatus/list": Reply(new JsonObject { ["data"] = new JsonArray(new JsonObject { ["name"] = "docs", ["authStatus"] = "notLoggedIn", ["tools"] = new JsonObject() }, new JsonObject { ["name"] = "db", ["authStatus"] = "unsupported", ["tools"] = new JsonObject { ["query"] = new JsonObject() } }) }); break;
         case "turn/steer": steered = TextOf(p!["input"]!); Reply(new JsonObject { ["turnId"] = p["expectedTurnId"]!.DeepClone() }); cancel.TrySetResult(); break;
         case "session/set_mode": File.WriteAllText(modeFile, p!["modeId"]!.GetValue<string>()); Reply(new JsonObject()); break;
         case "session/cancel": cancel.TrySetResult(); break;
