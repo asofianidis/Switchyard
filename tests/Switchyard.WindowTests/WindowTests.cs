@@ -149,6 +149,44 @@ public class WindowTests
     });
 
     [Fact]
+    public Task Full_inbox_lists_leave_room_for_what_waits() => WindowHost.RunAsync(async w =>
+    {
+        w.Model.InboxSidebar = true;
+        for (var i = 0; i < 24; i++)
+        {
+            w.Model.NewThread(null);
+            var thread = w.Thread;
+            thread.Controller.Send(new Prompt(i < 5 ? "slow" : $"hello {i}", []));
+            await w.UntilAsync(() => i < 5 ? thread.Status == ThreadStatus.Running : thread is { IsBusy: false, Entries.Count: 2 }, "an answer");
+            if (i is >= 5 and < 12) thread.Controller.SetSettled(true);
+        }
+        await w.UntilAsync(() => w.Model is { Waiting.Threads.Count: 12, Working.Threads.Count: 5, Settled.Threads.Count: 7 }, "full lists");
+        foreach (var height in (int[])[860, 520])
+        {
+            w.Window.Height = height;
+            await w.PumpAsync();
+            var (list, foot) = (w.Named<Grid>("InboxList"), w.Named<ItemsControl>("InboxFoot"));
+            Assert.Equal(list.Bounds.Height, foot.Bounds.Bottom, 1.0);
+            Assert.True(foot.Bounds.Top >= (height == 520 ? 80 : list.Bounds.Height * 0.45), $"The bottom lists start at {foot.Bounds.Top} of {list.Bounds.Height}.");
+            w.Shot($"inbox-full-{height}");
+        }
+        while (w.Model.Scale.ScaleY < 2) w.Model.ZoomInCommand.Execute(null);
+        foreach (var height in (int[])[860, 520])
+        {
+            w.Window.Height = height;
+            await w.PumpAsync();
+            var (scroll, foot) = (w.Named<ScrollViewer>("InboxScroll"), w.Named<ItemsControl>("InboxFoot"));
+            Assert.True(foot.Bounds.Top >= 80, $"The bottom lists start at {foot.Bounds.Top}."); // The heading and a thread.
+            w.Shot($"inbox-zoomed-{height}");
+            scroll.ScrollToEnd();
+            await w.PumpAsync();
+            Assert.Equal(scroll.Bounds.Height, foot.TranslatePoint(new Point(0, foot.Bounds.Height), scroll)!.Value.Y, 1.0);
+            scroll.ScrollToHome();
+        }
+        foreach (var thread in w.Model.Working.Threads.ToList()) await thread.Controller.StopAsync();
+    });
+
+    [Fact]
     public Task Quitting_asks_about_programs_in_a_terminal() => WindowHost.RunAsync(async w =>
     {
         await w.ClickAsync(w.Button("Terminal"));
