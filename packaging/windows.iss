@@ -26,5 +26,11 @@ Source: "{#Source}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 [Icons]
 Name: "{userprograms}\Switchyard"; Filename: "{app}\Switchyard.exe"
 
+; A click on a notification opens such a link.
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\switchyard"; ValueType: string; ValueData: "URL:Switchyard"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\switchyard"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\switchyard\shell\open\command"; ValueType: string; ValueData: """{app}\Switchyard.exe"" ""%1"""
+
 [Run]
 Filename: "{app}\Switchyard.exe"; Description: "Start Switchyard"; Flags: nowait postinstall skipifsilent

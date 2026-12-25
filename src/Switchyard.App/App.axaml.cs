@@ -20,6 +20,7 @@ public sealed class App : Application
     {
         if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop) { base.OnFrameworkInitializationCompleted(); return; }
         Safety.WatchProcess();
+        var thread = ThreadLink.Find(desktop.Args);
         Workspace workspace;
         try
         {
@@ -27,7 +28,8 @@ public sealed class App : Application
             Log.Start(store.Home);
             if (!store.TryLock())
             {
-                if (store.CallRunning()) { Environment.Exit(0); return; }
+                Platform.LetOthersComeToFront();
+                if (store.CallRunning(thread)) { Environment.Exit(0); return; }
                 Stop("Switchyard is already open. Use the window that is running."); // Two copies would overwrite each other's threads.
                 return;
             }
@@ -47,7 +49,8 @@ public sealed class App : Application
         model.WatchForUpdates();
         model.WatchSchedule();
         void Show() => Dispatcher.UIThread.Post(model.ShowWindow);
-        workspace.Store.OnCalled(Show);
+        workspace.Store.OnCalled(id => { if (id is null) Show(); else Dispatcher.UIThread.Post(() => model.ShowThread(id)); });
+        if (thread is not null) model.ShowThread(thread);
         if (this.TryGetFeature<IActivatableLifetime>() is { } activation) activation.Activated += (_, e) => { if (e.Kind == ActivationKind.Reopen) Show(); }; // A click in the Dock.
         TrayIcon? tray = null;
         void ShowTray()

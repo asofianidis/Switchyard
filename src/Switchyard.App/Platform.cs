@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using Switchyard.Core;
 
 namespace Switchyard.App;
 
@@ -48,26 +51,47 @@ static class Platform
     }
 
     // The text comes from agents and users, so it travels as arguments or variables, never as part of a script.
-    const string WindowsToast = """
+    const string BuildToast = """
         $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
         $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
         $lines = $xml.GetElementsByTagName('text')
         $null = $lines.Item(0).AppendChild($xml.CreateTextNode($env:SWITCHYARD_TITLE))
         $null = $lines.Item(1).AppendChild($xml.CreateTextNode($env:SWITCHYARD_TEXT))
+        if ($env:SWITCHYARD_LINK) { $xml.DocumentElement.SetAttribute('activationType', 'protocol'); $xml.DocumentElement.SetAttribute('launch', $env:SWITCHYARD_LINK) }
+
+        """;
+    const string ShowToast = """
         $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
         [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($xml))
         """;
 
     /// <summary>Shows a system notification through what each system already has. Does nothing where that is missing.</summary>
-    public static void Notify(string title, string text, Action clicked)
+    public static void Notify(string threadId, string title, string text, Action clicked)
     {
-        if (OperatingSystem.IsLinux()) { _ = NotifyLinuxAsync(title, text, clicked); return; }
-        var info = OperatingSystem.IsMacOS()
-            ? new ProcessStartInfo("osascript", ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", "--", title, text])
-            : new ProcessStartInfo("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WindowsToast]) { CreateNoWindow = true };
-        if (OperatingSystem.IsWindows()) (info.Environment["SWITCHYARD_TITLE"], info.Environment["SWITCHYARD_TEXT"]) = (title, text);
-        TryStart(info);
+        if (OperatingSystem.IsLinux()) _ = NotifyLinuxAsync(title, text, clicked);
+        else if (OperatingSystem.IsWindows()) TryStart(Toast(title, text, LinksComeHere() ? ThreadLink.To(threadId) : null));
+        else if (MacNotifications.Available) MacNotifications.Show(threadId, title, text, clicked);
+        else TryStart(new ProcessStartInfo("osascript", ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", "--", title, text])); // Run from its source.
     }
+
+    /// <summary>A click opens the link, which starts the app again, and that calls the copy that is running.</summary>
+    internal static ProcessStartInfo Toast(string title, string text, string? link, string then = ShowToast)
+    {
+        var info = new ProcessStartInfo("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", BuildToast + then]) { CreateNoWindow = true };
+        (info.Environment["SWITCHYARD_TITLE"], info.Environment["SWITCHYARD_TEXT"], info.Environment["SWITCHYARD_LINK"]) = (title, text, link ?? "");
+        return info;
+    }
+
+    /// <summary>Whether the installer registered our links for this copy of the app. The zip does not, and a link would lead nowhere.</summary>
+    [SupportedOSPlatform("windows")]
+    static bool LinksComeHere() =>
+        Microsoft.Win32.Registry.GetValue($@"HKEY_CURRENT_USER\Software\Classes\{ThreadLink.Scheme}\shell\open\command", "", null) is string command
+        && Environment.ProcessPath is { } path && command.Contains(path, StringComparison.OrdinalIgnoreCase);
+
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
+
+    /// <summary>Windows lets only the program that the user just used come to the front. This passes that on to the copy that is running.</summary>
+    public static void LetOthersComeToFront() { if (OperatingSystem.IsWindows()) AllowSetForegroundWindow(-1); }
 
     static async Task NotifyLinuxAsync(string title, string text, Action clicked)
     {

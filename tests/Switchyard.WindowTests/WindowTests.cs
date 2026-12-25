@@ -69,6 +69,18 @@ public class WindowTests
     });
 
     [Fact]
+    public void A_Windows_notification_opens_its_thread()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows has these.");
+        var info = Platform.Toast("it's \"<done>\"", "text", "switchyard:0f3a", "$xml.GetXml()");
+        info.RedirectStandardOutput = true;
+        using var process = System.Diagnostics.Process.Start(info)!;
+        var toast = System.Xml.Linq.XElement.Parse(process.StandardOutput.ReadToEnd());
+        Assert.Equal(("protocol", "switchyard:0f3a"), (toast.Attribute("activationType")?.Value, toast.Attribute("launch")?.Value));
+        Assert.Equal(["it's \"<done>\"", "text"], toast.Descendants("text").Select(t => t.Value));
+    }
+
+    [Fact]
     public Task Quitting_asks_about_programs_in_a_terminal() => WindowHost.RunAsync(async w =>
     {
         await w.ClickAsync(w.Button("Terminal"));
@@ -334,7 +346,7 @@ public class WindowTests
     public Task A_note_leads_to_what_finished_while_away() => WindowHost.RunAsync(async w =>
     {
         var clicks = new List<Action>();
-        w.Model.Notify = (_, _, clicked) => clicks.Add(clicked);
+        w.Model.Notify = (_, _, _, clicked) => clicks.Add(clicked);
         await w.SendAsync("slow");
         var first = w.Thread;
         w.Model.NewThreadCommand.Execute(null);
