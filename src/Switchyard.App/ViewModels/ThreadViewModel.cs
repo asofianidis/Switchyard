@@ -127,6 +127,7 @@ public sealed partial class ThreadViewModel : ObservableObject
     {
         _workspace = workspace;
         Controller = controller;
+        ProjectName = workspace.GetProject(controller.Record.ProjectId).Name;
         LoadChoices();
         Draft = controller.Record.Draft;
         foreach (var image in controller.Record.DraftImages.Where(File.Exists).ToList()) Attach(image);
@@ -175,6 +176,14 @@ public sealed partial class ThreadViewModel : ObservableObject
     [ObservableProperty] public partial bool Unread { get; set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(PinLabel))] public partial bool Pinned { get; set; }
     public string PinLabel => Pinned ? "Unpin" : "Pin to the top";
+
+    // The inbox.
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(SettleLabel), nameof(SettleTip))] public partial bool IsSettled { get; set; }
+    [ObservableProperty] public partial bool CanSettle { get; set; }
+    public string SettleLabel => IsSettled ? "Reopen" : "Settle";
+    public string SettleTip => IsSettled ? "Move back to “Waiting for you”" : "Done with this thread: move it to “Settled”";
+    [RelayCommand] void ToggleSettled() => Controller.SetSettled(!IsSettled);
+    public string ProjectName { get; }
 
     /// <summary>False while the sidebar's filter leaves it out.</summary>
     [ObservableProperty] public partial bool IsListed { get; set; } = true;
@@ -365,6 +374,8 @@ public sealed partial class ThreadViewModel : ObservableObject
         Age = AgeOf(Controller.Record.UpdatedAt);
         IsBusy = Controller.IsBusy;
         IsEmpty = entries.Count == 0;
+        IsSettled = Controller.Record.SettledAt is not null;
+        CanSettle = IsSettled || !IsBusy && !IsEmpty && requests.Count == 0;
         LastChanges = IsBusy ? null : entries.LastOrDefault(e => e.Kind == EntryKind.User)?.Changes;
         CanRetry = !IsBusy && entries is [.., { Kind: EntryKind.Error }] && entries.Any(e => e.Kind == EntryKind.User);
         CanChooseWorktree = IsEmpty && Controller.Record.WorktreePath is null;
