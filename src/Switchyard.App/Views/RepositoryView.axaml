@@ -193,18 +193,15 @@
                       </ItemsControl>
                     </StackPanel>
 
+                    <Button Classes="small" Content="Ask agent to address the review" HorizontalAlignment="Left" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).AddressReviewCommand}" IsVisible="{Binding HasReview}" />
                     <StackPanel Spacing="8" IsVisible="{Binding HasComments}">
-                      <DockPanel>
-                        <Button DockPanel.Dock="Right" Classes="small" Content="Ask agent to address" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).AddressReviewCommand}" IsVisible="{Binding Pr.IsOpen}" />
-                        <TextBlock Text="Conversation" Classes="title" VerticalAlignment="Center" />
-                      </DockPanel>
+                      <TextBlock Text="Conversation" Classes="title" />
                       <ItemsControl ItemsSource="{Binding Pr.Comments}">
                         <ItemsControl.ItemTemplate>
                           <DataTemplate x:DataType="git:PullRequestComment">
                             <Border Classes="card" Padding="12,10" Margin="0,0,0,8">
                               <StackPanel Spacing="6">
                                 <StackPanel Orientation="Horizontal" Spacing="8"><TextBlock Text="{Binding Author}" Classes="title" /><TextBlock Text="{Binding State}" Classes="faint" /></StackPanel>
-                                <SelectableTextBlock Text="{Binding Location}" Classes="mono faint" FontSize="11" TextWrapping="Wrap" IsVisible="{Binding Location, Converter={x:Static ObjectConverters.IsNotNull}}" />
                                 <c:MarkdownView Text="{Binding Body}" />
                               </StackPanel>
                             </Border>
@@ -216,6 +213,40 @@
                 </DataTemplate>
               </ContentControl.ContentTemplate>
             </ContentControl>
+
+            <StackPanel Spacing="8" IsVisible="{Binding ReviewThreads.Count}">
+              <TextBlock Text="Comments on lines" Classes="title" />
+              <ItemsControl ItemsSource="{Binding ReviewThreads}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ReviewThreadViewModel">
+                    <Border Classes="card" Padding="12,10" Margin="0,0,0,8">
+                      <StackPanel Spacing="8">
+                        <DockPanel>
+                          <TextBlock DockPanel.Dock="Right" Text="{Binding State}" Classes="faint" Margin="8,0,0,0" />
+                          <Button Classes="row" Padding="0" MinHeight="20" Command="{Binding ToggleCommand}" IsHitTestVisible="{Binding Thread.IsResolved}" ToolTip.Tip="Show or hide what was said">
+                            <TextBlock Text="{Binding Thread.Location}" Classes="mono faint" FontSize="11" TextTrimming="PrefixCharacterEllipsis" />
+                          </Button>
+                        </DockPanel>
+                        <StackPanel Spacing="8" IsVisible="{Binding IsOpen}">
+                          <ItemsControl ItemsSource="{Binding Thread.Comments}">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="git:PullRequestComment">
+                                <StackPanel Spacing="4" Margin="0,0,0,6"><TextBlock Text="{Binding Author}" Classes="title" /><c:MarkdownView Text="{Binding Body}" /></StackPanel>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                          <TextBox Text="{Binding Reply}" PlaceholderText="Reply" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="160" IsVisible="{Binding CanReply}" />
+                          <WrapPanel ItemSpacing="8" LineSpacing="8" IsEnabled="{Binding !#Root.((vm:RepositoryViewModel)DataContext).Working}">
+                            <Button Classes="small" Content="Post reply" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).ReplyCommand}" CommandParameter="{Binding}" IsVisible="{Binding Reply, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                            <Button Classes="small" Content="{Binding SettleLabel}" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).SettleCommand}" CommandParameter="{Binding}" IsVisible="{Binding Thread.CanSettle}" />
+                          </WrapPanel>
+                        </StackPanel>
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
 
             <StackPanel Spacing="8" IsVisible="{Binding PullRequest, Converter={x:Static ObjectConverters.IsNotNull}}" IsEnabled="{Binding !Working}">
               <TextBox Text="{Binding NewComment}" PlaceholderText="Comment on this pull request" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="200" />

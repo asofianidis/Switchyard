@@ -261,13 +261,4 @@ public class GitActionTests
         Assert.Equal(["", "9", "10", "10", "11", "12", "", "", "40", "41", ""], DiffView.Numbers(diff));
         Assert.All(DiffView.Numbers(["+plain", "text"]), n => Assert.Empty(n));
     }
-
-    [Fact]
-    public void Line_comments_say_where_they_are()
-    {
-        static PullRequestComment Read(string json) => GitHubService.ReadLineComment((JsonObject)JsonNode.Parse(json)!);
-        var current = Read("""{"user":{"login":"ann"},"body":"Why?","path":"src/a.cs","line":12,"original_line":10,"created_at":"2026-01-02T03:04:05Z"}""");
-        Assert.Equal(("ann", "src/a.cs:12", null), (current.Author, current.Location, current.State));
-        Assert.Equal(("src/a.cs:10", "Outdated"), (Read("""{"path":"src/a.cs","line":null,"original_line":10}""") is var old ? (old.Location, old.State) : default));
-    }
 }

@@ -9,7 +9,7 @@ public enum CheckState { Pending, Passed, Failed, Skipped }
 
 public sealed record PullRequestCheck(string Name, CheckState State, string? Url);
 
-public sealed record PullRequestComment(string Author, string Body, string? State, DateTimeOffset At, string? Location = null);
+public sealed record PullRequestComment(string Author, string Body, string? State, DateTimeOffset At);
 
 public sealed partial record PullRequest(int Number, string Title, string Url, string State, bool IsDraft, string HeadBranch, string BaseBranch, string Author)
 {
@@ -17,6 +17,10 @@ public sealed partial record PullRequest(int Number, string Title, string Url, s
     public string? ReviewDecision { get; init; }
     public string? Mergeable { get; init; }
     public string? HeadCommit { get; init; }
+
+    /// <summary>What GitHub calls it across all repositories.</summary>
+    public string? NodeId { get; init; }
+    public IReadOnlyList<ReviewThread> Threads { get; init; } = [];
     public bool AutoMerge { get; init; }
     public int Additions { get; init; }
     public int Deletions { get; init; }
@@ -36,6 +40,10 @@ public sealed partial record PullRequest(int Number, string Title, string Url, s
         : Checks.Any(c => c.State == CheckState.Pending) ? CheckState.Pending : CheckState.Passed;
 }
 
+/// <summary>A conversation about lines of a pull request.</summary>
+/// <param name="ReplyTo">The comment that a reply names. Null when the user may not reply.</param>
+public sealed record ReviewThread(string Id, string? Location, bool IsResolved, bool IsOutdated, bool CanSettle, long? ReplyTo, IReadOnlyList<PullRequestComment> Comments);
+
 public sealed record Issue(int Number, string Title, string Author, DateTimeOffset UpdatedAt);
 
 /// <summary>Lines of a pull request's diff. Removed ones are numbered as in the old file.</summary>
@@ -48,7 +56,7 @@ public sealed class GitHubException(string message) : Exception(message);
 /// <summary>GitHub through the user's signed-in `gh`, so Switchyard never holds a token.</summary>
 public sealed class GitHubService(Func<string, IReadOnlyList<string>, string?, Task<ProcessResult>>? run = null)
 {
-    const string Summary = "number,title,url,state,isDraft,headRefName,baseRefName,author,reviewDecision,mergeable,additions,deletions,statusCheckRollup,isCrossRepository,headRefOid,autoMergeRequest";
+    const string Summary = "number,title,url,state,isDraft,headRefName,baseRefName,author,reviewDecision,mergeable,additions,deletions,statusCheckRollup,isCrossRepository,headRefOid,autoMergeRequest,id";
     static readonly Dictionary<string, string> Quiet = new() { ["GH_PROMPT_DISABLED"] = "1", ["GH_NO_UPDATE_NOTIFIER"] = "1", ["NO_COLOR"] = "1", ["GIT_TERMINAL_PROMPT"] = "0" };
 
     string? _me;
@@ -88,17 +96,38 @@ public sealed class GitHubService(Func<string, IReadOnlyList<string>, string?, T
     public async Task<PullRequest> GetAsync(string path, int number)
     {
         var pr = Read((JsonObject)Parse(await RunAsync(path, ["pr", "view", $"{number}", "--json", Summary + ",body,comments,reviews"]))!);
-        // Comments on lines are only in the REST API. The rest is still worth showing when that fails.
-        var lines = await TryAsync(path, ["api", $"repos/{{owner}}/{{repo}}/pulls/{number}/comments?per_page=100"]);
-        return lines.Ok && Parse(lines.Output) is JsonArray comments
-            ? pr with { Comments = pr.Comments.Concat(comments.OfType<JsonObject>().Select(ReadLineComment)).OrderBy(c => c.At).ToList() } : pr;
+        // Comments on lines are only in the GraphQL API. The rest is still worth showing when that fails.
+        var lines = await QueryAsync(path, pr, ThreadsQuery, new JsonObject { ["id"] = pr.NodeId });
+        return lines.Ok ? pr with { Threads = [.. Parse(lines.Output).Obj("data").Obj("node").Obj("reviewThreads").Items("nodes").Select(ReadThread)] } : pr;
     }
 
-    public static PullRequestComment ReadLineComment(JsonObject c)
+    const string ThreadsQuery = "query($id: ID!) { node(id: $id) { ... on PullRequest { reviewThreads(first: 100) { nodes { id isResolved isOutdated path line originalLine viewerCanReply viewerCanResolve viewerCanUnresolve comments(first: 100) { nodes { databaseId author { login } body createdAt } } } } } } }";
+
+    Task<ProcessResult> QueryAsync(string path, PullRequest pr, string query, JsonObject variables) =>
+        TryAsync(path, ["api", "graphql", .. Host(pr), "--input", "-"], new JsonObject { ["query"] = query, ["variables"] = variables }.ToJsonString());
+
+    /// <summary>For GitHub Enterprise: unlike the other commands, `gh api` does not go by the repository.</summary>
+    static string[] Host(PullRequest pr) => Uri.TryCreate(pr.Url, UriKind.Absolute, out var url) && url.Host != "github.com" ? ["--hostname", url.Host] : [];
+
+    public static ReviewThread ReadThread(JsonObject t)
     {
-        var line = c.Long("line") ?? c.Long("original_line");
-        return new PullRequestComment(c.Obj("user").Str("login") ?? "", c.Str("body") ?? "", c.Long("line") is null && line is not null ? "Outdated" : null,
-            Date(c.Str("created_at")), line is null ? c.Str("path") : $"{c.Str("path")}:{line}");
+        var comments = t.Obj("comments").Items("nodes").ToList();
+        var resolved = t.Flag("isResolved");
+        return new ReviewThread(t.Str("id") ?? "", (t.Long("line") ?? t.Long("originalLine")) is { } line ? $"{t.Str("path")}:{line}" : t.Str("path"), resolved, t.Flag("isOutdated"),
+            t.Flag(resolved ? "viewerCanUnresolve" : "viewerCanResolve"), t.Flag("viewerCanReply") ? comments.FirstOrDefault().Long("databaseId") : null,
+            [.. comments.Select(c => new PullRequestComment(c.Obj("author").Str("login") ?? "", c.Str("body") ?? "", null, Date(c.Str("createdAt"))))]);
+    }
+
+    /// <summary>Adds to a conversation about lines.</summary>
+    public Task ReplyAsync(string path, PullRequest pr, ReviewThread thread, string body) =>
+        RunAsync(path, ["api", .. Host(pr), "--method", "POST", $"repos/{{owner}}/{{repo}}/pulls/{pr.Number}/comments/{thread.ReplyTo}/replies", "--input", "-"], new JsonObject { ["body"] = body }.ToJsonString());
+
+    /// <summary>Resolves a conversation, or opens it again.</summary>
+    public async Task SettleAsync(string path, PullRequest pr, ReviewThread thread, bool resolved)
+    {
+        var name = resolved ? "resolveReviewThread" : "unresolveReviewThread";
+        var result = await QueryAsync(path, pr, $"mutation($id: ID!) {{ {name}(input: {{ threadId: $id }}) {{ thread {{ id }} }} }}", new JsonObject { ["id"] = thread.Id });
+        if (!result.Ok) throw new GitHubException(result.Message);
     }
 
     public async Task<IReadOnlyList<PullRequest>> ListOpenAsync(string path) =>
@@ -164,6 +193,7 @@ public sealed class GitHubService(Func<string, IReadOnlyList<string>, string?, T
         ReviewDecision = p.Str("reviewDecision"),
         Mergeable = p.Str("mergeable"),
         HeadCommit = p.Str("headRefOid"),
+        NodeId = p.Str("id"),
         AutoMerge = p.Obj("autoMergeRequest") is not null,
         Additions = (int)(p.Long("additions") ?? 0),
         Deletions = (int)(p.Long("deletions") ?? 0),
