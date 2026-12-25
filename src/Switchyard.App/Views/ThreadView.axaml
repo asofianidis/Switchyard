@@ -200,6 +200,7 @@
               <Button Classes="icon" Classes.on="{Binding Main.ShowTerminal}" Command="{Binding Main.ToggleTerminalCommand}" ToolTip.Tip="Show or hide a terminal in this thread's folder" AutomationProperties.Name="Terminal"><c:Icon Kind="Terminal" /></Button>
               <Button Classes="icon" Classes.on="{Binding Main.ShowPanel}" Command="{Binding Main.TogglePanelCommand}" ToolTip.Tip="Show or hide changes, the pull request and a preview" AutomationProperties.Name="Panel"><c:Icon Kind="Panel" /></Button>
              </StackPanel>
+              <Panel IsVisible="{Binding Main.InboxSidebar}"><Button Classes="quiet small" Content="{Binding Selected.SettleLabel, FallbackValue=''}" Command="{Binding Selected.ToggleSettledCommand}" IsVisible="{Binding Selected.CanSettle, FallbackValue=False}" ToolTip.Tip="{Binding Selected.SettleTip, FallbackValue={x:Null}}" /></Panel>
               <Button Classes="icon" ToolTip.Tip="More" AutomationProperties.Name="More">
                 <Button.Flyout>
                   <MenuFlyout Placement="BottomEdgeAlignedRight">
