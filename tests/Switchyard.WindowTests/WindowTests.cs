@@ -71,7 +71,8 @@ public class WindowTests
         var called = listed.Single(t => t.Title == "Check the numbers");
         Assert.False(called.Unread);
         Assert.True(called.AnswersAgent);
-        called.Controller.Send(new Prompt("hello", []));
+        // The window is held up meanwhile, so that it never sees the thread at work, as with a very short turn.
+        Task.Run(async () => { called.Controller.Send(new Prompt("hello", [])); while (called.Controller.IsBusy) await Task.Delay(5); }).Wait(TimeSpan.FromSeconds(20));
         await w.UntilAsync(() => called.Unread, "the mark on the thread that the user wrote to");
         w.Model.InboxSidebar = true;
         await w.PumpAsync();

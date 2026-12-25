@@ -132,6 +132,7 @@ public sealed partial class ThreadViewModel : ObservableObject
     {
         _workspace = workspace;
         Controller = controller;
+        _turnsSeen = controller.TurnsEnded;
         ProjectName = workspace.GetProject(controller.Record.ProjectId).Name;
         LoadChoices();
         Draft = controller.Record.Draft;
@@ -179,6 +180,7 @@ public sealed partial class ThreadViewModel : ObservableObject
     /// <summary>Visible in a pane, whether or not that pane is the active one.</summary>
     [ObservableProperty] public partial bool IsShown { get; set; }
     [ObservableProperty] public partial bool Unread { get; set; }
+    int _turnsSeen;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(PinLabel))] public partial bool Pinned { get; set; }
     public string PinLabel => Pinned ? "Unpin" : "Pin to the top";
 
@@ -413,7 +415,12 @@ public sealed partial class ThreadViewModel : ObservableObject
         }
         var status = Controller.Status;
         // What an agent answers to the one that called it is not for the user to read.
-        if (Status != status && !IsShown && !AnswersAgent && status is ThreadStatus.Idle or ThreadStatus.Failed && IsBusy) Unread = true;
+        // Goes by the count, because a short turn can begin and end before this looks again.
+        if (!Controller.IsBusy && Controller.TurnsEnded is var ended && ended != _turnsSeen)
+        {
+            _turnsSeen = ended;
+            if (!IsShown && !AnswersAgent) Unread = true;
+        }
         Status = status;
         StatusLabel = status switch { ThreadStatus.Starting => "Starting", ThreadStatus.Running => "Working", ThreadStatus.NeedsInput => "Needs you", ThreadStatus.Failed => "Failed", _ => "" };
         Age = AgeOf(Controller.Record.UpdatedAt);

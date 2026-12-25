@@ -85,6 +85,10 @@ public sealed class ThreadController : IAsyncDisposable
     /// <summary>How the last turn ended. Null before the first since the app started.</summary>
     public TurnOutcome? LastOutcome { get; private set; }
 
+    /// <summary>How many turns have ended since the app started.</summary>
+    public int TurnsEnded { get { lock (_gate) return _turnsEnded; } }
+    int _turnsEnded;
+
     /// <summary>Counts how often it was told to stop, whether or not it was working.</summary>
     internal int Stops => Volatile.Read(ref _stops);
     int _stops;
@@ -1039,6 +1043,7 @@ public sealed class ThreadController : IAsyncDisposable
         {
             if (!_busy) return;
             LastOutcome = result.Outcome;
+            _turnsEnded++;
             providerId = _agent?.Provider ?? Record.ProviderId;
             // Stopped before it said anything, it may never have read the message. Telling it twice is better than not at all.
             if (_sent && result.Outcome == TurnOutcome.Completed) Record.Untold = false;
