@@ -25,7 +25,7 @@ public class SavingTests
         thread.Send(new Prompt("hello", []));
         host.Workspace.SaveSettings(); // Used to throw at whoever changed a preference.
         await WaitAsync(() => !thread.IsBusy);
-        await Task.Delay(1200);
+        await WaitAsync(() => host.Workspace.IsUnsaved(thread.Record.Id)); // It is saved a moment after a change, which can take longer on a busy computer.
         Assert.NotNull(Assert.Single(reports));
 
         Directory.Move(threads + "-away", threads);

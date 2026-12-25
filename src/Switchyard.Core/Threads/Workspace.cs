@@ -573,6 +573,7 @@ public sealed class Workspace : IAsyncDisposable
     void SaveProjects() => SaveOrRetry("projects", () => Store.SaveProjects([.. _projects]));
 
     readonly HashSet<string> _unsaved = [];
+    internal bool IsUnsaved(string what) { lock (_unsaved) return _unsaved.Contains(what); }
     internal TimeSpan SaveRetry { get; set; } = TimeSpan.FromSeconds(10);
 
     /// <summary>Something could not be saved (the reason), or everything is saved again (null). Raised from any thread.</summary>

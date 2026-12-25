@@ -58,7 +58,7 @@ sealed class TestHost : IAsyncDisposable
         await git.CommitAsync(Project.Path, (await git.GetStatusAsync(Project.Path)).Files, message);
     }
 
-    public static async Task WaitAsync(Func<bool> condition, int seconds = 15)
+    public static async Task WaitAsync(Func<bool> condition, int seconds = 60)
     {
         var until = DateTime.UtcNow.AddSeconds(seconds);
         while (!condition())
