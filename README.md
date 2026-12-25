@@ -70,7 +70,14 @@ Set `SWITCHYARD_LIVE_CLAUDE` to a signed-in `claude` executable to include the l
 
 `packaging/package.sh osx-arm64` (or `osx-x64`, `win-x64`, `linux-x64`, `linux-arm64`) builds the downloads for one system into `artifacts/`, on that system. Pushing a tag such as `v0.2.0` builds them all and prepares a draft release.
 
-To sign for macOS, set `SIGN_IDENTITY` to a Developer ID certificate in your keychain, then notarise the `.dmg` with `xcrun notarytool`.
+To sign for macOS, set `SIGN_IDENTITY` to a Developer ID certificate in your keychain. To notarise as well, set `NOTARY_PROFILE` to a profile saved with `xcrun notarytool store-credentials`.
+
+On GitHub, tags and manual runs do both, using these repository secrets:
+
+- `MACOS_CERTIFICATE`: the Developer ID Application certificate and its key, as a base64 `.p12`
+- `MACOS_CERTIFICATE_PASSWORD`: the password of that `.p12`
+- `APPLE_ID`: the email address of the Apple developer account
+- `APPLE_APP_PASSWORD`: an app-specific password for that account
 
 ## Data and network
 

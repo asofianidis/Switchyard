@@ -16,7 +16,7 @@ jobs:
   package:
     name: Package (${{ matrix.rid }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 60 # Apple can take a while to notarise.
     strategy:
       fail-fast: false
       matrix:
@@ -35,6 +35,37 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
+      # Not for pull requests, whose code should not see the certificate. A release without it fails here.
+      - name: Prepare macOS signing
+        if: runner.os == 'macOS' && github.event_name != 'pull_request'
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          for name in CERTIFICATE CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_PASSWORD; do
+            [ -n "${!name}" ] || { echo "::error::The secret for $name is missing"; exit 1; }
+          done
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(uuidgen)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          base64 --decode <<< "$CERTIFICATE" > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -f pkcs12 -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)
+          [ -n "$identity" ] || { echo "::error::The certificate is not a valid Developer ID Application certificate"; exit 1; }
+          team=${identity##*\(}
+          xcrun notarytool store-credentials switchyard --keychain "$keychain" --apple-id "$APPLE_ID" --team-id "${team%)}" --password "$APPLE_APP_PASSWORD"
+          {
+            echo "SIGN_IDENTITY=$identity"
+            echo "NOTARY_PROFILE=switchyard"
+            echo "NOTARY_KEYCHAIN=$keychain"
+          } >> "$GITHUB_ENV"
       - name: Package
         shell: bash
         env:
