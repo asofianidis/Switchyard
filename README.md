@@ -71,13 +71,15 @@ Set `SWITCHYARD_LIVE_CLAUDE` to a signed-in `claude` executable to include the l
 
 ## Releases
 
-`packaging/package.sh osx-arm64` (or `osx-x64`, `win-x64`, `linux-x64`, `linux-arm64`) builds the downloads for one system into `artifacts/`, on that system. Pushing a tag such as `v0.2.0` builds them all and prepares a draft release.
+`packaging/package.sh osx-arm64` (or `osx-x64`, `win-x64`, `linux-x64`, `linux-arm64`) builds the downloads for one system into `artifacts/`, on that system.
+
+To publish a release for everyone, open the [Release workflow](https://github.com/asofianidis/Switchyard/actions/workflows/release.yml), choose Run workflow on `main`, and enter a version such as `0.2.0`, or leave it empty for the one in `Directory.Build.props`. It builds all the downloads, and only when every one succeeded makes the tag and the release. It can also prepare a draft, or only build the packages. Nothing else starts it: not pull requests, and not tags.
 
 To sign for macOS, set `SIGN_IDENTITY` to a Developer ID certificate in your keychain. To notarise as well, set `NOTARY_PROFILE` to a profile saved with `xcrun notarytool store-credentials`.
 
 To sign for Windows, set `SIGN_COMMAND` to a program or `.cmd` file that signs the file it is given, for example with `signtool`. No release does this yet, because it needs a certificate from a paid service.
 
-On GitHub, tags and manual runs do both of the macOS steps, using these repository secrets:
+On GitHub, the workflow does both of the macOS steps, using these repository secrets:
 
 - `MACOS_CERTIFICATE`: the Developer ID Application certificate and its key, as a base64 `.p12`
 - `MACOS_CERTIFICATE_PASSWORD`: the password of that `.p12`
