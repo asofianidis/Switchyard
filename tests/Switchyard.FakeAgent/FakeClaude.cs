@@ -27,7 +27,7 @@ static class FakeClaude
     /// <summary>A title or a pull request, naming what it was given. Null for any other message.</summary>
     public static string? Written(string question)
     {
-        if (question.StartsWith("Write a title for a conversation") && question.Split('\n').FirstOrDefault(l => l.StartsWith("hang: ")) is { } hang)
+        if (question.StartsWith("Write a title for a conversation") && question.ReplaceLineEndings("\n").Split('\n').FirstOrDefault(l => l.StartsWith("hang: ")) is { } hang)
         {
             File.WriteAllText(hang[6..], Environment.ProcessId.ToString());
             Thread.Sleep(60_000); // Does not notice that its input was closed.
