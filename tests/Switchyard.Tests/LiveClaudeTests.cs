@@ -57,6 +57,35 @@ public class LiveClaudeTests
     }
 
     [Fact]
+    public async Task A_continued_conversation_keeps_its_model_and_configured_models_are_listed()
+    {
+        var executable = Environment.GetEnvironmentVariable("SWITCHYARD_LIVE_CLAUDE");
+        Assert.SkipWhen(string.IsNullOrEmpty(executable), "SWITCHYARD_LIVE_CLAUDE is not set.");
+        await using var host = new TestHost();
+        var settings = new AppSettings();
+        settings.For("claude").ExecutablePath = executable;
+        ProviderCatalog Catalog() => new([new ClaudeDriver(settings)]);
+        await File.WriteAllTextAsync(Path.Combine(Directory.CreateDirectory(Path.Combine(host.Project.Path, ".claude")).FullName, "settings.json"), """{"model":"opusplan"}""");
+
+        await using var first = new Workspace(new AppStore(Path.Combine(host.Root, "first")), Catalog());
+        var earlier = first.CreateThread(first.AddProject(host.Project.Path).Id, "claude", "haiku", "low", PermissionMode.Ask, false);
+        earlier.Send(new Prompt("Reply with the single word ok.", []));
+        await WaitAsync(() => !earlier.IsBusy, 90);
+        Assert.Contains(first.GetModels("claude"), m => m.Id == "opusplan");
+        await earlier.CloseSessionAsync();
+
+        await using var second = new Workspace(new AppStore(Path.Combine(host.Root, "second")), Catalog());
+        await second.ProbeAsync("claude");
+        var project = second.AddProject(host.Project.Path);
+        var past = Assert.Single(await second.ListSessionsAsync(project, "claude"));
+        var thread = await second.ContinueSessionAsync(project, "claude", past, PermissionMode.Ask);
+        Assert.Equal("haiku", thread.Record.Model);
+        thread.Send(new Prompt("Reply with only your exact model ID.", []));
+        await WaitAsync(() => !thread.IsBusy, 90);
+        Assert.Contains("haiku", thread.Snapshot().Entries.Last(e => e.Kind == EntryKind.Assistant).Text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task A_commit_message_is_written()
     {
         var executable = Environment.GetEnvironmentVariable("SWITCHYARD_LIVE_CLAUDE");
