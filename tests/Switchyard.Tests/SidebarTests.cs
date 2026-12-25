@@ -73,7 +73,7 @@ public class SidebarTests
     }
 
     static string Titles(InboxGroup group) => string.Join(' ', group.Threads.Select(t => t.Title));
-    static string Inbox(MainViewModel model) => string.Join(" | ", model.Inbox.Select(Titles));
+    static string Inbox(MainViewModel model) => string.Join(" | ", model.InboxFoot.Prepend(model.Waiting).Select(Titles));
 
     [Fact]
     public async Task The_inbox_groups_threads_by_what_they_wait_for()
