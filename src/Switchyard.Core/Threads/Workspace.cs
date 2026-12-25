@@ -126,9 +126,13 @@ public sealed class Workspace : IAsyncDisposable
         SaveProjects();
     }
 
+    /// <summary>The mode, or "Ask first" when the agent does not have it.</summary>
+    public PermissionMode Fit(string providerId, PermissionMode mode) =>
+        mode == PermissionMode.Auto && Catalog.Drivers.FirstOrDefault(d => d.Info.Id == providerId) is { Info.HasAuto: false } ? PermissionMode.Ask : mode;
+
     public ThreadController CreateThread(string projectId, string providerId, string? model, string? effort, PermissionMode mode, bool useWorktree, string? worktreePath = null, string? title = null)
     {
-        var record = new ThreadRecord { ProjectId = projectId, ProviderId = providerId, Model = model, Effort = effort, Mode = mode, UseWorktree = useWorktree, WorktreePath = worktreePath };
+        var record = new ThreadRecord { ProjectId = projectId, ProviderId = providerId, Model = model, Effort = effort, Mode = Fit(providerId, mode), UseWorktree = useWorktree, WorktreePath = worktreePath };
         if (projectId == Loose.Id)
         {
             (record.UseWorktree, record.Folder) = (false, record.Id[..12]);

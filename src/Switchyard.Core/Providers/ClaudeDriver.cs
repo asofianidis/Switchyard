@@ -15,6 +15,7 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
         LoginCommand = "claude auth login",
         InstallHint = "Install Claude Code from https://code.claude.com, then sign in.",
         DocsUrl = "https://code.claude.com/docs/en/setup",
+        HasAuto = true,
         FallbackModels = [new("default", "Default", Efforts), new("opus", "Opus", Efforts), new("sonnet", "Sonnet", Efforts), new("haiku", "Haiku", Efforts)],
         Unlisted = id => Describe(id, null),
     };
@@ -118,7 +119,7 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
         if (options.OneQuestion) args.AddRange(["--no-session-persistence", "--strict-mcp-config", "--tools", "", "--settings", """{"disableAllHooks":true}"""]);
 
         var process = AgentProcess.Create(Require(env), args, options.WorkingDirectory, env);
-        var session = new ClaudeSession(process, emit, env);
+        var session = new ClaudeSession(process, emit, env) { Mode = options.Mode };
         try
         {
             await session.InitializeAsync(ct);
@@ -157,6 +158,7 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
     {
         PermissionMode.AutoEdit => "acceptEdits",
         PermissionMode.Plan => "plan",
+        PermissionMode.Auto => "auto",
         PermissionMode.FullAccess => "bypassPermissions",
         _ => "default",
     };
@@ -184,6 +186,9 @@ sealed class ClaudeSession : IAgentSession
     long? _window;
     volatile bool _inTurn;
     volatile bool _interrupted;
+
+    /// <summary>The mode that was asked for.</summary>
+    public PermissionMode Mode { get; set; }
 
     public ClaudeSession(AgentProcess process, Action<AgentEvent> emit, IReadOnlyDictionary<string, string> env)
     {
@@ -289,8 +294,11 @@ sealed class ClaudeSession : IAgentSession
 
     public async Task<bool> SetModeAsync(PermissionMode mode)
     {
-        // Claude Code refuses a late change to bypassPermissions, which surfaces as an AgentException.
-        await ControlAsync(new JsonObject { ["subtype"] = "set_permission_mode", ["mode"] = ClaudeDriver.ModeName(mode) });
+        // Claude Code refuses a late change to bypassPermissions, and to auto for some models, which surfaces as an AgentException.
+        var before = Mode;
+        Mode = mode; // It can tell of the new mode before it answers.
+        try { await ControlAsync(new JsonObject { ["subtype"] = "set_permission_mode", ["mode"] = ClaudeDriver.ModeName(mode) }); }
+        catch { Mode = before; throw; }
         return true;
     }
 
@@ -418,7 +426,12 @@ sealed class ClaudeSession : IAgentSession
     void OnSystem(JsonObject message)
     {
         if (message.Str("subtype") is "init" or "status" && message.Str("permissionMode") is { } name
-            && Enum.GetValues<PermissionMode>().Where(m => ClaudeDriver.ModeName(m) == name).ToList() is [var mode]) _emit(new ModeChanged(mode));
+            && Enum.GetValues<PermissionMode>().Where(m => ClaudeDriver.ModeName(m) == name).ToList() is [var mode])
+        {
+            if (mode == PermissionMode.Ask && Mode == PermissionMode.Auto) _emit(new Notice("Claude Code cannot use Auto here, so it asks first. The model may be too old for it, or it is turned off in the settings."));
+            Mode = mode;
+            _emit(new ModeChanged(mode));
+        }
         switch (message.Str("subtype"))
         {
             case "init" when message.Str("session_id") is { } id && id != _sessionId:

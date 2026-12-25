@@ -92,7 +92,7 @@ public sealed class ThreadController : IAsyncDisposable
             Record.ProviderId = providerId;
             Record.Model = model;
             Record.Effort = effort;
-            Record.Mode = mode;
+            Record.Mode = _workspace.Fit(providerId, mode);
             NoteSwitch();
         }
         Touch();
@@ -208,6 +208,7 @@ public sealed class ThreadController : IAsyncDisposable
     {
         PermissionMode.AutoEdit => "Auto-edit",
         PermissionMode.Plan => "Plan",
+        PermissionMode.Auto => "Auto",
         PermissionMode.FullAccess => "Full access",
         _ => "Ask first",
     };

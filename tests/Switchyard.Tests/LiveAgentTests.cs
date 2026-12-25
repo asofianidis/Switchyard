@@ -33,6 +33,23 @@ public class LiveAgentTests
         Assert.Equal(PermissionMode.Ask, thread.Record.Mode);
     }
 
+    [Theory, InlineData("claude"), InlineData("codex")]
+    public async Task In_auto_the_agent_reviews_for_itself(string agent)
+    {
+        var variable = $"SWITCHYARD_LIVE_{agent.ToUpperInvariant()}";
+        var executable = Environment.GetEnvironmentVariable(variable);
+        Assert.SkipWhen(string.IsNullOrEmpty(executable), $"{variable} is not set.");
+        await using var host = new TestHost();
+        host.Workspace.Settings.For(agent).ExecutablePath = executable;
+        await using var workspace = new Workspace(new AppStore(Path.Combine(host.Root, "live")), new ProviderCatalog(host.Workspace.Settings));
+        var thread = workspace.CreateThread(workspace.AddProject(host.Project.Path).Id, agent, null, null, PermissionMode.Auto, false);
+        thread.Send(new Prompt("Run this shell command: touch hello.txt . Then reply with the single word done.", []));
+        await WaitAsync(() => thread.Status == ThreadStatus.NeedsInput || !thread.IsBusy, 180);
+        Assert.Empty(thread.Snapshot().Requests);
+        Assert.True(File.Exists(Path.Combine(host.Project.Path, "hello.txt")));
+        Assert.Equal(PermissionMode.Auto, thread.Record.Mode);
+    }
+
     [Theory]
     [InlineData("codex")]
     [InlineData("antigravity")]

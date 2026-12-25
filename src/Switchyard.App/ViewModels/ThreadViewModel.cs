@@ -115,9 +115,14 @@ public sealed partial class ThreadViewModel : ObservableObject
     [
         new(PermissionMode.Ask, "Ask first", "Asks before edits and commands"),
         new(PermissionMode.AutoEdit, "Auto-edit", "Edits files freely, asks before riskier commands"),
+        new(PermissionMode.Auto, "Auto", "The agent's own reviewer approves what looks safe"),
         new(PermissionMode.Plan, "Plan", "Reads and plans, changes nothing"),
         new(PermissionMode.FullAccess, "Full access", "Never asks. Use only in folders you can restore"),
     ];
+
+    /// <summary>The modes that an agent has.</summary>
+    public static IReadOnlyList<ModeChoice> ModesOf(Workspace workspace, string? provider) => [.. Modes.Where(m => provider is null || workspace.Fit(provider, m.Mode) == m.Mode)];
+    public IReadOnlyList<ModeChoice> ModeChoices => ModesOf(_workspace, Provider?.Id);
 
     readonly Workspace _workspace;
     int _limit = Page;
@@ -209,7 +214,7 @@ public sealed partial class ThreadViewModel : ObservableObject
     [ObservableProperty] public partial IReadOnlyList<ProviderChoice> Providers { get; set; } = [];
     [ObservableProperty] public partial IReadOnlyList<ModelOption> Models { get; set; } = [];
     [ObservableProperty] public partial IReadOnlyList<string> Efforts { get; set; } = [];
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(ModelLabel), nameof(ModelTip))] public partial ProviderChoice? Provider { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ModelLabel), nameof(ModelTip), nameof(ModeChoices))] public partial ProviderChoice? Provider { get; set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ModelLabel), nameof(ModelTip))] public partial ModelOption? Model { get; set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(EffortLabel), nameof(ModelTip))] public partial string? Effort { get; set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(IsFullAccess))] public partial ModeChoice Mode { get; set; } = Modes[0];

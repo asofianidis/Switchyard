@@ -49,6 +49,7 @@ public sealed partial class ScheduleViewModel(Workspace workspace, ObservableCol
     [ObservableProperty] public partial ModelOption? Model { get; set; }
     [ObservableProperty] public partial IReadOnlyList<EffortChoice> Efforts { get; set; } = [];
     [ObservableProperty] public partial EffortChoice? Effort { get; set; }
+    [ObservableProperty] public partial IReadOnlyList<ModeChoice> Modes { get; set; } = ThreadViewModel.Modes;
     [ObservableProperty] public partial ModeChoice Mode { get; set; } = ThreadViewModel.Modes[0];
     [ObservableProperty] public partial DaysChoice Days { get; set; } = AllDays[0];
     [ObservableProperty] public partial string Time { get; set; } = "09:00";
@@ -61,6 +62,9 @@ public sealed partial class ScheduleViewModel(Workspace workspace, ObservableCol
         Models = value is null ? [] : workspace.GetModels(value.Id);
         var last = value is null ? null : workspace.Settings.For(value.Id);
         Choose(last?.LastModel, last?.LastEffort);
+        var mode = Mode; // The list lets go of it when its items change.
+        Modes = ThreadViewModel.ModesOf(workspace, value?.Id);
+        Mode = Modes.Contains(mode) ? mode : Modes[0];
     }
 
     partial void OnModelChanged(ModelOption? value)
@@ -125,7 +129,7 @@ public sealed partial class ScheduleViewModel(Workspace workspace, ObservableCol
         Choose(task.Model, task.Effort);
         Project = Projects.FirstOrDefault(p => p.Project.Id == task.ProjectId);
         (Text, Time, UseWorktree) = (task.Text, task.Time.ToString("t", CultureInfo.CurrentCulture), task.UseWorktree);
-        (Mode, Days) = (ThreadViewModel.Modes.First(m => m.Mode == task.Mode), AllDays.First(d => d.Days == task.Days));
+        (Mode, Days) = (Modes.FirstOrDefault(m => m.Mode == task.Mode) ?? Modes[0], AllDays.First(d => d.Days == task.Days));
         (Editing, IsAdding) = (task, true);
     }
 
