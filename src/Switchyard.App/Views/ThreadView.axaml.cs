@@ -139,6 +139,11 @@ public sealed partial class ThreadView : UserControl
         if (Model?.ModelPicker.Highlighted is { } option) ModelList.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.DataContext == option)?.BringIntoView();
     }
 
+    /// <summary>Once its rows are there.</summary>
+    void ShowOpenTab() => Dispatcher.UIThread.Post(ShowHighlighted, DispatcherPriority.Background);
+
+    void ModelTab_Click(object? sender, RoutedEventArgs e) => ShowOpenTab();
+
     void ModelFilter_KeyDown(object? sender, KeyEventArgs e)
     {
         if (Model?.ModelPicker is not { } picker) return;
@@ -146,6 +151,8 @@ public sealed partial class ThreadView : UserControl
         {
             case Key.Down: picker.Move(1); ShowHighlighted(); break;
             case Key.Up: picker.Move(-1); ShowHighlighted(); break;
+            // With text, these move the cursor in it.
+            case Key.Left or Key.Right when picker.Filter.Length == 0: picker.MoveTab(e.Key == Key.Left ? -1 : 1); ShowOpenTab(); break;
             case Key.Enter when picker.Highlighted is { } option:
                 picker.PickCommand.Execute(option);
                 if (!picker.IsComparing) CloseModels();
