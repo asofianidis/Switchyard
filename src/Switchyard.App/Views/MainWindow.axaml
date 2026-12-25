@@ -6,6 +6,9 @@
     <Style Selector="Button.settle"><Setter Property="Opacity" Value="0" /></Style>
     <Style Selector="Button.row:pointerover Button.settle"><Setter Property="Opacity" Value="1" /></Style>
     <Style Selector="Button.row.settles:pointerover TextBlock.age"><Setter Property="Opacity" Value="0" /></Style>
+    <Style Selector="Border.count"><Setter Property="CornerRadius" Value="9" /><Setter Property="MinWidth" Value="20" /><Setter Property="Padding" Value="6,1" /><Setter Property="Background" Value="{DynamicResource Active}" /><Setter Property="VerticalAlignment" Value="Center" /></Style>
+    <Style Selector="ContentControl.waiting TextBlock.group"><Setter Property="Foreground" Value="{DynamicResource Ink}" /><Setter Property="FontSize" Value="14" /></Style>
+    <Style Selector="ContentControl.waiting Border.count.any"><Setter Property="Background" Value="{DynamicResource AccentWash}" /></Style>
   </Window.Styles>
   <Window.Resources>
     <DataTemplate x:Key="ThreadRow" x:DataType="vm:ThreadViewModel">
@@ -47,6 +50,15 @@
         </Grid>
       </Button>
     </DataTemplate>
+    <DataTemplate x:Key="InboxHeader" x:DataType="vm:InboxGroup">
+      <Button Classes="row" MinHeight="30" Padding="8,4" Command="{Binding ToggleCommand}" AutomationProperties.Name="{Binding Name}">
+        <Grid ColumnDefinitions="22,*,Auto">
+          <c:Icon Kind="ChevronRight" Size="13" Classes="faint" HorizontalAlignment="Left" RenderTransformOrigin="50%,50%"><c:Icon.RenderTransform><RotateTransform Angle="{Binding Expanded, Converter={x:Static v:Labels.Turned}}" /></c:Icon.RenderTransform></c:Icon>
+          <TextBlock Grid.Column="1" Text="{Binding Name}" Classes="soft group" FontWeight="SemiBold" VerticalAlignment="Center" />
+          <Border Grid.Column="2" Classes="count" Classes.any="{Binding !!Threads.Count}"><TextBlock Text="{Binding Threads.Count}" FontSize="11" HorizontalAlignment="Center" /></Border>
+        </Grid>
+      </Button>
+    </DataTemplate>
   </Window.Resources>
   <LayoutTransformControl LayoutTransform="{Binding Scale}">
   <Grid ColumnDefinitions="260,*">
@@ -80,27 +92,36 @@
             </ItemsControl>
           </StackPanel>
         </ScrollViewer>
-        <ScrollViewer Grid.Row="2">
-          <ScrollViewer.IsVisible><MultiBinding Converter="{x:Static BoolConverters.And}"><Binding Path="!IsSearching" /><Binding Path="InboxSidebar" /></MultiBinding></ScrollViewer.IsVisible>
-          <ItemsControl x:Name="InboxList" ItemsSource="{Binding Inbox}" Margin="10,0,8,12">
+        <!-- What waits for the user has the room. The rest stays at the bottom, each list with a scroll bar of its own.
+             Where that does not fit, all of it scrolls. -->
+        <ScrollViewer x:Name="InboxScroll" Grid.Row="2">
+         <ScrollViewer.IsVisible><MultiBinding Converter="{x:Static BoolConverters.And}"><Binding Path="!IsSearching" /><Binding Path="InboxSidebar" /></MultiBinding></ScrollViewer.IsVisible>
+         <Grid x:Name="InboxList" RowDefinitions="Auto,*,Auto" Margin="10,0,8,0" Height="{Binding #InboxScroll.Bounds.Height, Converter={x:Static v:Labels.InboxHeight}}">
+          <ContentControl Classes="waiting" Content="{Binding Waiting}" ContentTemplate="{StaticResource InboxHeader}" HorizontalContentAlignment="Stretch" />
+          <ScrollViewer Grid.Row="1" IsVisible="{Binding Waiting.Expanded}">
+            <StackPanel Margin="0,2,0,8">
+              <TextBlock Text="{Binding Waiting.Empty}" Classes="faint" FontSize="11" TextWrapping="Wrap" Margin="30,2,8,4" IsVisible="{Binding !Waiting.Threads.Count}" />
+              <ItemsControl ItemsSource="{Binding Waiting.Threads}" ItemTemplate="{StaticResource ThreadRow}" />
+            </StackPanel>
+          </ScrollViewer>
+          <ItemsControl x:Name="InboxFoot" Grid.Row="2" ItemsSource="{Binding InboxFoot}">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:InboxGroup">
-                <StackPanel Margin="0,0,0,12">
-                  <Button Classes="row" MinHeight="30" Padding="8,4" Command="{Binding ToggleCommand}" AutomationProperties.Name="{Binding Name}">
-                    <Grid ColumnDefinitions="22,*,Auto">
-                      <c:Icon Kind="ChevronRight" Size="13" Classes="faint" HorizontalAlignment="Left" RenderTransformOrigin="50%,50%"><c:Icon.RenderTransform><RotateTransform Angle="{Binding Expanded, Converter={x:Static v:Labels.Turned}}" /></c:Icon.RenderTransform></c:Icon>
-                      <TextBlock Grid.Column="1" Text="{Binding Name}" Classes="soft" FontWeight="Medium" />
-                      <TextBlock Grid.Column="2" Text="{Binding Threads.Count}" Classes="faint" FontSize="11" VerticalAlignment="Center" />
-                    </Grid>
-                  </Button>
-                  <StackPanel IsVisible="{Binding Expanded}">
-                    <TextBlock Text="{Binding Empty}" Classes="faint" FontSize="11" TextWrapping="Wrap" Margin="30,2,8,4" IsVisible="{Binding !Threads.Count}" />
-                    <ItemsControl ItemsSource="{Binding Threads}" ItemTemplate="{StaticResource ThreadRow}" />
+                <Border Margin="0,8,0,0" Padding="3" CornerRadius="12" BorderThickness="1" BorderBrush="{DynamicResource LineStrong}">
+                  <StackPanel>
+                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource InboxHeader}" HorizontalContentAlignment="Stretch" />
+                    <ScrollViewer IsVisible="{Binding Expanded}" MaxHeight="{Binding #InboxList.Bounds.Height, Converter={x:Static v:Labels.FootList}}">
+                      <StackPanel>
+                        <TextBlock Text="{Binding Empty}" Classes="faint" FontSize="11" TextWrapping="Wrap" Margin="30,0,8,6" IsVisible="{Binding !Threads.Count}" />
+                        <ItemsControl ItemsSource="{Binding Threads}" ItemTemplate="{StaticResource ThreadRow}" />
+                      </StackPanel>
+                    </ScrollViewer>
                   </StackPanel>
-                </StackPanel>
+                </Border>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
+         </Grid>
         </ScrollViewer>
         <ScrollViewer Grid.Row="2">
          <ScrollViewer.IsVisible><MultiBinding Converter="{x:Static BoolConverters.And}"><Binding Path="!IsSearching" /><Binding Path="!InboxSidebar" /></MultiBinding></ScrollViewer.IsVisible>

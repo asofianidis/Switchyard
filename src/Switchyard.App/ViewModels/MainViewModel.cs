@@ -362,7 +362,8 @@ public sealed partial class MainViewModel : ObservableObject
     public InboxGroup Waiting { get; } = new("Waiting for you", "Nothing waits for you");
     public InboxGroup Working { get; } = new("Working", "No agent is working");
     public InboxGroup Settled { get; } = new("Settled", "Threads you settle, or whose pull request is merged, go here");
-    public IReadOnlyList<InboxGroup> Inbox => [Waiting, Working, Settled];
+    /// <summary>What needs nothing from the user, at the bottom of the sidebar.</summary>
+    public IReadOnlyList<InboxGroup> InboxFoot => [Working, Settled];
 
     public bool InboxSidebar
     {
