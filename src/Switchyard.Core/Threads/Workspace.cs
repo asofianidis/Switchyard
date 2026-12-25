@@ -109,6 +109,19 @@ public sealed class Workspace : IAsyncDisposable
         return _threads[record.Id] = new ThreadController(this, record);
     }
 
+    public IReadOnlyList<SavedPrompt> GetPrompts() { lock (Settings.Gate) return [.. Settings.Prompts.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)]; }
+
+    /// <summary>Puts a prompt in place of another. Without an old one it is added, and without a new one the old one goes.</summary>
+    public void SavePrompt(SavedPrompt? old, SavedPrompt? prompt)
+    {
+        lock (Settings.Gate)
+        {
+            if (old is not null) Settings.Prompts.Remove(old);
+            if (prompt is not null) Settings.Prompts.Add(prompt);
+        }
+        SaveSettings();
+    }
+
     /// <summary>Swaps a project with the one above or below it.</summary>
     public void MoveProject(Project project, int by)
     {

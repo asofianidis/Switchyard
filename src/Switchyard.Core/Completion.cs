@@ -3,7 +3,8 @@ namespace Switchyard.Core;
 /// <summary>What the caret is in: a slash command or an @file, starting at Start, with Query typed so far.</summary>
 public sealed record CompletionToken(int Start, string Query, bool IsCommand);
 
-public sealed record Suggestion(string Text, string? Detail);
+/// <param name="Insert">What goes into the message instead of Text.</param>
+public sealed record Suggestion(string Text, string? Detail, string? Insert = null);
 
 /// <summary>Finds and ranks what to offer while a message is being typed.</summary>
 public static class Completion
@@ -22,9 +23,11 @@ public static class Completion
         return word[0] == '@' ? new(start, word[1..], false) : null;
     }
 
-    public static IReadOnlyList<Suggestion> Commands(IEnumerable<AgentCommand> commands, string query) =>
-        [.. commands.Select(c => (Command: c, Rank: Rank(c.Name, query))).Where(c => c.Rank < 3).OrderBy(c => c.Rank).Take(Limit)
-            .Select(c => new Suggestion("/" + c.Command.Name, c.Command.Description?.ReplaceLineEndings(" ")))];
+    /// <summary>The agent's commands and the user's saved prompts. A command goes first where both fit equally well, so that no prompt can hide it.</summary>
+    public static IReadOnlyList<Suggestion> Commands(IEnumerable<AgentCommand> commands, string query, IEnumerable<SavedPrompt>? prompts = null) =>
+        [.. commands.Select(c => (Suggestion: new Suggestion("/" + c.Name, c.Description?.ReplaceLineEndings(" ")), Rank: Rank(c.Name, query)))
+            .Concat((prompts ?? []).Select(p => (Suggestion: new Suggestion("/" + p.Command, $"Saved prompt: {p.Text.ReplaceLineEndings(" ")}", p.Text), Rank: Rank(p.Command, query))))
+            .Where(c => c.Rank < 3).OrderBy(c => c.Rank).Take(Limit).Select(c => c.Suggestion)];
 
     public static IReadOnlyList<Suggestion> Files(IEnumerable<string> files, string query) =>
         [.. files.Select(f => (File: f, Rank: Math.Min(Rank(f[(f.LastIndexOf('/') + 1)..], query), f.Contains(query, StringComparison.OrdinalIgnoreCase) ? 2.5 : 3)))

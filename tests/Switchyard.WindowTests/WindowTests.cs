@@ -644,6 +644,26 @@ public class WindowTests
     });
 
     [Fact]
+    public Task A_message_is_saved_as_a_prompt_and_used_again() => WindowHost.RunAsync(async w =>
+    {
+        await w.SendAsync("hello");
+        await w.UntilAsync(() => w.Thread is { IsBusy: false, Entries.Count: 2 }, "an answer");
+        w.Window.MouseMove(w.All<TextBlock>().Last(t => t.Text == "hello").TranslatePoint(new Point(2, 2), w.Window)!.Value);
+        await w.PumpAsync();
+        await w.ClickAsync(w.Button("Save prompt"));
+        await w.UntilAsync(() => w.All<TextBox>().Any(t => t.Name == "PromptName"), "the form");
+        w.Named<TextBox>("PromptName").Focus();
+        await w.TypeAsync("Greet");
+        w.Shot("prompt-form");
+        await w.ClickAsync(w.Button("Save"));
+        await w.ClickAsync(w.Button("Done"));
+        await w.ClickAsync(w.Button("Saved prompts"));
+        w.Shot("prompts");
+        await w.PressAsync(PhysicalKey.Enter);
+        Assert.Equal("hello", w.Thread.Draft);
+    });
+
+    [Fact]
     public Task A_scheduled_task_is_added_and_edited() => WindowHost.RunAsync(async w =>
     {
         w.Model.ToggleSettingsCommand.Execute(null);

@@ -272,6 +272,41 @@
         </StackPanel>
         </ScrollViewer>
       </TabItem>
+      <TabItem Header="Prompts">
+        <ScrollViewer>
+        <StackPanel Classes="page" DataContext="{Binding Prompts}" x:DataType="vm:PromptsViewModel" x:Name="PromptArea">
+          <TextBlock Text="Prompts" Classes="heading" />
+          <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="20" Text="Messages that you send often. Find them with the bookmark in the message box, or type a slash and the name." />
+          <ItemsControl ItemsSource="{Binding Prompts}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="core:SavedPrompt">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,4">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Text}" Classes="faint" FontSize="11" MaxLines="1" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Text}" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Button Classes="small" Content="Edit" Command="{Binding #PromptArea.((vm:PromptsViewModel)DataContext).EditCommand}" CommandParameter="{Binding}" />
+                    <Button Classes="small" Content="Remove" Command="{Binding #PromptArea.((vm:PromptsViewModel)DataContext).RemoveCommand}" CommandParameter="{Binding}" />
+                  </StackPanel>
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <Button Content="Add a prompt" Command="{Binding AddCommand}" IsVisible="{Binding !IsEditing}" HorizontalAlignment="Left" />
+          <Border Classes="card" Padding="14" IsVisible="{Binding IsEditing}">
+            <StackPanel Spacing="10">
+              <TextBox x:Name="PromptName" Text="{Binding Name}" PlaceholderText="Name" />
+              <TextBox Text="{Binding Text}" PlaceholderText="What to tell the agent" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="90" MaxHeight="300" />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Classes="primary" Content="Save" Command="{Binding SaveCommand}" />
+                <Button Content="Cancel" Command="{Binding CancelCommand}" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+        </ScrollViewer>
+      </TabItem>
       <TabItem Header="Usage">
         <ScrollViewer>
         <StackPanel Classes="page" DataContext="{Binding Usage}" x:DataType="vm:UsageViewModel">

@@ -183,6 +183,7 @@ public sealed partial class MainViewModel : ObservableObject
         Repository = new RepositoryViewModel(workspace, Report, Ask, TerminalOutput);
         Schedule = new ScheduleViewModel(workspace, Projects, Report, ShowStarted);
         Usage = new UsageViewModel(workspace);
+        Prompts = new PromptsViewModel(workspace, Report);
         Repository.StartOnPullRequest += StartOnPullRequestAsync;
         workspace.SavingChanged += problem => Dispatcher.UIThread.Post(() => Report(problem is null ? "Everything is saved again." : $"Your threads and settings cannot be saved right now. {problem}\nSwitchyard keeps trying. Quitting before it works loses the latest messages."));
         if (workspace.Store.Unreadable is { Count: > 0 } left) Report($"{(left.Count == 1 ? "A file" : $"{left.Count} files")} could not be read and {(left.Count == 1 ? "was" : "were")} left out. Nothing was deleted:\n{string.Join('\n', left.Take(5))}");
@@ -734,13 +735,29 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [ObservableProperty] public partial int SettingsSection { get; set; }
-    public const int ProjectsSection = 2;
+    public const int ProjectsSection = 2, PromptsSection = 4;
+
+    [RelayCommand] void ShowProjectSettings() => OpenSettings(ProjectsSection);
+
+    void OpenSettings(int section)
+    {
+        SettingsSection = section;
+        if (!ShowSettings) ToggleSettings();
+    }
+
+    /// <summary>Opens the form for a saved prompt with a message in it.</summary>
+    public void SaveAsPrompt(string text)
+    {
+        OpenSettings(PromptsSection);
+        Prompts.Start("", text);
+    }
 
     [RelayCommand]
-    void ShowProjectSettings()
+    void ShowPrompts(ThreadViewModel thread)
     {
-        SettingsSection = ProjectsSection;
-        if (!ShowSettings) ToggleSettings();
+        var picker = OpenPicker("Saved prompts", "Goes into the message box, for you to change or send. You can also type a slash and its name there.", "Nothing is saved yet. Add prompts in the settings, or save a message you sent.");
+        picker.Add(Workspace.GetPrompts().Select(p => new PickerItem(p.Name, p.Text.ReplaceLineEndings(" "), null, () => { thread.AddToDraft(p.Text); return Task.CompletedTask; })));
+        picker.Done();
     }
 
     public async Task MoveProjectToAsync(ProjectViewModel project, string path)
@@ -785,7 +802,7 @@ public sealed partial class MainViewModel : ObservableObject
     void ToggleSettings()
     {
         ShowSettings = !ShowSettings;
-        if (ShowSettings) { LoadWorktrees(); Usage.Sync(); foreach (var project in Projects) project.Moved(); _ = LoadEditorsAsync(); }
+        if (ShowSettings) { LoadWorktrees(); Usage.Sync(); Prompts.Sync(); foreach (var project in Projects) project.Moved(); _ = LoadEditorsAsync(); }
         Archived.Clear();
         foreach (var thread in Workspace.Threads.Where(t => t.Record.Archived).OrderByDescending(t => t.Record.UpdatedAt)) Archived.Add(new ThreadViewModel(Workspace, thread));
     }
@@ -947,6 +964,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public ScheduleViewModel Schedule { get; }
     public UsageViewModel Usage { get; }
+    public PromptsViewModel Prompts { get; }
 
     public void WatchSchedule()
     {

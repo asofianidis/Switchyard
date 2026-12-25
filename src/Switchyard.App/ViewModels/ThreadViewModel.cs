@@ -482,7 +482,7 @@ public sealed partial class ThreadViewModel : ObservableObject
         var (provider, project) = (Controller.Record.ProviderId, Controller.Record.ProjectId);
         if (token is { IsCommand: true })
         {
-            found = Completion.Commands(_workspace.GetCommands(provider, project), token.Query);
+            found = Completion.Commands(_workspace.GetCommands(provider, project), token.Query, _workspace.GetPrompts());
             if (loadCommands) _ = LoadCommandsAsync(); // Before the first message, the agent has not said yet what it knows.
         }
         else if (token is not null)
@@ -497,7 +497,7 @@ public sealed partial class ThreadViewModel : ObservableObject
             if (token != _token) return; // Typed on while the files were being listed.
         }
         // Nothing is left to complete.
-        if (found is [var only] && token is not null && only.Text[1..] == token.Query) found = [];
+        if (found is [{ Insert: null } only] && token is not null && only.Text[1..] == token.Query) found = [];
         SuggestionIndex = -1; // The list drops its selection with the old items, so 0 has to be a change.
         Suggestions = found;
         SuggestionIndex = found.Count > 0 ? 0 : -1;
@@ -510,10 +510,11 @@ public sealed partial class ThreadViewModel : ObservableObject
     {
         if (_token is not { } token || token.Start + 1 + token.Query.Length > Draft.Length) return Draft.Length;
         var rest = Draft[(token.Start + 1 + token.Query.Length)..];
-        var text = suggestion.Text + (rest.StartsWith(' ') ? "" : " ");
+        var insert = suggestion.Insert ?? suggestion.Text;
+        var text = insert + (rest.StartsWith(' ') ? "" : " ");
         ClearSuggestions();
         Draft = Draft[..token.Start] + text + rest;
-        return token.Start + suggestion.Text.Length + 1;
+        return token.Start + insert.Length + 1;
     }
 
     /// <summary>What the latest turn changed on disk.</summary>
