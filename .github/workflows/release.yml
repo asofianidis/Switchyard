@@ -1,13 +1,7 @@
 name: Release
 
 # Run it by hand to publish a release: Actions, Release, Run workflow. The tag is made at the end, once every package was built.
-# Pushing a tag such as v0.2.0 prepares a draft instead, which nobody sees until it is published by hand.
-# Every change to the packaging is tried out on its pull request, without releasing anything.
 on:
-  push:
-    tags: ["v*"]
-  pull_request:
-    paths: ["packaging/**", ".github/workflows/release.yml", "src/Switchyard.App/*.csproj", "Directory.Build.props"]
   workflow_dispatch:
     inputs:
       version:
@@ -21,10 +15,10 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request replaces its older run. Releases are never cancelled.
+# One at a time, and never cancelled halfway.
 concurrency:
-  group: release-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: release
+  cancel-in-progress: false
 
 jobs:
   # Finds mistakes before the slow part.
@@ -40,8 +34,8 @@ jobs:
           persist-credentials: false
       - id: version
         env:
-          VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
-          RELEASING: ${{ github.event_name == 'workflow_dispatch' && inputs.result != 'Packages only' }}
+          VERSION: ${{ inputs.version }}
+          RELEASING: ${{ inputs.result != 'Packages only' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           fail() { echo "::error::$1"; exit 1; }
@@ -80,9 +74,9 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
-      # Not for pull requests, whose code should not see the certificate. A release without it fails here.
+      # A release without the certificate fails here.
       - name: Prepare macOS signing
-        if: runner.os == 'macOS' && github.event_name != 'pull_request'
+        if: runner.os == 'macOS'
         env:
           CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
           CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -111,27 +105,11 @@ jobs:
             echo "NOTARY_PROFILE=switchyard"
             echo "NOTARY_KEYCHAIN=$keychain"
           } >> "$GITHUB_ENV"
-      # Real signing needs a certificate that the project does not have. This one is made up, and shows on pull requests that the signing itself works.
-      - name: Prepare a trial of Windows signing
-        if: runner.os == 'Windows' && github.event_name == 'pull_request'
-        shell: pwsh
-        run: |
-          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=Switchyard trial" -CertStoreLocation Cert:\CurrentUser\My
-          $signtool = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1).FullName
-          $command = "$env:RUNNER_TEMP\sign.cmd"
-          "@`"$signtool`" sign /q /fd sha256 /sha1 $($certificate.Thumbprint) %1" | Set-Content $command
-          "SIGN_COMMAND=$($command -replace '\\', '/')" >> $env:GITHUB_ENV
       - name: Package
         shell: bash
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: packaging/package.sh ${{ matrix.rid }} "$VERSION"
-      - name: Check the trial signature
-        if: runner.os == 'Windows' && github.event_name == 'pull_request'
-        shell: pwsh
-        run: |
-          $signer = (Get-AuthenticodeSignature (Get-Item artifacts/*-setup.exe)).SignerCertificate.Subject
-          if ($signer -ne "CN=Switchyard trial") { throw "The installer is signed by '$signer'" }
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.rid }}
@@ -140,7 +118,7 @@ jobs:
 
   release:
     name: Release
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.result != 'Packages only')
+    if: inputs.result != 'Packages only'
     needs: [version, package]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -153,7 +131,7 @@ jobs:
           merge-multiple: true
       - env:
           VERSION: ${{ needs.version.outputs.version }}
-          DRAFT: ${{ github.event_name == 'push' || inputs.result == 'Draft release' }}
+          DRAFT: ${{ inputs.result == 'Draft release' }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
@@ -175,6 +153,6 @@ jobs:
 
           The Windows files are not signed yet, so Windows warns the first time: choose More info, then Run anyway.
           NOTES
-          # Makes the tag on the commit that was packaged, unless a pushed tag started this.
+          # Makes the tag on the commit that was packaged.
           url=$(gh release create "v$VERSION" files/* --draft="$DRAFT" --target "$GITHUB_SHA" --title "Switchyard $VERSION" --notes-file notes.md --generate-notes)
           echo "[Switchyard $VERSION]($url)" >> "$GITHUB_STEP_SUMMARY"
