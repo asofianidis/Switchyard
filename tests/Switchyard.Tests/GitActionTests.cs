@@ -36,6 +36,37 @@ public class GitActionTests
         return other;
     }
 
+    [Fact]
+    public async Task Branches_and_stashes_can_be_deleted()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var (git, path) = (host.Workspace.Git, host.Project.Path);
+        var home = (await git.GetStatusAsync(path)).Branch!;
+        await GitAsync(path, "branch", "same");
+        await git.CreateBranchAsync(path, "ahead");
+        await WriteAsync(path, "b.txt", "b\n");
+        await CommitAsync(git, path, "only here");
+        async Task<Branch> Find(string name) => (await git.GetBranchesAsync(path)).Single(b => b.Name == name);
+        await Assert.ThrowsAsync<GitException>(async () => await git.DeleteBranchAsync(path, await Find("ahead"))); // Checked out.
+        await GitAsync(path, "switch", home);
+        Assert.True(await git.IsHeldElsewhereAsync(path, await Find("same")));
+        Assert.False(await git.IsHeldElsewhereAsync(path, await Find("ahead")));
+        await git.DeleteBranchAsync(path, await Find("same"));
+        await git.DeleteBranchAsync(path, await Find("ahead"));
+        Assert.Equal(home, Assert.Single(await git.GetBranchesAsync(path)).Name);
+
+        foreach (var name in new[] { "first", "second" })
+        {
+            await WriteAsync(path, "a.txt", name);
+            await git.StashAsync(path, name);
+        }
+        var stashes = await git.GetStashesAsync(path);
+        await git.DropStashAsync(path, stashes[1]);
+        Assert.Equal(stashes[0].Id, Assert.Single(await git.GetStashesAsync(path)).Id);
+        await Assert.ThrowsAsync<GitException>(() => git.DropStashAsync(path, stashes[1]));
+    }
+
     [Theory, InlineData(false), InlineData(true)]
     public async Task Diverged_branches_join_or_go_back(bool rebase)
     {

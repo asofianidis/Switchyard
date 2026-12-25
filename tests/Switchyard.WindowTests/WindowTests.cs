@@ -250,6 +250,48 @@ public class WindowTests
     });
 
     [Fact]
+    public Task Lines_of_a_pull_request_can_be_picked_for_a_comment_on_GitHub() => WindowHost.RunAsync(async w =>
+    {
+        await w.SendAsync("hello");
+        await w.UntilAsync(() => w.Thread is { IsBusy: false, Entries.Count: 2 }, "an answer");
+        var target = (await ProcessRunner.RunAsync("git", ["branch", "--show-current"], w.Repo)).Output.Trim();
+        File.WriteAllText(Path.Combine(w.Repo, "code.cs"), "one\ntwo\nthree\n");
+        foreach (string[] args in (string[][])[["switch", "-c", "feature"], ["add", "."], ["commit", "-m", "code"]]) Assert.True((await ProcessRunner.RunAsync("git", args, w.Repo)).Ok);
+        var head = (await ProcessRunner.RunAsync("git", ["rev-parse", "HEAD"], w.Repo)).Output.Trim();
+        var panel = w.Model.Repository;
+        await panel.RefreshAsync(force: true);
+        panel.Source = panel.Sources.Single(s => s.WholeBranch);
+        await w.UntilAsync(() => panel.CommittedFiles.Count == 1, "the files");
+        panel.SelectedCommittedFile = panel.CommittedFiles[0];
+        await w.UntilAsync(() => panel.Diff?.Contains("three") == true, "the diff");
+        var diff = w.Named<DiffView>("Changes");
+        var line = panel.Diff!.Split('\n').ToList().IndexOf("+two");
+        var top = diff.TranslatePoint(new Point(80, line * 18 + 9), w.Window)!.Value;
+        w.Window.MouseDown(top, MouseButton.Left);
+        w.Window.MouseMove(top + new Point(0, 18));
+        w.Window.MouseUp(top + new Point(0, 18), MouseButton.Left);
+        await w.PumpAsync();
+        Assert.Equal((2, 3, false), panel.Selection!.Numbers);
+        Assert.False(panel.CanCommentOnGitHub);
+        var pr = new PullRequest(7, "Add code", "u", "OPEN", false, "feature", target, "sam") { HeadCommit = head, Checks = [new("build", CheckState.Failed, "https://github.com/o/r/actions/runs/1/job/2")] };
+        panel.PullRequest = new PullRequestViewModel(pr with { HeadCommit = "older" });
+        Assert.False(panel.CanCommentOnGitHub); // Those lines may have moved.
+        panel.GitHubProblem = null;
+        panel.PullRequest = new PullRequestViewModel(pr) { CanReview = true };
+        Assert.True(panel.CanCommentOnGitHub);
+        await w.PumpAsync();
+        w.Shot("review-line");
+        panel.Tab = 1;
+        await w.PumpAsync();
+        w.Shot("review");
+        await w.ClickAsync(w.Button("Request changes…"));
+        Assert.Null(w.Model.ConfirmText); // Says what should change first.
+        panel.NewComment = "Too long";
+        await w.ClickAsync(w.Button("Request changes…"));
+        Assert.Contains("Request changes on #7", w.Model.ConfirmText);
+    });
+
+    [Fact]
     public Task Lines_can_be_commented_on_and_committed_alone() => WindowHost.RunAsync(async w =>
     {
         await w.SendAsync("hello");

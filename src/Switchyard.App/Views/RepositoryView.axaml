@@ -70,6 +70,7 @@
                 </TextBox>
                 <WrapPanel ItemSpacing="8" LineSpacing="8">
                   <Button Classes="small" Content="Add to message" Command="{Binding AddCommentCommand}" ToolTip.Tip="Puts these lines and your comment into the message box. Nothing is sent yet" />
+                  <Button Classes="small" Content="Post on GitHub" Command="{Binding CommentOnGitHubCommand}" IsVisible="{Binding CanCommentOnGitHub}" IsEnabled="{Binding !Working}" ToolTip.Tip="Posts your comment on these lines of the pull request" />
                   <Button Classes="small" Content="{Binding PickLabel}" Command="{Binding PickLinesCommand}" IsVisible="{Binding CanPickLines}" ToolTip.Tip="The rest of the file stays as it is, uncommitted" />
                 </WrapPanel>
               </StackPanel>
@@ -91,7 +92,7 @@
                 <Button Content="Pull and merge" Command="{Binding PullMergeCommand}" IsVisible="{Binding Diverged}" ToolTip.Tip="You and the remote both have new commits. This joins them with a merge commit." />
                 <Button Content="Pull and rebase" Command="{Binding PullRebaseCommand}" IsVisible="{Binding Diverged}" ToolTip.Tip="You and the remote both have new commits. This puts yours on top of theirs." />
                 <Button Content="Stash" Command="{Binding StashAllCommand}" IsVisible="{Binding HasChanges}" ToolTip.Tip="Set all changes aside, new files included. The commit message becomes the stash's name." />
-                <Button Content="Restore stash" IsVisible="{Binding Stashes.Count}">
+                <Button Content="Stashes" IsVisible="{Binding Stashes.Count}">
                   <Button.Flyout>
                     <Flyout>
                       <StackPanel Width="300" Spacing="6">
@@ -100,7 +101,10 @@
                           <ItemsControl ItemsSource="{Binding Stashes}">
                             <ItemsControl.ItemTemplate>
                               <DataTemplate x:DataType="git:Stash">
-                                <Button Classes="row" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).RestoreStashCommand}" CommandParameter="{Binding}"><TextBlock Text="{Binding Text}" TextWrapping="Wrap" /></Button>
+                                <Grid ColumnDefinitions="*,Auto">
+                                  <Button Classes="row" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).RestoreStashCommand}" CommandParameter="{Binding}" ToolTip.Tip="Bring these changes back"><TextBlock Text="{Binding Text}" TextWrapping="Wrap" /></Button>
+                                  <Button Grid.Column="1" Classes="quiet small" Content="×" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).DropStashCommand}" CommandParameter="{Binding}" ToolTip.Tip="Delete this stash" AutomationProperties.Name="Delete this stash" />
+                                </Grid>
                               </DataTemplate>
                             </ItemsControl.ItemTemplate>
                           </ItemsControl>
@@ -168,6 +172,7 @@
 
                     <StackPanel Spacing="4">
                       <DockPanel Margin="0,0,0,2">
+                        <Button DockPanel.Dock="Right" Classes="small" Margin="6,0,0,0" Content="Run again" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).RerunChecksCommand}" IsVisible="{Binding CanRerun}" ToolTip.Tip="Run the failed GitHub Actions jobs once more" />
                         <Button DockPanel.Dock="Right" Classes="small" Content="Ask agent to fix" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).FixChecksCommand}" IsVisible="{Binding ChecksFailed}" />
                         <TextBlock Text="{Binding ChecksLabel}" Classes="title" VerticalAlignment="Center" />
                       </DockPanel>
@@ -211,7 +216,12 @@
 
             <StackPanel Spacing="8" IsVisible="{Binding PullRequest, Converter={x:Static ObjectConverters.IsNotNull}}" IsEnabled="{Binding !Working}">
               <TextBox Text="{Binding NewComment}" PlaceholderText="Comment on this pull request" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="200" />
-              <Button Content="Post comment" Command="{Binding CommentCommand}" IsVisible="{Binding NewComment, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              <WrapPanel ItemSpacing="8" LineSpacing="8">
+                <Button Content="Post comment" Command="{Binding CommentCommand}" IsVisible="{Binding NewComment, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <Button Content="Approve…" Command="{Binding ApproveCommand}" IsVisible="{Binding PullRequest.CanReview, FallbackValue=False}" />
+                <Button Content="Request changes…" Command="{Binding RequestChangesCommand}" IsVisible="{Binding PullRequest.CanReview, FallbackValue=False}" />
+              </WrapPanel>
+              <TextBlock Classes="faint" FontSize="12" TextWrapping="Wrap" Text="To comment on a line, choose “All commits on this branch” under Changes and pick lines in the diff." IsVisible="{Binding PullRequest.Pr.IsOpen, FallbackValue=False}" />
             </StackPanel>
 
             <StackPanel Spacing="8" IsVisible="{Binding CanCreatePullRequest}" IsEnabled="{Binding !Working}">

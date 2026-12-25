@@ -151,9 +151,12 @@
                         <ItemsControl ItemsSource="{Binding Branches}">
                           <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                              <Button Classes="row" Command="{Binding #Root.((vm:PaneViewModel)DataContext).Main.Repository.CheckoutCommand}" CommandParameter="{Binding}" Click="CloseFlyout_Click">
-                                <TextBlock Text="{ReflectionBinding Name}" TextTrimming="CharacterEllipsis" />
-                              </Button>
+                              <Grid ColumnDefinitions="*,Auto">
+                                <Button Classes="row" Command="{Binding #Root.((vm:PaneViewModel)DataContext).Main.Repository.CheckoutCommand}" CommandParameter="{Binding}" Click="CloseFlyout_Click">
+                                  <TextBlock Text="{ReflectionBinding Name}" TextTrimming="CharacterEllipsis" />
+                                </Button>
+                                <Button Grid.Column="1" Classes="quiet small" Content="×" Command="{Binding #Root.((vm:PaneViewModel)DataContext).Main.Repository.DeleteBranchCommand}" CommandParameter="{Binding}" Click="CloseFlyout_Click" IsVisible="{ReflectionBinding !IsRemote}" ToolTip.Tip="Delete this branch" AutomationProperties.Name="Delete this branch" />
+                              </Grid>
                             </DataTemplate>
                           </ItemsControl.ItemTemplate>
                         </ItemsControl>
@@ -179,6 +182,7 @@
                     <MenuItem Header="Open in editor" Command="{Binding Main.OpenInEditorCommand}" />
                     <MenuItem Header="Open folder" Command="{Binding Main.OpenFolderCommand}" />
                     <MenuItem Header="New thread beside this one" Command="{Binding Main.SplitCommand}" />
+                    <MenuItem Header="Start from an issue…" Command="{Binding Main.StartFromIssueCommand}" />
                     <MenuItem Header="Instructions and rules…" Command="{Binding Main.ShowInstructionsCommand}" />
                     <MenuItem Header="MCP servers…" Command="{Binding Main.ShowServersCommand}" />
                     <MenuItem Header="Export…" Click="Export_Click" />
