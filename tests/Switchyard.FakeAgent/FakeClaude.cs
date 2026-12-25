@@ -65,6 +65,7 @@ static class FakeClaude
         // As in the real one, this option wins over the mode.
         var started = args.Contains("--dangerously-skip-permissions") ? "bypassPermissions" : args[Array.IndexOf(args, "--permission-mode") + 1];
         var mode = started;
+        if (Array.IndexOf(args, "--mcp-config") is >= 0 and var config && JsonNode.Parse(args[config + 1])!["mcpServers"]!["switchyard"] is { } own) FakeTools.Use(own, own["env"]);
         var old = args[Array.IndexOf(args, "--model") + 1] == "claude-opus-4-6"; // Stands for a model without auto mode.
         while (Console.In.ReadLine() is { } line)
         {
@@ -142,6 +143,14 @@ static class FakeClaude
                         case "which cloud": Say(Environment.GetEnvironmentVariable("CLAUDE_CODE_USE_BEDROCK") is "1" ? "Bedrock" : "the plan"); Result(); break;
                         case "which mode": Say(mode); Result(); break;
                         case "which model": Say(Array.IndexOf(args, "--model") is >= 0 and var at ? args[at + 1] : "from the user's settings"); Result(); break;
+                        case var q when FakeTools.Parse(q) is { } tool:
+                            var call = Guid.NewGuid().ToString();
+                            Use(call, "mcp__switchyard__" + tool.Tool, tool.Input);
+                            var (text, failed) = FakeTools.CallAsync(tool.Tool, tool.Input).GetAwaiter().GetResult();
+                            Out(new JsonObject { ["type"] = "user", ["message"] = new JsonObject { ["content"] = new JsonArray(new JsonObject { ["type"] = "tool_result", ["tool_use_id"] = call, ["content"] = text, ["is_error"] = failed }) } });
+                            Say(text);
+                            Result();
+                            break;
                         case var q when q.StartsWith("Write a git commit message"):
                             if (q.Contains("=== fail.txt")) { Result(failed: true); break; }
                             if (q.Contains("=== effort.txt")) { Say("Effort " + args[Array.IndexOf(args, "--effort") + 1]); Result(); break; }

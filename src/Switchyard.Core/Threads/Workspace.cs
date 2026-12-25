@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Switchyard.Core.Git;
+using Switchyard.Core.Orchestration;
 using Switchyard.Core.Providers;
 
 namespace Switchyard.Core.Threads;
@@ -143,6 +144,65 @@ public sealed class Workspace : IAsyncDisposable
         }
         if (title is not null) record.Title = title;
         return _threads[record.Id] = new ThreadController(this, record);
+    }
+
+    // Agents that call agents.
+    internal Orchestrator? Orchestrator { get; private set; }
+
+    /// <summary>Offers agents the tools to call each other.</summary>
+    /// <param name="command">Runs <see cref="ToolBridge"/> with the arguments that follow these.</param>
+    public void OfferTools(string command, IReadOnlyList<string> arguments) => Orchestrator ??= new Orchestrator(this, command, arguments);
+
+    /// <summary>An agent that was called gets none, so that calls cannot go round in circles.</summary>
+    internal AgentTools? ToolsFor(ThreadRecord thread) => thread.ParentId is null && Settings.AgentsCallAgents ? Orchestrator?.For(thread) : null;
+
+    /// <summary>An agent started a thread. Raised from any thread, before its first message.</summary>
+    public event Action<ThreadController>? ChildCreated;
+
+    public ThreadController? FindThread(string id) => _threads.GetValueOrDefault(id);
+    public IEnumerable<ThreadController> ChildrenOf(string threadId) => Threads.Where(t => t.Record.ParentId == threadId).OrderBy(t => t.Record.CreatedAt);
+
+    /// <summary>The stricter of two modes, as far as the agent has it.</summary>
+    internal PermissionMode Narrow(string providerId, PermissionMode mode, PermissionMode limit) => Fit(providerId, Stricter(mode, limit));
+
+    internal static PermissionMode Stricter(PermissionMode one, PermissionMode other)
+    {
+        static int Freedom(PermissionMode mode) => Array.IndexOf([PermissionMode.Plan, PermissionMode.Ask, PermissionMode.AutoEdit, PermissionMode.Auto, PermissionMode.FullAccess], mode);
+        return Freedom(one) < Freedom(other) ? one : other;
+    }
+
+    /// <summary>A thread for an agent that another thread's agent calls. It works in the same folder and with the same permissions.</summary>
+    /// <param name="start">The commit that a worktree of its own starts from. Null for none.</param>
+    internal ThreadController CreateChild(ThreadController parent, string providerId, string? model, string? effort, string? start, string title)
+    {
+        var from = parent.Record;
+        var record = new ThreadRecord
+        {
+            ProjectId = from.ProjectId, ParentId = from.Id, ProviderId = providerId, Model = model, Effort = effort, Mode = Fit(providerId, parent.ModeNow), Title = title, Folder = from.Folder,
+            UseWorktree = start is not null || from.WorktreePath is not null, WorktreePath = start is null ? from.WorktreePath : null, WorktreeBase = start,
+        };
+        var child = _threads[record.Id] = new ThreadController(this, record);
+        ChildCreated?.Invoke(child);
+        return child;
+    }
+
+    /// <summary>Whether an agent has told its models yet, or at least some are known.</summary>
+    internal bool KnowsModels(string providerId)
+    {
+        lock (Settings.Gate) if (Settings.ModelCache.TryGetValue(providerId, out var cached) && cached.Count > 0) return true;
+        return Catalog.Get(providerId).Info.FallbackModels.Count > 0;
+    }
+
+    /// <summary>Opens a conversation for a moment, without a message, because some agents tell their models only then.</summary>
+    internal async Task LearnModelsAsync(string providerId, string folder, CancellationToken ct)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(40));
+        try
+        {
+            await using var _ = await Catalog.Get(providerId).OpenAsync(new SessionOptions(folder, null, null, PermissionMode.Ask, null) { OneQuestion = true }, e => { if (e is ModelsUpdated m) ReportModels(providerId, m.Models); }, limit.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new AgentException($"{Catalog.Get(providerId).Info.Name} did not tell its models in time."); }
     }
 
     public IReadOnlyList<SavedPrompt> GetPrompts() { lock (Settings.Gate) return [.. Settings.Prompts.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)]; }
@@ -336,9 +396,12 @@ public sealed class Workspace : IAsyncDisposable
         finally { Volatile.Write(ref _settling, 0); }
     }
 
+    /// <summary>Along with the threads that its agent started.</summary>
     public async Task DeleteThreadAsync(ThreadController thread)
     {
         _threads.TryRemove(thread.Record.Id, out _);
+        Orchestrator?.Forget(thread.Record.Id);
+        foreach (var child in ChildrenOf(thread.Record.Id).ToList()) await DeleteThreadAsync(child);
         await thread.DiscardAsync();
     }
 
@@ -347,7 +410,7 @@ public sealed class Workspace : IAsyncDisposable
 
     /// <summary>Only folders that Switchyard made for a thread without a project, and that no other thread or project uses.</summary>
     public bool CanDeleteFolder(ThreadRecord record) => FolderOf(record) is { } path && Path.GetDirectoryName(path) == Loose.Path && Directory.Exists(path)
-        && Threads.All(t => t.Record == record || t.WorkingDirectory != path) && !HasProject(path);
+        && Threads.All(t => t.Record == record || t.Record.ParentId == record.Id || t.WorkingDirectory != path) && !HasProject(path);
 
     /// <summary>The user made it, or a folder in it, a project. Ignores case, because many disks do.</summary>
     bool HasProject(string folder) => _projects.ToList().Exists(p => (p.Path + Path.DirectorySeparatorChar).StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
@@ -400,7 +463,7 @@ public sealed class Workspace : IAsyncDisposable
     }
 
     /// <summary>Only folders that Switchyard made, and that no other thread works in.</summary>
-    public bool CanRemoveWorktree(ThreadRecord record) => record.WorktreePath is { } path && IsOurs(path) && Threads.All(t => t.Record == record || t.Record.WorktreePath != path);
+    public bool CanRemoveWorktree(ThreadRecord record) => record.WorktreePath is { } path && IsOurs(path) && Threads.All(t => t.Record == record || t.Record.ParentId == record.Id || t.Record.WorktreePath != path);
 
     string WorktreeHome => Path.Combine(Store.Home, "worktrees");
     bool IsOurs(string path) => path.StartsWith(WorktreeHome + Path.DirectorySeparatorChar, StringComparison.Ordinal);
@@ -774,6 +837,7 @@ public sealed class Workspace : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _disposed = true;
+        if (Orchestrator is not null) await Orchestrator.DisposeAsync();
         await _reaper.DisposeAsync();
         await Task.WhenAll(Threads.Select(t => t.DisposeAsync().AsTask()));
         if (_usage.Count > 0) SaveUsage();

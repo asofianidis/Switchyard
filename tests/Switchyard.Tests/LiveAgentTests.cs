@@ -71,6 +71,64 @@ public class LiveAgentTests
     }
 
     [Theory]
+    [InlineData("claude", PermissionMode.Ask), InlineData("claude", PermissionMode.FullAccess)]
+    [InlineData("codex", PermissionMode.Ask), InlineData("codex", PermissionMode.Plan), InlineData("codex", PermissionMode.FullAccess)]
+    [InlineData("antigravity", PermissionMode.Ask), InlineData("grok", PermissionMode.Ask)]
+    public async Task An_agent_calls_another(string agent, PermissionMode mode)
+    {
+        var variable = $"SWITCHYARD_LIVE_{agent.ToUpperInvariant()}";
+        var executable = Environment.GetEnvironmentVariable(variable);
+        Assert.SkipWhen(string.IsNullOrEmpty(executable), $"{variable} is not set.");
+        await using var host = new TestHost();
+        var settings = new AppSettings();
+        settings.For(agent).ExecutablePath = executable;
+        await using var workspace = new Workspace(new AppStore(Path.Combine(host.Root, "live")), new ProviderCatalog(settings));
+        workspace.OfferTools(Path.Combine(AppContext.BaseDirectory, "Switchyard" + (OperatingSystem.IsWindows() ? ".exe" : "")), []);
+        await workspace.ProbeAsync(agent);
+        var thread = workspace.CreateThread(workspace.AddProject(host.Project.Path).Id, agent, null, null, mode, false);
+        thread.Send(new Prompt($"Use Switchyard's run_agent tool once to call the agent \"{agent}\" with this task: Reply with the word pineapple, and nothing else. Then tell me in one word what it said. Do not use any other tool.", []));
+        var asked = 0;
+        while (true)
+        {
+            await WaitAsync(() => thread.Status == ThreadStatus.NeedsInput || !thread.IsBusy, 180);
+            if (thread.Snapshot().Requests is not [var request, ..]) break;
+            asked++;
+            TestContext.Current.TestOutputHelper?.WriteLine($"{request.Title} | {request.Detail}");
+            await thread.AnswerAsync(request.Id, new InputAnswer(request.Choices.First(c => c.Kind == ChoiceKind.Allow).Id));
+            await WaitAsync(() => thread.Snapshot().Requests.All(r => r.Id != request.Id), 20);
+        }
+        foreach (var e in thread.Snapshot().Entries) TestContext.Current.TestOutputHelper?.WriteLine($"{e.Kind}: {e.Text} {e.Tool?.Title} {e.Tool?.Detail} {e.Tool?.Status} {e.Tool?.Output}");
+        var child = Assert.Single(workspace.ChildrenOf(thread.Record.Id));
+        Assert.Equal(mode, child.Record.Mode);
+        Assert.Contains("pineapple", TestHost.Said(child), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("pineapple", TestHost.Said(thread), StringComparison.OrdinalIgnoreCase);
+        if (agent != "antigravity") Assert.Equal(mode == PermissionMode.Ask, asked > 0);
+    }
+
+    [Fact]
+    public async Task Claude_calls_two_models_of_Codex_by_name()
+    {
+        var (claude, codex) = (Environment.GetEnvironmentVariable("SWITCHYARD_LIVE_CLAUDE"), Environment.GetEnvironmentVariable("SWITCHYARD_LIVE_CODEX"));
+        Assert.SkipWhen(string.IsNullOrEmpty(claude) || string.IsNullOrEmpty(codex), "SWITCHYARD_LIVE_CLAUDE and SWITCHYARD_LIVE_CODEX are not both set.");
+        await using var host = new TestHost();
+        var settings = new AppSettings();
+        (settings.For("claude").ExecutablePath, settings.For("codex").ExecutablePath) = (claude, codex);
+        await using var workspace = new Workspace(new AppStore(Path.Combine(host.Root, "live")), new ProviderCatalog(settings));
+        workspace.OfferTools(Path.Combine(AppContext.BaseDirectory, "Switchyard" + (OperatingSystem.IsWindows() ? ".exe" : "")), []);
+        await Task.WhenAll(workspace.ProbeAsync("claude"), workspace.ProbeAsync("codex"));
+        var names = workspace.GetModels("codex").Where(m => m is { Older: false, Id: not "default" }).Take(2).ToList();
+        Assert.Equal(2, names.Count);
+        var thread = workspace.CreateThread(workspace.AddProject(host.Project.Path).Id, "claude", "opus", null, PermissionMode.FullAccess, false);
+        // Says nothing about the tools, because a user would not either.
+        thread.Send(new Prompt($"Ask Codex {names[0].Name} what 17 times 3 is, and at the same time ask Codex {names[1].Name} what 19 times 3 is. Tell them to answer with the number only and to run nothing. Then tell me both answers.", []));
+        await WaitAsync(() => thread.Status == ThreadStatus.NeedsInput || !thread.IsBusy, 180);
+        foreach (var e in thread.Snapshot().Entries) TestContext.Current.TestOutputHelper?.WriteLine($"{e.Kind}: {e.Text} {e.Tool?.Title} {e.Tool?.Detail} {e.Tool?.Status} {e.Tool?.Output}");
+        Assert.Equal(names.Select(n => n.Id).Order(), workspace.ChildrenOf(thread.Record.Id).Select(c => c.Record.Model).Order());
+        Assert.Contains("51", TestHost.Said(thread));
+        Assert.Contains("57", TestHost.Said(thread));
+    }
+
+    [Theory]
     [InlineData("codex")]
     [InlineData("antigravity")]
     [InlineData("grok")]

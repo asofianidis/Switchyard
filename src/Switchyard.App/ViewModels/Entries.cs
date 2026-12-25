@@ -76,6 +76,10 @@ public sealed partial class ToolEntry : EntryViewModel
     [ObservableProperty] public partial bool Expanded { get; set; }
     [ObservableProperty] public partial string StatusText { get; set; } = "";
 
+    /// <summary>The thread of the agent that was called, if this is such a call.</summary>
+    public string? ThreadId => Entry.Tool?.ThreadId;
+    [ObservableProperty] public partial bool NeedsUser { get; set; }
+
     [RelayCommand] void Toggle() => Expanded = !Expanded;
 
     public override void Sync()
@@ -89,7 +93,8 @@ public sealed partial class ToolEntry : EntryViewModel
         if (!(tool.Images ?? []).SequenceEqual(Images.Select(i => i.Path))) Images = [.. (tool.Images ?? []).Select(p => new ImageViewModel(p))];
         IsRunning = tool.Status == ToolStatus.Running;
         IsFailed = tool.Status == ToolStatus.Failed;
-        StatusText = tool.Status switch { ToolStatus.Running => "Running", ToolStatus.Failed => "Failed", ToolStatus.Cancelled => "Stopped", _ => "" };
+        NeedsUser = tool.NeedsUser;
+        StatusText = tool.NeedsUser ? "Needs you" : tool.Status switch { ToolStatus.Running => "Running", ToolStatus.Failed => "Failed", ToolStatus.Cancelled => "Stopped", _ => "" };
         Icon = tool.Kind switch
         {
             ToolKind.Execute => IconKind.Terminal, ToolKind.Edit => IconKind.Edit, ToolKind.Read => IconKind.File, ToolKind.Search => IconKind.Search,

@@ -139,6 +139,11 @@
             </Grid>
             <Border Classes="divider" />
             <Grid ColumnDefinitions="*,Auto" Classes="setting">
+              <StackPanel Spacing="2" VerticalAlignment="Center"><TextBlock Text="Let agents call other agents" TextWrapping="Wrap" /><TextBlock Text="Ask one agent to give work to another, such as Claude to Codex. Each works in a thread of its own, with at most the permissions of the one that called it" Classes="faint" TextWrapping="Wrap" /></StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding AgentsCallAgents}" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="Let agents call other agents" />
+            </Grid>
+            <Border Classes="divider" />
+            <Grid ColumnDefinitions="*,Auto" Classes="setting">
               <StackPanel Spacing="2" VerticalAlignment="Center"><TextBlock Text="Editor" TextWrapping="Wrap" /><TextBlock Text="Opens files and folders" Classes="faint" TextWrapping="Wrap" /></StackPanel>
               <ComboBox Grid.Column="1" ItemsSource="{Binding EditorChoices}" SelectedItem="{Binding ChosenEditor}" MinWidth="200" AutomationProperties.Name="Editor">
           <ComboBox.ItemTemplate><DataTemplate x:DataType="vm:EditorChoice"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>

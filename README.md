@@ -44,6 +44,7 @@ dotnet run --project src/Switchyard.App
 
 - **Models and effort.** One searchable list has the models of every agent, with the effort levels that each model offers.
 - **Several accounts of one agent.** Claude or Codex set up more than once, such as for two Amazon Bedrock accounts, each get a tab of their own in the model picker.
+- **Agents that call each other.** Tell one agent to give work to another by name, such as “ask Codex to review this”. It can pick the model, run several at once and send them more. Each works in a thread of its own below the first, where you can follow it and answer what it asks. It gets at most the permissions of the agent that called it, and cannot call others itself. Turn this off in Settings, General.
 - **Permissions.** Choose per thread what an agent may do without asking, and allow single requests once or for longer, as far as the agent offers it. See [permission modes](#permission-modes).
 - **Plans and questions.** Approve a plan or keep planning, and answer the agent's questions and forms from MCP servers. You can add a note when you allow or deny something.
 - **Messages.** Attach images and files, mention files with `@`, and use the agent's own slash commands. Keep messages you send often as saved prompts, and find them with the bookmark in the message box or by typing a slash and the name.
@@ -135,7 +136,7 @@ Ctrl+`` ` `` shows or hides the terminal on every system.
 
 ## Data and network
 
-Switchyard itself only contacts GitHub: once a day, to ask for the latest version, which you can turn off in the settings, to download that version when you ask for it, and through `gh` for pull requests. The agents talk to their own providers.
+Switchyard itself only contacts GitHub: once a day, to ask for the latest version, which you can turn off in the settings, to download that version when you ask for it, and through `gh` for pull requests. The agents talk to their own providers. When one calls another, the task it writes goes to the provider of the other.
 
 Data is kept in the user's application data folder under `Switchyard`; set `SWITCHYARD_HOME` to move it. Conversations are plain JSON files there, one for each thread. Errors are logged on your computer only; you can open the log folder from the settings, under About.
 
@@ -145,7 +146,7 @@ Issues and pull requests are welcome.
 
 ### Layout
 
-- `src/Switchyard.Core`: no UI. `Providers/` has one driver per protocol, all emitting the same `AgentEvent`s. `Threads/ThreadController` owns one thread's transcript, session and queue. `Git/` wraps `git` and `gh`.
+- `src/Switchyard.Core`: no UI. `Providers/` has one driver per protocol, all emitting the same `AgentEvent`s. `Threads/ThreadController` owns one thread's transcript, session and queue. `Orchestration/` is the MCP server through which agents call each other. An agent starts it as `Switchyard --agent-tools`, which only passes messages on to the running app. `Git/` wraps `git` and `gh`.
 - `src/Switchyard.App`: the Avalonia interface.
 - `tests/Switchyard.Tests`: drives real child processes through `Switchyard.FakeAgent`.
 - `tests/Switchyard.WindowTests`: clicks and types in the real window without a display. Name a folder in `SWITCHYARD_SHOTS` to save pictures.

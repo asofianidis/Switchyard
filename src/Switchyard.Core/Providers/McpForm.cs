@@ -12,16 +12,18 @@ static class McpForm
         if (url is not null)
             return Uri.TryCreate(url, UriKind.Absolute, out var page) && page.Scheme is "https" or "http"
                 ? new InputRequest(key, $"{server}: {message ?? "asks you to open a page"}", url, null, [new("accept", "Open the page", ChoiceKind.Allow), new("decline", "Decline", ChoiceKind.Deny)], []) { Url = url } : null;
+        if (schema.Obj("properties") is { Count: 0 }) // Nothing to fill in, so it is a yes or a no.
+            return new InputRequest(key, $"{server}: {message ?? "asks for your approval"}", null, null, [new("accept", "Allow", ChoiceKind.Allow), new("decline", "Deny", ChoiceKind.Deny)], []);
         return Questions(schema) is { } questions ? new InputRequest(key, $"{server}: {message ?? "needs some details"}", null, null, [], questions) : null;
     }
 
     public static Notice Declined(string server, string? message, string? url) => new($"{server} asked for something Switchyard cannot show, so it was declined. {message} {url}".TrimEnd());
 
-    /// <summary>The answer in the protocol's own words. A page has no content.</summary>
+    /// <summary>The answer in the protocol's own words. A page has no content, and an empty form an empty one.</summary>
     public static JsonObject Reply(JsonNode? schema, InputAnswer answer) => answer switch
     {
         { Answers: { } filled } => new JsonObject { ["action"] = "accept", ["content"] = Content(schema, filled) },
-        { ChoiceId: "accept" } => new JsonObject { ["action"] = "accept", ["content"] = null },
+        { ChoiceId: "accept" } => new JsonObject { ["action"] = "accept", ["content"] = schema is null ? null : new JsonObject() },
         _ => new JsonObject { ["action"] = "decline", ["content"] = null },
     };
 
