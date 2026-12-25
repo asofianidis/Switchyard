@@ -163,6 +163,12 @@ public sealed class ThreadController : IAsyncDisposable
         Record.Queue.Clear();
     }
 
+    public void SetPreview(string? address)
+    {
+        lock (_gate) Record.PreviewUrl = address;
+        Touch();
+    }
+
     public void Rename(string title)
     {
         if (string.IsNullOrWhiteSpace(title)) return;

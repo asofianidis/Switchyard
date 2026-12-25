@@ -22,6 +22,7 @@ It needs `git`, [`gh`](https://cli.github.com) for pull requests, and at least o
 - **Review.** See uncommitted work, any commit, or what one turn changed, and take a turn back. Select lines to comment on them for the agent, or to commit only those.
 - **Pull requests.** Open, check, review and merge them, comment on single lines, run failed checks again, or start a thread on a pull request or an issue.
 - **Terminal.** Your own shells in the thread's folder, with Ctrl+`. Programs in them can use the mouse, and input methods work.
+- **Preview.** Your web app next to the conversation. Uses the system's web view: WebView2 on Windows, and WebKitGTK on Linux.
 - **Scheduled tasks.** Start a thread with the same message every day or week, while Switchyard is open. It can stay in the menu bar or system tray.
 - **Agent setup.** See which MCP servers are connected, open the instruction files, and let an agent always do something in a project.
 - **The agents' own features.** Slash commands, plans, questions, forms from MCP servers, attached images and files, and usage limits. Files named in an answer open in your editor.
