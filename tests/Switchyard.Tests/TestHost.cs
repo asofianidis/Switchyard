@@ -73,13 +73,17 @@ sealed class TestHost : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await Workspace.DisposeAsync();
-        // Git marks its object files read-only, and Windows will not delete those.
-        foreach (var file in new DirectoryInfo(Root).EnumerateFiles("*", SearchOption.AllDirectories)) file.IsReadOnly = false;
         for (var tries = 0; ; tries++)
         {
-            // The side panel's own git commands may still be running here, and Windows keeps their folder in use.
-            try { Directory.Delete(Root, true); return; }
-            catch (IOException) when (tries < 50) { await Task.Delay(100); }
+            // The side panel's own git commands may still be running here. Windows keeps their folder in use, and they can add files.
+            try
+            {
+                // Git marks its object files read-only, and Windows will not delete those.
+                foreach (var file in new DirectoryInfo(Root).EnumerateFiles("*", SearchOption.AllDirectories)) file.IsReadOnly = false;
+                Directory.Delete(Root, true);
+                return;
+            }
+            catch (Exception e) when (tries < 50 && e is (IOException or UnauthorizedAccessException)) { await Task.Delay(100); }
         }
     }
 }
