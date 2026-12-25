@@ -27,7 +27,7 @@ public sealed class CodexDriver(AppSettings settings) : CliDriver(settings)
             process.Start();
             await peer.RequestAsync("initialize", new JsonObject
             {
-                ["clientInfo"] = new JsonObject { ["name"] = "switchyard", ["title"] = "Switchyard", ["version"] = "0.1.0" },
+                ["clientInfo"] = new JsonObject { ["name"] = "switchyard", ["title"] = "Switchyard", ["version"] = Updates.Current.ToString() },
             }, TimeSpan.FromSeconds(30), ct);
             await peer.NotifyAsync("initialized", []);
             return peer;

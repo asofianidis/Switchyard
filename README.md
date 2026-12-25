@@ -4,7 +4,7 @@ A desktop app for running coding agents side by side, using the subscriptions yo
 
 ## Install
 
-Downloads are on the [releases page](https://github.com/asofianidis/Switchyard/releases) once a version is published. They are not signed with a paid certificate yet, so macOS and Windows warn the first time: on macOS, allow it under System Settings, Privacy & Security; on Windows, choose More info, then Run anyway.
+Downloads are on the [releases page](https://github.com/asofianidis/Switchyard/releases) once a version is published. The macOS ones are signed and notarised by Apple. The Windows ones are not signed yet, so Windows warns the first time: choose More info, then Run anyway. For Linux there are packages for x64 and arm64.
 
 To run it from source, with the .NET 10 SDK or later:
 
@@ -17,15 +17,18 @@ It needs `git`, [`gh`](https://cli.github.com) for pull requests, and at least o
 ## What it does
 
 - **Threads side by side.** Up to four conversations next to each other, each with its own agent, model and permission mode. Pin, filter and search them in the sidebar, or turn it into an inbox (Settings, General) that groups them into waiting for you, working and settled.
-- **One task, several agents.** Send the same message to several, each in its own worktree, then keep the one you like.
+- **One task, several agents.** Send the same message to several, each in its own worktree. Compare their diffs, checks and cost side by side, then keep the one you like.
 - **Pick up where you left off.** Continue a conversation that began in the agent's own command line, and send a message to an agent while it works.
 - **Review.** See uncommitted work, any commit, or what one turn changed, and take a turn back. Select lines to comment on them for the agent, or to commit only those. The agent can write the commit message, and commit and push in one step.
-- **Pull requests.** Open, check, review and merge them, comment on single lines, run failed checks again, or start a thread on a pull request or an issue.
+- **Pull requests.** Open, check, review and merge them, comment on single lines, answer and resolve review threads, run failed checks again, let the agent resolve merge conflicts, or start a thread on a pull request or an issue.
 - **Terminal.** Your own shells in the thread's folder, with Ctrl+`. Programs in them can use the mouse, and input methods work.
 - **Preview.** Your web app next to the conversation. Uses the system's web view: WebView2 on Windows, and WebKitGTK on Linux.
-- **Scheduled tasks.** Start a thread with the same message every day or week, while Switchyard is open. It can stay in the menu bar or system tray.
+- **Scheduled tasks.** Start a thread with the same message every day or week, with the agent and model you pick, while Switchyard is open. It can stay in the menu bar or system tray.
+- **Saved prompts.** Keep messages you send often, and find them with the bookmark in the message box or by typing a slash and the name.
+- **Usage.** See turns, tokens and estimated cost by agent, project and day, as far as the agents report them.
+- **Notifications.** Hear when a thread is done or needs you while you are elsewhere, and click to open it. On Windows, a click works when Switchyard was installed with the installer.
 - **Agent setup.** See which MCP servers are connected, open the instruction files, and let an agent always do something in a project.
-- **The agents' own features.** Slash commands, plans, questions, forms from MCP servers, attached images and files, and usage limits. Files named in an answer open in your editor.
+- **The agents' own features.** Slash commands, plans, questions, forms from MCP servers, attached images and files, and usage limits. Files named in an answer open in your editor, and images on your computer are shown. Images on the web stay links.
 - **Export.** Save a conversation as Markdown. Command output is left out.
 
 ## Providers
