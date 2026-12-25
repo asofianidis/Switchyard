@@ -507,6 +507,23 @@ public sealed class GitService
     }
 
     /// <summary>
+    /// The folder of the repository that a worktree belongs to, as the worktree's own files say. Null when it is gone.
+    /// </summary>
+    public static string? FindRepository(string worktree)
+    {
+        try
+        {
+            // ".git" is a file that names <repository>/.git/worktrees/<name>, which in turn names the shared folder.
+            if (File.ReadAllText(Path.Combine(worktree, ".git")).Trim() is not ['g', 'i', 't', 'd', 'i', 'r', ':', .. var named]) return null;
+            var own = Path.GetFullPath(named.Trim(), worktree);
+            var shared = Path.GetFullPath(File.ReadAllText(Path.Combine(own, "commondir")).Trim(), own).TrimEnd(Path.DirectorySeparatorChar);
+            if (!Directory.Exists(shared)) return null;
+            return Path.GetFileName(shared) == ".git" ? Path.GetDirectoryName(shared) : shared;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+    }
+
+    /// <summary>
     /// Refuses when that would lose work: git itself checks for uncommitted files, and commits that no
     /// branch or tag holds are checked here. The branch goes too, but only once it is fully merged.
     /// </summary>

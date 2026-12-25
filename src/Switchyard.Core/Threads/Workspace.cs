@@ -4,6 +4,12 @@ using Switchyard.Core.Providers;
 
 namespace Switchyard.Core.Threads;
 
+/// <summary>A folder that no thread works in any more, and the repository it belongs to.</summary>
+public sealed record UnusedWorktree(string ProjectName, string Repository, string Path)
+{
+    public string Name => $"{ProjectName}: {System.IO.Path.GetFileName(Path)}";
+}
+
 /// <summary>The application without its interface: projects, threads, providers, git and GitHub.</summary>
 public sealed class Workspace : IAsyncDisposable
 {
@@ -226,18 +232,28 @@ public sealed class Workspace : IAsyncDisposable
     string WorktreeHome => Path.Combine(Store.Home, "worktrees");
     bool IsOurs(string path) => path.StartsWith(WorktreeHome + Path.DirectorySeparatorChar, StringComparison.Ordinal);
 
-    /// <summary>Worktrees left behind by deleted threads.</summary>
-    public IReadOnlyList<(Project Project, string Path)> GetUnusedWorktrees()
+    /// <summary>Worktrees left behind by deleted threads and removed projects.</summary>
+    public IReadOnlyList<UnusedWorktree> GetUnusedWorktrees()
     {
         if (!Directory.Exists(WorktreeHome)) return [];
         var used = Threads.Select(t => t.Record.WorktreePath).ToHashSet();
-        // Goes by our own folder names, because git may spell the same path differently.
-        return [.. from project in _projects.ToList()
-                   from home in Directory.GetDirectories(WorktreeHome, $"*-{project.Id[..6]}")
-                   from path in Directory.GetDirectories(home)
-                   where !used.Contains(path) && File.Exists(Path.Combine(path, ".git"))
-                   select (project, path)];
+        var found = new List<UnusedWorktree>();
+        foreach (var home in Directory.GetDirectories(WorktreeHome))
+        {
+            // Goes by our own folder names, because git may spell the same path differently.
+            var project = _projects.ToList().Find(p => home.EndsWith($"-{p.Id[..6]}", StringComparison.Ordinal));
+            // When a file could not be read, its project or threads may only seem to be gone.
+            if (project is null && Store.Unreadable.Count > 0) continue;
+            foreach (var path in Directory.GetDirectories(home).Where(p => !used.Contains(p) && File.Exists(Path.Combine(p, ".git"))))
+                if ((project?.Path ?? GitService.FindRepository(path)) is { } repository)
+                    found.Add(new UnusedWorktree(project?.Name ?? Path.GetFileName(repository), repository, path));
+        }
+        return found;
     }
+
+    /// <summary>How many worktrees stay behind when a project is removed.</summary>
+    public int CountWorktrees(Project project) => !Directory.Exists(WorktreeHome) ? 0
+        : Directory.GetDirectories(WorktreeHome, $"*-{project.Id[..6]}").Sum(home => Directory.GetDirectories(home).Count(path => File.Exists(Path.Combine(path, ".git"))));
 
     /// <summary>Checks a pull request out into its own worktree, leaving the open folder alone.</summary>
     public async Task<string> CheckoutPullRequestAsync(Project project, PullRequest pr)
