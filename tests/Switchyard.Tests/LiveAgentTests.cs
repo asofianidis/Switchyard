@@ -1,0 +1,67 @@
+using Switchyard.Core;
+using Switchyard.Core.Providers;
+using Switchyard.Core.Threads;
+using static Switchyard.Tests.TestHost;
+
+namespace Switchyard.Tests;
+
+/// <summary>
+/// The basics against real, signed-in agents other than Claude, with a little of their plans. Each runs only when its variable,
+/// such as SWITCHYARD_LIVE_CODEX, names the executable.
+/// </summary>
+public class LiveAgentTests
+{
+    [Theory]
+    [InlineData("codex")]
+    [InlineData("cursor")]
+    [InlineData("antigravity")]
+    [InlineData("grok")]
+    public async Task Approval_resume_and_stop_work_against_the_real_cli(string agent)
+    {
+        var variable = $"SWITCHYARD_LIVE_{agent.ToUpperInvariant()}";
+        var executable = Environment.GetEnvironmentVariable(variable);
+        Assert.SkipWhen(string.IsNullOrEmpty(executable), $"{variable} is not set.");
+        await using var host = new TestHost();
+        var settings = new AppSettings();
+        settings.For(agent).ExecutablePath = executable;
+        await using var workspace = new Workspace(new AppStore(Path.Combine(host.Root, "live")), new ProviderCatalog(settings));
+        await workspace.ProbeAsync(agent);
+        Assert.True(workspace.GetStatus(agent)!.Installed);
+        Assert.NotEqual(AuthState.SignedOut, workspace.GetStatus(agent)!.Auth);
+
+        var thread = workspace.CreateThread(workspace.AddProject(host.Project.Path).Id, agent, null, null, PermissionMode.Ask, false);
+        string Last() => thread.Snapshot().Entries.LastOrDefault(e => e.Kind is EntryKind.Assistant or EntryKind.Error)?.Text ?? "";
+        async Task<int> RunAsync(string text)
+        {
+            thread.Send(new Prompt(text, []));
+            for (var asked = 0; ; asked++)
+            {
+                await WaitAsync(() => thread.Status == ThreadStatus.NeedsInput || !thread.IsBusy, 180);
+                if (thread.Snapshot().Requests is not [var request, ..]) return asked;
+                await thread.AnswerAsync(request.Id, new InputAnswer("allow"));
+                await WaitAsync(() => thread.Snapshot().Requests.All(r => r.Id != request.Id), 20);
+            }
+        }
+        try
+        {
+            Assert.True(await RunAsync("Create a file named hello.txt that contains exactly: hi. Then reply with the single word done.") > 0, "It did not ask before it wrote a file.");
+            Assert.Equal("hi", (await File.ReadAllTextAsync(Path.Combine(host.Project.Path, "hello.txt"))).Trim());
+            Assert.Contains("done", Last(), StringComparison.OrdinalIgnoreCase);
+
+            await thread.CloseSessionAsync(); // The next message has to pick up the same conversation.
+            await RunAsync("What file name did you create? Reply with only the name, and use no tools.");
+            Assert.Contains("hello.txt", Last());
+            Assert.DoesNotContain(thread.Snapshot().Entries, e => e.Kind == EntryKind.Error);
+
+            thread.Send(new Prompt("Count from 1 to 400 in words, one per line, without tools.", []));
+            await WaitAsync(() => thread.Snapshot().Entries[^1] is { Kind: EntryKind.Assistant, Text.Length: > 20 }, 180);
+            await thread.StopAsync();
+            Assert.Equal(ThreadStatus.Idle, thread.Status);
+        }
+        finally
+        {
+            if (TestContext.Current.TestOutputHelper is { } output)
+                foreach (var e in thread.Snapshot().Entries) output.WriteLine($"{e.Kind}: {e.Text} {e.Tool?.Title} {e.Tool?.Detail} {e.Tool?.Status}");
+        }
+    }
+}
