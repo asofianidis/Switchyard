@@ -11,13 +11,14 @@ public class ModelListTests
     static Workspace Open(TestHost host)
     {
         var settings = new AppSettings();
-        settings.For("cursor").ExecutablePath = settings.For("grok").ExecutablePath = FakeAgent;
-        return new Workspace(new AppStore(Path.Combine(host.Root, "vendors")), new ProviderCatalog(settings));
+        settings.For("grok").ExecutablePath = FakeAgent;
+        return new Workspace(new AppStore(Path.Combine(host.Root, "vendors")), new ProviderCatalog(
+            [.. new ProviderCatalog(settings).Drivers, new AcpDriver(new DriverInfo("options", "Options", "", ""), new AcpLaunch([FakeAgent], ["options"], null, []), settings)]));
     }
 
     static string[] Models(Workspace workspace, string agent) => [.. workspace.GetModels(agent).Select(m => $"{m.Id}|{m.Name}|{string.Join(",", m.Efforts)}|{m.DefaultEffort}")];
 
-    static readonly string[] Cursor = ["default|Auto||", "haiku|Haiku|false,true|true", "opus|Opus|low,high,max|high"];
+    static readonly string[] Options = ["default|default|false,true|true", "haiku|haiku|false,true|true", "opus|opus|false,true|true"]; // It only tells the levels of the model in use.
     static readonly string[] Grok = ["default|Default|low,high|high", "grok-4.6|Grok 4.6|low,high,xhigh|high", "grok-4.5|Grok 4.5|low,high|high"];
 
     [Fact]
@@ -25,16 +26,15 @@ public class ModelListTests
     {
         await using var host = new TestHost();
         await using var workspace = Open(host);
-        await Task.WhenAll(workspace.ProbeAsync("cursor"), workspace.ProbeAsync("grok"));
-        Assert.Equal(Cursor, Models(workspace, "cursor"));
+        await workspace.ProbeAsync("grok");
         Assert.Equal(Grok, Models(workspace, "grok"));
     }
 
     [Theory]
-    [InlineData("cursor", "opus", "max", "model=opus,effort=max")]
-    [InlineData("cursor", null, null, "model=default")] // Cursor would go on with the last model.
-    [InlineData("cursor", "haiku", null, "")]
-    [InlineData("cursor", "haiku", "false", "thinking=false")]
+    [InlineData("options", "opus", "max", "model=opus,effort=max")]
+    [InlineData("options", null, null, "model=default")] // It would go on with the last model.
+    [InlineData("options", "haiku", null, "")]
+    [InlineData("options", "haiku", "false", "thinking=false")]
     [InlineData("grok", "grok-4.6", "xhigh", "grok-4.6,grok-4.6/xhigh")]
     [InlineData("grok", null, "low", "grok-4.5/low")]
     [InlineData("grok", "grok-4.5", "xhigh", "")] // Not a level of this model.
@@ -47,14 +47,14 @@ public class ModelListTests
         await WaitAsync(() => !thread.IsBusy);
         Assert.Equal(expected, Said(thread));
         Assert.DoesNotContain(thread.Snapshot().Entries, e => e.Kind == EntryKind.Error);
-        Assert.Equal(agent == "cursor" ? Cursor : Grok, Models(workspace, agent)); // The conversation does not replace them with less.
+        Assert.Equal(agent == "options" ? Options : Grok, Models(workspace, agent)); // The conversation does not replace them with less.
     }
 
     [Fact]
     public async Task A_missing_list_is_no_problem_but_a_missing_sign_in_shows()
     {
         async Task<ProviderStatus> ProbeAsync(string argument) => await new AcpDriver(new DriverInfo("x", "X", "", ""),
-            new AcpLaunch([FakeAgent], [argument], null, []) { ListsModels = true, ModelMethod = "cursor/list_available_models" }, new AppSettings()).ProbeAsync();
+            new AcpLaunch([FakeAgent], [argument], null, []) { ListsModels = true }, new AppSettings()).ProbeAsync();
         var older = await ProbeAsync("acp");
         Assert.Equal((true, AuthState.Unknown, null, null), (older.Installed, older.Auth, older.Problem, older.Models));
         Assert.Equal(AuthState.SignedOut, (await ProbeAsync("signed-out")).Auth);

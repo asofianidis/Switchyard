@@ -8,17 +8,6 @@ public sealed class ProviderCatalog
         [
             new ClaudeDriver(settings),
             new CodexDriver(settings),
-            // Full command names come first: the Grok CLI also installs a command called "agent".
-            new AcpDriver(new DriverInfo("cursor", "Cursor", "Cursor Pro, Ultra or Teams", "#8B8B95")
-            {
-                LoginCommand = "cursor-agent login",
-                InstallHint = "Install the Cursor CLI from https://cursor.com/install",
-                DocsUrl = "https://cursor.com/docs/cli/acp",
-            }, new AcpLaunch(["cursor-agent"], ["acp"], "cursor_login", ["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"])
-            {
-                // The flag makes sessions take the models by the names that this list has, with the effort apart.
-                ListsModels = true, ModelMethod = "cursor/list_available_models", ClientFlags = ["parameterizedModelPicker"],
-            }, settings),
             new AcpDriver(new DriverInfo("antigravity", "Antigravity", "Google AI Pro or Ultra", "#4285F4")
             {
                 LoginCommand = "agy",

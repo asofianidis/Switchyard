@@ -12,7 +12,7 @@ public static class AgentFiles
         var codex = Environment.GetEnvironmentVariable("CODEX_HOME") is { Length: > 0 } x ? x : Path.Combine(home, ".codex");
         List<AgentFile> files =
         [
-            new("AGENTS.md", "This project, for Codex, Cursor and most other agents", Path.Combine(project, "AGENTS.md")),
+            new("AGENTS.md", "This project, for Codex and most other agents", Path.Combine(project, "AGENTS.md")),
             new("CLAUDE.md", "This project, for Claude", Path.Combine(project, "CLAUDE.md")),
             new("CLAUDE.local.md", "This project, for Claude, and only for you. Keep it out of git", Path.Combine(project, "CLAUDE.local.md")),
             new("~/.claude/CLAUDE.md", "All your projects, for Claude", Path.Combine(claude, "CLAUDE.md")),

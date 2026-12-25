@@ -13,7 +13,6 @@ public class LiveAgentTests
 {
     [Theory]
     [InlineData("codex")]
-    [InlineData("cursor")]
     [InlineData("antigravity")]
     [InlineData("grok")]
     public async Task Approval_resume_and_stop_work_against_the_real_cli(string agent)

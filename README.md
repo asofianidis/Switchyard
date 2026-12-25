@@ -41,9 +41,8 @@ Switchyard starts each vendor's own command-line tool and talks to it over stdio
 | --- | --- | --- | --- |
 | Claude | `claude` | streaming JSON | the real CLI (2.1.355) |
 | Codex | `codex app-server` | app-server JSON-RPC | a fake agent |
-| Cursor | `cursor-agent acp` | ACP | protocol only, through a fake agent |
 | Antigravity | `agy acp` | ACP | protocol only, through a fake agent |
-| Grok Build | `grok agent stdio` | ACP | protocol only, through a fake agent |
+| Grok Build | `grok agent stdio` | ACP | the real CLI, by hand |
 | Any other | your command | ACP | protocol only, through a fake agent |
 
 ## Layout
@@ -69,7 +68,7 @@ dotnet run --project tests/Switchyard.Tests
 dotnet run --project tests/Switchyard.WindowTests
 ```
 
-Set `SWITCHYARD_LIVE_CLAUDE` to a signed-in `claude` executable to include the live tests, which use a little of your plan. `SWITCHYARD_LIVE_CODEX`, `SWITCHYARD_LIVE_CURSOR`, `SWITCHYARD_LIVE_ANTIGRAVITY` and `SWITCHYARD_LIVE_GROK` do the same for the other agents. Nobody has reported a run of those yet.
+Set `SWITCHYARD_LIVE_CLAUDE` to a signed-in `claude` executable to include the live tests, which use a little of your plan. `SWITCHYARD_LIVE_CODEX`, `SWITCHYARD_LIVE_ANTIGRAVITY` and `SWITCHYARD_LIVE_GROK` do the same for the other agents. Nobody has reported a run of those yet.
 
 ## Releases
 
