@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Controls.Primitives;
@@ -12,6 +13,7 @@ using Markdig.Extensions.Tables;
 using Markdig.Extensions.TaskLists;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
+using Switchyard.App.ViewModels;
 using Switchyard.Core;
 using Inline = Avalonia.Controls.Documents.Inline;
 using MdInline = Markdig.Syntax.Inlines.Inline;
@@ -75,7 +77,7 @@ public sealed class MarkdownView : StackPanel
                 heading.LineHeight = double.NaN;
                 heading.Margin = new Thickness(0, 6, 0, 0);
                 return heading;
-            case ParagraphBlock p: return Paragraph(p.Inline);
+            case ParagraphBlock p: return WithImages(p.Inline);
             case CodeBlock c: return Code(c.Lines.ToString(), (c as FencedCodeBlock)?.Info);
             case ListBlock list: return List(list);
             case QuoteBlock quote:
@@ -99,6 +101,40 @@ public sealed class MarkdownView : StackPanel
         var panel = new StackPanel { Spacing = spacing };
         foreach (var block in blocks) panel.Children.Add(Build(block));
         return panel;
+    }
+
+    /// <summary>
+    /// Shows the images below the text that mentions them. Only files on this computer: loading one from the web would tell
+    /// its server that the answer was read, and an agent can put anything into an address.
+    /// </summary>
+    Control WithImages(ContainerInline? inline)
+    {
+        var text = Paragraph(inline);
+        if (inline is null || Folder is not { } folder) return text;
+        var files = inline.Descendants<LinkInline>().Where(l => l is { IsImage: true, Url: not null }).Select(l => FileLink.FindTarget(l.Url!, folder)?.Path)
+            .OfType<string>().Where(Switchyard.Core.Providers.Prompt.IsImage).Distinct().ToList();
+        if (files.Count == 0) return text;
+        var panel = new StackPanel { Spacing = 8, Children = { text } };
+        foreach (var file in files) panel.Children.Add(Picture(file));
+        return panel;
+    }
+
+    /// <summary>Takes no room until the image is read, or when it cannot be. The link in the text is there either way.</summary>
+    static Control Picture(string path)
+    {
+        var image = new Image { MaxHeight = 360, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly };
+        var button = new Button { Content = image, Classes = { "quiet" }, Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Left, IsVisible = false };
+        ToolTip.SetTip(button, $"Open {path}");
+        AutomationProperties.SetName(button, Path.GetFileName(path));
+        button.Click += (_, _) => Platform.OpenImage(path);
+        _ = LoadAsync();
+        return button;
+
+        async Task LoadAsync()
+        {
+            image.Source = await Task.Run(() => ImageViewModel.Read(path, 1080));
+            button.IsVisible = image.Source is not null;
+        }
     }
 
     SelectableTextBlock Paragraph(ContainerInline? inline)
