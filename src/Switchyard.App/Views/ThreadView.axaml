@@ -11,6 +11,21 @@
     <Style Selector="Border.composer"><Setter Property="CornerRadius" Value="16" /><Setter Property="BorderBrush" Value="{DynamicResource LineStrong}" /><Setter Property="BoxShadow" Value="0 4 18 0 #14000000" /></Style>
     <Style Selector="Border.composer:focus-within"><Setter Property="BorderBrush" Value="{DynamicResource InkFaint}" /></Style>
   </UserControl.Styles>
+  <UserControl.Resources>
+    <DataTemplate x:Key="ModelRow" x:DataType="vm:AgentOption">
+      <Button Classes="option" Classes.highlighted="{Binding IsHighlighted}" Focusable="False" AutomationProperties.Name="{Binding Name}" ToolTip.Tip="{Binding Detail}"
+              Command="{Binding #Root.((vm:PaneViewModel)DataContext).ModelPicker.PickCommand}" CommandParameter="{Binding}">
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Spacing="1" VerticalAlignment="Center">
+            <TextBlock Text="{Binding Model.Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{Binding Detail}" Classes="faint" TextTrimming="CharacterEllipsis" MaxLines="1" IsVisible="{Binding Detail, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          </StackPanel>
+          <Panel Grid.Column="1" Margin="12,0,0,0" IsVisible="{Binding !#Root.((vm:PaneViewModel)DataContext).ModelPicker.IsComparing}"><c:Icon Kind="Check" Classes="accent" IsVisible="{Binding IsCurrent}" /></Panel>
+          <CheckBox Grid.Column="1" Margin="12,0,0,0" MinWidth="0" MinHeight="0" IsChecked="{Binding Chosen, Mode=OneWay}" IsHitTestVisible="False" Focusable="False" IsVisible="{Binding #Root.((vm:PaneViewModel)DataContext).ModelPicker.IsComparing}" />
+        </Grid>
+      </Button>
+    </DataTemplate>
+  </UserControl.Resources>
   <UserControl.DataTemplates>
     <DataTemplate DataType="vm:UserEntry">
      <StackPanel Classes="message" Background="Transparent" Margin="60,14,0,0">
@@ -385,23 +400,14 @@
                                         <Border Width="9" Height="9" CornerRadius="3" Background="{Binding Provider.Color}" VerticalAlignment="Center" />
                                         <TextBlock Text="{Binding Provider.Name}" Classes="faint" FontWeight="Medium" />
                                       </StackPanel>
-                                      <ItemsControl ItemsSource="{Binding Options}">
-                                        <ItemsControl.ItemTemplate>
-                                          <DataTemplate x:DataType="vm:AgentOption">
-                                            <Button Classes="option" Classes.highlighted="{Binding IsHighlighted}" Focusable="False" AutomationProperties.Name="{Binding Name}" ToolTip.Tip="{Binding Detail}"
-                                                    Command="{Binding #Root.((vm:PaneViewModel)DataContext).ModelPicker.PickCommand}" CommandParameter="{Binding}">
-                                              <Grid ColumnDefinitions="*,Auto">
-                                                <StackPanel Spacing="1" VerticalAlignment="Center">
-                                                  <TextBlock Text="{Binding Model.Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
-                                                  <TextBlock Text="{Binding Detail}" Classes="faint" TextTrimming="CharacterEllipsis" MaxLines="1" IsVisible="{Binding Detail, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                                                </StackPanel>
-                                                <Panel Grid.Column="1" Margin="12,0,0,0" IsVisible="{Binding !#Root.((vm:PaneViewModel)DataContext).ModelPicker.IsComparing}"><c:Icon Kind="Check" Classes="accent" IsVisible="{Binding IsCurrent}" /></Panel>
-                                                <CheckBox Grid.Column="1" Margin="12,0,0,0" MinWidth="0" MinHeight="0" IsChecked="{Binding Chosen, Mode=OneWay}" IsHitTestVisible="False" Focusable="False" IsVisible="{Binding #Root.((vm:PaneViewModel)DataContext).ModelPicker.IsComparing}" />
-                                              </Grid>
-                                            </Button>
-                                          </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                      </ItemsControl>
+                                      <ItemsControl ItemsSource="{Binding Options}" ItemTemplate="{StaticResource ModelRow}" />
+                                      <Button Classes="option" Focusable="False" IsVisible="{Binding HasOlder}" AutomationProperties.Name="Older models" Command="{Binding #Root.((vm:PaneViewModel)DataContext).ModelPicker.ToggleOlderCommand}" CommandParameter="{Binding}">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                          <TextBlock Text="Older models" Classes="soft" />
+                                          <c:Icon Grid.Column="1" Kind="ChevronRight" Size="14" Classes="faint"><c:Icon.RenderTransform><RotateTransform Angle="{Binding ShowsOlder, Converter={x:Static v:Labels.Turned}}" /></c:Icon.RenderTransform></c:Icon>
+                                        </Grid>
+                                      </Button>
+                                      <ItemsControl ItemsSource="{Binding Older}" ItemTemplate="{StaticResource ModelRow}" />
                                     </StackPanel>
                                   </DataTemplate>
                                 </ItemsControl.ItemTemplate>

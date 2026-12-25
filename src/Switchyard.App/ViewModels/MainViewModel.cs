@@ -106,7 +106,7 @@ public sealed partial class AgentOption(ProviderChoice provider, ModelOption mod
     public ProviderChoice Provider { get; } = provider;
     public ModelOption Model { get; } = model;
     public string Name => Model.Id == "default" ? Provider.Name : $"{Provider.Name}, {Model.Name}";
-    public string? Detail => string.IsNullOrWhiteSpace(Model.Description) ? null : Model.Description;
+    public string? Detail => Model.Older ? Model.Id : string.IsNullOrWhiteSpace(Model.Description) ? null : Model.Description;
     public (string, string) Key => (Provider.Id, Model.Id);
 
     /// <summary>Picked for a task that goes to several.</summary>

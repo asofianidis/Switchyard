@@ -209,11 +209,11 @@ public sealed partial class ThreadViewModel : ObservableObject
     static readonly BaseChoice CurrentCommit = new("From current commit", null);
 
     // What the buttons under the message box say.
-    public string ModelLabel => Model is null or { Id: "default" } ? Provider?.Name ?? "Choose a model" : Model.Name;
+    public string ModelLabel => Model is null or { Id: "default" } ? Model?.Version ?? Provider?.Name ?? "Choose a model" : Model.Name;
 
     /// <summary>Null while the agent decides how hard to think.</summary>
     public string? EffortLabel => Effort is null || Effort == Efforts.FirstOrDefault() ? null : EffortName(Effort);
-    public string ModelTip => string.Join(", ", new[] { Provider?.Name, Model?.Name, EffortLabel is { } e ? $"{e.ToLowerInvariant()} effort" : null }.OfType<string>());
+    public string ModelTip => string.Join(", ", new[] { Provider?.Name, Model is { Id: "default", Version: { } version } ? $"Default ({version})" : Model?.Name, EffortLabel is { } e ? $"{e.ToLowerInvariant()} effort" : null }.OfType<string>());
     public bool IsFullAccess => Mode?.Mode == PermissionMode.FullAccess;
     public string PlaceLabel => !UseWorktree ? "Project folder" : Base?.Reference is null ? "New worktree" : $"New worktree {char.ToLowerInvariant(Base.Name[0])}{Base.Name[1..]}";
 

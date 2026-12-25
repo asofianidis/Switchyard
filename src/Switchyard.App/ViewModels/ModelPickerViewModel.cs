@@ -4,8 +4,8 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Switchyard.App.ViewModels;
 
-/// <summary>An agent with the models that it offers.</summary>
-public sealed record ModelGroup(ProviderChoice Provider, IReadOnlyList<AgentOption> Options);
+/// <summary>An agent with the models that it offers. The older ones are folded away until asked for.</summary>
+public sealed record ModelGroup(ProviderChoice Provider, IReadOnlyList<AgentOption> Options, IReadOnlyList<AgentOption> Older, bool HasOlder, bool ShowsOlder);
 
 /// <summary>
 /// The one place to choose who does the work: every agent with its models, how hard it thinks,
@@ -16,6 +16,7 @@ public sealed partial class ModelPickerViewModel(PaneViewModel pane) : Observabl
     public PaneViewModel Pane { get; } = pane;
     ThreadViewModel? _thread;
     List<AgentOption> _shown = [];
+    readonly HashSet<string> _unfolded = [];
 
     [ObservableProperty] public partial string Filter { get; set; } = "";
     [ObservableProperty] public partial IReadOnlyList<ModelGroup> Groups { get; set; } = [];
@@ -31,7 +32,10 @@ public sealed partial class ModelPickerViewModel(PaneViewModel pane) : Observabl
         _thread = thread;
         thread.PropertyChanged += OnThreadChanged;
         IsComparing = false;
+        _unfolded.Clear();
         Load();
+        // What is in use is never hidden.
+        if (Pane.Main.AgentOptions.FirstOrDefault(o => o.IsCurrent) is { Model.Older: true } current) _unfolded.Add(current.Provider.Id);
         Filter = "";
         Show();
     }
@@ -68,10 +72,17 @@ public sealed partial class ModelPickerViewModel(PaneViewModel pane) : Observabl
     void Show()
     {
         var words = Filter.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        _shown = [.. Pane.Main.AgentOptions.Where(o => words.All(w => $"{o.Provider.Name} {o.Model.Name} {o.Model.Id}".Contains(w, StringComparison.OrdinalIgnoreCase)))];
-        Groups = [.. _shown.GroupBy(o => o.Provider).Select(g => new ModelGroup(g.Key, [.. g]))];
+        var searching = words.Length > 0;
+        var found = Pane.Main.AgentOptions.Where(o => words.All(w => $"{o.Provider.Name} {o.Model.Name} {o.Model.Id}".Contains(w, StringComparison.OrdinalIgnoreCase)));
+        Groups = [.. found.GroupBy(o => o.Provider).Select(g =>
+        {
+            var older = g.Where(o => o.Model.Older).ToList();
+            var open = searching || _unfolded.Contains(g.Key.Id);
+            return new ModelGroup(g.Key, [.. g.Where(o => !o.Model.Older)], open ? older : [], !searching && older.Count > 0, open);
+        })];
+        _shown = [.. Groups.SelectMany(g => g.Options.Concat(g.Older))];
         NothingFound = _shown.Count == 0;
-        Highlighted = words.Length == 0 ? _shown.FirstOrDefault(o => o.IsCurrent) ?? _shown.FirstOrDefault() : _shown.FirstOrDefault();
+        Highlighted = !searching ? _shown.FirstOrDefault(o => o.IsCurrent) ?? _shown.FirstOrDefault() : _shown.FirstOrDefault();
         CountChosen();
     }
 
@@ -94,6 +105,13 @@ public sealed partial class ModelPickerViewModel(PaneViewModel pane) : Observabl
         Highlighted = option;
         if (IsComparing) { option.Chosen = !option.Chosen; CountChosen(); }
         else _thread?.Choose(option.Provider.Id, option.Model.Id);
+    }
+
+    [RelayCommand]
+    void ToggleOlder(ModelGroup group)
+    {
+        if (!_unfolded.Remove(group.Provider.Id)) _unfolded.Add(group.Provider.Id);
+        Show();
     }
 
     [RelayCommand] void ToggleComparing() => IsComparing = !IsComparing;

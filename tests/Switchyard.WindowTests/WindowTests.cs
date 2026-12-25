@@ -180,13 +180,13 @@ public class WindowTests
             await w.PressAsync(PhysicalKey.L, command: true);
             await w.UntilAsync(() => w.Focused == "ModelFilter", "the list of models");
             Assert.True(w.All<Button>().Count(b => b.DataContext is AgentOption) > 2);
-            await w.TypeAsync("opus");
+            await w.TypeAsync("opus 5.6");
             var option = Assert.Single(w.All<Button>(), b => b.DataContext is AgentOption);
             await w.ClickAsync(option);
             Assert.Equal("opus", w.Thread.Controller.Record.Model);
             await w.ClickAsync(w.Button("High")); // Still open, because effort belongs to the same choice.
             Assert.Equal("high", w.Thread.Controller.Record.Effort);
-            Assert.Equal(("Opus", "High"), (w.Thread.ModelLabel, w.Thread.EffortLabel));
+            Assert.Equal(("Opus 5.6", "High"), (w.Thread.ModelLabel, w.Thread.EffortLabel));
             w.Model.ActivePane.ModelPicker.Filter = "";
             await w.PumpAsync();
             w.Shot("models");
@@ -210,6 +210,29 @@ public class WindowTests
             Assert.True(w.Thread.Controller.Record.UseWorktree);
         }
         finally { w.Model.Theme = AppTheme.System; }
+    });
+
+    [Fact]
+    public Task Older_models_are_folded_away_but_found() => WindowHost.RunAsync(async w =>
+    {
+        await w.UntilAsync(() => w.Thread.ModelLabel == "Opus 5.6", "the version behind the default");
+        IEnumerable<string> Shown() => w.All<Button>().Select(b => b.DataContext).OfType<AgentOption>().Select(o => o.Model.Id);
+        await w.ClickAsync(w.Button("Model"));
+        Assert.DoesNotContain("claude-opus-4-6", Shown());
+        await w.ClickAsync(w.Button("Older models"));
+        Assert.Contains("claude-opus-4-6", Shown());
+        w.Shot("older");
+        await w.ClickAsync(w.Button("Older models"));
+        Assert.DoesNotContain("claude-opus-4-6", Shown());
+
+        w.Named<TextBox>("ModelFilter").Focus();
+        await w.TypeAsync("opus 4.6");
+        await w.PressAsync(PhysicalKey.Enter);
+        Assert.Equal(("claude-opus-4-6", "Opus 4.6"), (w.Thread.Controller.Record.Model, w.Thread.ModelLabel));
+
+        // What is in use shows without unfolding anything.
+        await w.ClickAsync(w.Button("Model"));
+        Assert.Contains("claude-opus-4-6", Shown());
     });
 
     [Fact]
