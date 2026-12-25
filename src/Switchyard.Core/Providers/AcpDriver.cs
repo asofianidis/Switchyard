@@ -4,11 +4,21 @@ using System.Text.RegularExpressions;
 
 namespace Switchyard.Core.Providers;
 
-public sealed record AcpLaunch(IReadOnlyList<string> Commands, IReadOnlyList<string> Arguments, string? AuthMethod, IReadOnlyList<string> ApiKeyVariables);
+public sealed record AcpLaunch(IReadOnlyList<string> Commands, IReadOnlyList<string> Arguments, string? AuthMethod, IReadOnlyList<string> ApiKeyVariables)
+{
+    /// <summary>The agent can tell its models before a conversation starts: when it says hello, or through <see cref="ModelMethod"/>.</summary>
+    public bool ListsModels { get; init; }
+
+    /// <summary>The vendor's own request for the models, each with its own options.</summary>
+    public string? ModelMethod { get; init; }
+
+    /// <summary>Extensions of the protocol that the agent only uses with clients that name them.</summary>
+    public IReadOnlyList<string> ClientFlags { get; init; } = [];
+}
 
 /// <summary>
 /// Drives any agent that speaks the Agent Client Protocol. It follows the specification and holds
-/// no per-vendor branches: vendors differ only in their launch line and sign-in method.
+/// no per-vendor branches: how vendors differ is all in <see cref="AcpLaunch"/>.
 /// </summary>
 public sealed class AcpDriver(DriverInfo info, AcpLaunch launch, AppSettings settings) : CliDriver(settings)
 {
@@ -20,7 +30,7 @@ public sealed class AcpDriver(DriverInfo info, AcpLaunch launch, AppSettings set
     {
         var env = await EnvironmentAsync();
         var process = AgentProcess.Create(Require(env), launch.Arguments, options.WorkingDirectory, env);
-        var session = new AcpSession(process, options, info, launch.AuthMethod, emit);
+        var session = new AcpSession(process, options, info, launch, emit);
         try
         {
             await session.StartAsync(ct);
@@ -36,8 +46,27 @@ public sealed class AcpDriver(DriverInfo info, AcpLaunch launch, AppSettings set
     async Task<T> AskAsync<T>(string folder, Action<AgentEvent> emit, Func<AcpSession, Task<T>> question)
     {
         var env = await EnvironmentAsync();
-        await using var session = new AcpSession(AgentProcess.Create(Require(env), launch.Arguments, folder, env), new SessionOptions(folder, null, null, PermissionMode.Ask, null), info, launch.AuthMethod, emit);
+        await using var session = new AcpSession(AgentProcess.Create(Require(env), launch.Arguments, folder, env), new SessionOptions(folder, null, null, PermissionMode.Ask, null), info, launch, emit);
         return await question(session);
+    }
+
+    protected override async Task<ProviderStatus> InspectAsync(ProviderStatus status, Dictionary<string, string> env, CancellationToken ct)
+    {
+        if (!launch.ListsModels) return status;
+        var folder = Path.GetTempPath();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(20));
+        try
+        {
+            await using var session = new AcpSession(AgentProcess.Create(status.ExecutablePath!, launch.Arguments, folder, env), new SessionOptions(folder, null, null, PermissionMode.Ask, null), info, launch, _ => { });
+            return status with { Models = await session.ListModelsAsync(limit.Token) };
+        }
+        catch (RpcException e) when (e.Code == AcpSession.AuthRequired) { return status with { Auth = AuthState.SignedOut }; }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            Log.Write($"{info.Name} did not list its models: {e.Message}"); // A conversation can still tell them.
+            return status;
+        }
     }
 
     public override Task<IReadOnlyList<PastSession>> ListSessionsAsync(string folder, CancellationToken ct = default) => AskAsync(folder, _ => { }, s => s.ListAsync(ct));
@@ -48,13 +77,13 @@ public sealed class AcpDriver(DriverInfo info, AcpLaunch launch, AppSettings set
 
 sealed partial class AcpSession : IAgentSession
 {
-    const int AuthRequired = -32000;
+    internal const int AuthRequired = -32000;
 
     readonly AgentProcess _process;
     readonly JsonRpcPeer _peer;
     readonly SessionOptions _options;
     readonly DriverInfo _info;
-    readonly string? _authMethod;
+    readonly AcpLaunch _launch;
     readonly Action<AgentEvent> _emit;
     readonly ConcurrentDictionary<string, JsonNode> _permissions = new();
     volatile PermissionMode _mode;
@@ -72,14 +101,14 @@ sealed partial class AcpSession : IAgentSession
     int _segment;
     char _lastChunk;
 
-    public AcpSession(AgentProcess process, SessionOptions options, DriverInfo info, string? authMethod, Action<AgentEvent> emit)
+    public AcpSession(AgentProcess process, SessionOptions options, DriverInfo info, AcpLaunch launch, Action<AgentEvent> emit)
     {
         _process = process;
         _peer = new JsonRpcPeer(process, versioned: true);
         _options = options;
         _mode = options.Mode;
         _info = info;
-        _authMethod = authMethod;
+        _launch = launch;
         _emit = emit;
         _peer.OnNotification = (method, p) => { if (method == "session/update") OnUpdate(p.Obj("update") ?? []); };
         _peer.OnRequest = OnRequest;
@@ -90,26 +119,61 @@ sealed partial class AcpSession : IAgentSession
     [GeneratedRegex(@"https://\S+")]
     private static partial Regex Url();
 
-    async Task<JsonObject?> ConnectAsync(CancellationToken ct)
+    async Task<JsonNode?> GreetAsync(CancellationToken ct)
     {
         _process.Start();
-        var hello = await _peer.RequestAsync("initialize", new JsonObject
+        var client = new JsonObject { ["fs"] = new JsonObject { ["readTextFile"] = false, ["writeTextFile"] = false }, ["terminal"] = false };
+        if (_launch.ClientFlags.Count > 0) client["_meta"] = new JsonObject(_launch.ClientFlags.Select(f => KeyValuePair.Create(f, (JsonNode?)true)));
+        return await _peer.RequestAsync("initialize", new JsonObject
         {
             ["protocolVersion"] = 1,
-            ["clientCapabilities"] = new JsonObject { ["fs"] = new JsonObject { ["readTextFile"] = false, ["writeTextFile"] = false }, ["terminal"] = false },
+            ["clientCapabilities"] = client,
             ["clientInfo"] = new JsonObject { ["name"] = "switchyard", ["title"] = "Switchyard", ["version"] = Updates.Current.ToString() },
         }, TimeSpan.FromSeconds(45), ct);
+    }
+
+    async Task<JsonObject?> ConnectAsync(CancellationToken ct)
+    {
+        var hello = await GreetAsync(ct);
         var capabilities = hello.Obj("agentCapabilities");
         _images = capabilities.Obj("promptCapabilities").Flag("image");
 
         // Our vendors' methods reuse the login already stored by their CLI.
-        if (_authMethod is not null && hello.Items("authMethods").Any(m => m.Str("id") == _authMethod))
+        if (_launch.AuthMethod is { } authMethod && hello.Items("authMethods").Any(m => m.Str("id") == authMethod))
         {
-            try { await _peer.RequestAsync("authenticate", new JsonObject { ["methodId"] = _authMethod }, TimeSpan.FromMinutes(3), ct); }
+            try { await _peer.RequestAsync("authenticate", new JsonObject { ["methodId"] = authMethod }, TimeSpan.FromMinutes(3), ct); }
             catch (RpcException e) { throw SignInNeeded(e.Message); }
         }
         return capabilities;
     }
+
+    /// <summary>The models, without a conversation or a sign-in: that could open a browser. Null when the agent does not tell.</summary>
+    public async Task<IReadOnlyList<ModelOption>?> ListModelsAsync(CancellationToken ct)
+    {
+        var state = (await GreetAsync(ct)).Obj("_meta").Obj("modelState");
+        var models = _launch.ModelMethod is null ? ReadModels(state, []) : await AskForModelsAsync(ct);
+        return models.Count > 0 ? WithDefault(models, state.Str("currentModelId")) : null;
+    }
+
+    async Task<List<ModelOption>> AskForModelsAsync(CancellationToken ct) =>
+        [.. (await _peer.RequestAsync(_launch.ModelMethod!, [], TimeSpan.FromSeconds(15), ct)).Items("models").Where(m => m.Str("value") is { Length: > 0 })
+            .Select(m => new ModelOption(m.Str("value")!, m.Str("name") ?? m.Str("value")!, Levels(EffortOption(m)), m.Str("description")))];
+
+    /// <summary>Some agents give each model its own effort levels. For the others, those of the session count.</summary>
+    static List<ModelOption> ReadModels(JsonObject? state, List<string> efforts) =>
+        [.. state.Items("availableModels").Where(m => m.Str("modelId") is { Length: > 0 }).Select(m => new ModelOption(m.Str("modelId")!, m.Str("name") ?? m.Str("modelId")!,
+            m.Obj("_meta")?["reasoningEfforts"] is JsonArray ? [.. m.Obj("_meta").Items("reasoningEfforts").Select(e => e.Str("value") ?? e.Str("id")).OfType<string>()] : efforts, m.Str("description")))];
+
+    /// <summary>"Default" is whatever the agent would use, so it takes the effort levels of that model.</summary>
+    static List<ModelOption> WithDefault(List<ModelOption> models, string? current) =>
+        models.All(m => m.Id != "default") && models.Find(m => m.Id == current) is { } used ? [new ModelOption("default", "Default", used.Efforts), .. models] : models;
+
+    static IEnumerable<JsonObject> Values(JsonObject? option) => option.Items("options").SelectMany(o => o.ContainsKey("options") ? o.Items("options") : [o]);
+    static List<string> Levels(JsonObject? option) => [.. Values(option).Select(v => v.Str("value")).OfType<string>()];
+
+    /// <summary>A switch that only turns thinking on or off can be in the same category, and is no effort level.</summary>
+    static JsonObject? EffortOption(JsonNode? holder) =>
+        holder.Items("configOptions").FirstOrDefault(o => o.Str("category") == "thought_level" && Levels(o).Any(v => v is not ("true" or "false")));
 
     public async Task StartAsync(CancellationToken ct)
     {
@@ -176,22 +240,38 @@ sealed partial class AcpSession : IAgentSession
     {
         var options = session.Items("configOptions").ToList();
         JsonObject? Category(string category) => options.FirstOrDefault(o => o.Str("category") == category);
-        static IEnumerable<JsonObject> Values(JsonObject? option) => option.Items("options").SelectMany(o => o.ContainsKey("options") ? o.Items("options") : [o]);
-
-        var effort = Category("thought_level");
-        var efforts = Values(effort).Select(v => v.Str("value")).OfType<string>().ToList();
+        var effort = EffortOption(session);
         var model = Category("model");
-        var models = Values(model).Select(v => new ModelOption(v.Str("value") ?? "", v.Str("name") ?? "", efforts, v.Str("description"))).ToList();
-        if (models.Count == 0)
-            models = session.Obj("models").Items("availableModels").Select(m => new ModelOption(m.Str("modelId") ?? "", m.Str("name") ?? "", efforts, m.Str("description"))).ToList();
-        if (models.Count > 0) _emit(new ModelsUpdated(models));
+        var state = session.Obj("models");
+        var current = model.Str("currentValue") ?? state.Str("currentModelId");
+        List<ModelOption> models = [];
+        if (_launch.ModelMethod is not null)
+            try { models = await AskForModelsAsync(ct); }
+            catch (AgentException e) { Log.Write($"{_info.Name} did not list its models: {e.Message}"); } // Older versions cannot.
+        if (models.Count == 0) models = [.. Values(model).Where(v => v.Str("value") is { Length: > 0 }).Select(v => new ModelOption(v.Str("value")!, v.Str("name") ?? v.Str("value")!, Levels(effort), v.Str("description")))];
+        // Both forms can be there, and only this one can tell the effort levels of each model.
+        var detailed = ReadModels(state, Levels(effort));
+        if (models.Count == 0) models = detailed;
+        else if (_launch.ModelMethod is null) models = [.. models.Select(m => detailed.Find(d => d.Id == m.Id) is { } d ? m with { Efforts = d.Efforts } : m)];
+        if (models.Count > 0) _emit(new ModelsUpdated(WithDefault(models, current)));
 
-        if (_options.Model is { Length: > 0 } wanted and not "default" && models.Any(m => m.Id == wanted))
+        // An agent that lists a "default" itself has to be told: it may have kept the model of an earlier conversation.
+        var wanted = _options.Model is { Length: > 0 } chosen ? chosen : "default";
+        if (wanted != current && models.Any(m => m.Id == wanted))
         {
-            if (model is not null) await SetOptionAsync(model, wanted, ct);
-            else await _peer.RequestAsync("session/set_model", new JsonObject { ["sessionId"] = _sessionId, ["modelId"] = wanted }, TimeSpan.FromSeconds(30), ct);
+            if (model is not null)
+            {
+                var changed = await SetOptionAsync(model, wanted, ct);
+                if (changed.Items("configOptions").Any()) effort = EffortOption(changed); // Each model has its own levels.
+            }
+            else await SetModelAsync(wanted, null, ct);
+            current = wanted;
         }
-        if (_options.Effort is { Length: > 0 } level && efforts.Contains(level)) await SetOptionAsync(effort!, level, ct);
+        if (_options.Effort is { Length: > 0 } level)
+        {
+            if (Levels(effort).Contains(level)) await SetOptionAsync(effort!, level, ct);
+            else if (state is not null && current is not null && detailed.Find(m => m.Id == current)?.Efforts.Contains(level) == true) await SetModelAsync(current, level, ct);
+        }
 
         _modeOption = Category("mode");
         _modes = Values(_modeOption).Select(v => v.Str("value")).OfType<string>().ToList();
@@ -246,7 +326,14 @@ sealed partial class AcpSession : IAgentSession
         _emit(new ModeChanged(_mode));
     }
 
-    Task SetOptionAsync(JsonObject option, string value, CancellationToken ct) => _peer.RequestAsync("session/set_config_option",
+    Task SetModelAsync(string id, string? effort, CancellationToken ct)
+    {
+        var parameters = new JsonObject { ["sessionId"] = _sessionId, ["modelId"] = id };
+        if (effort is not null) parameters["_meta"] = new JsonObject { ["reasoningEffort"] = effort };
+        return _peer.RequestAsync("session/set_model", parameters, TimeSpan.FromSeconds(30), ct);
+    }
+
+    Task<JsonNode?> SetOptionAsync(JsonObject option, string value, CancellationToken ct) => _peer.RequestAsync("session/set_config_option",
         new JsonObject { ["sessionId"] = _sessionId, ["configId"] = option.Str("id"), ["value"] = value }, TimeSpan.FromSeconds(30), ct);
 
     public Task SendAsync(Prompt prompt)

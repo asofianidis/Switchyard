@@ -323,12 +323,14 @@ public class WindowTests
         w.Model.NewThreadCommand.Execute(null);
         w.Workspace.Settings.For("cursor").ExecutablePath = w.Workspace.Settings.For("claude").ExecutablePath;
         await w.ClickAsync(w.Button("Model"));
-        w.Workspace.Settings.ModelCache["cursor"] = [new("default", "Default", []), new("fast", "Fast one", [])];
         await w.Workspace.ProbeAsync("cursor"); // Found while the list is open.
-        await w.UntilAsync(() => w.All<Button>().Any(b => b.DataContext is AgentOption { Model.Id: "fast" }), "the new agent's model");
-        await w.ClickAsync(w.All<Button>().First(b => b.DataContext is AgentOption { Model.Id: "fast" }));
-        Assert.Equal(("cursor", "fast", null), (w.Thread.Controller.Record.ProviderId, w.Thread.Controller.Record.Model, w.Thread.Controller.Record.Effort));
-        Assert.True(w.Model.AgentOptions.Single(o => o.IsCurrent).Model.Id == "fast");
+        await w.UntilAsync(() => w.All<Button>().Any(b => b.DataContext is AgentOption { Model.Id: "haiku", Provider.Id: "cursor" }), "the new agent's model");
+        var row = w.All<Button>().First(b => b.DataContext is AgentOption { Model.Id: "haiku", Provider.Id: "cursor" });
+        row.BringIntoView(); // The list is longer than its frame.
+        await w.PumpAsync();
+        await w.ClickAsync(row);
+        Assert.Equal(("cursor", "haiku", null), (w.Thread.Controller.Record.ProviderId, w.Thread.Controller.Record.Model, w.Thread.Controller.Record.Effort));
+        Assert.True(w.Model.AgentOptions.Single(o => o.IsCurrent).Model.Id == "haiku");
 
         // The list belongs to one thread, so it goes away with it.
         w.Model.Select(earlier);

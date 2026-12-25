@@ -52,7 +52,7 @@ Switchyard starts each vendor's own command-line tool and talks to it over stdio
 - `tests/Switchyard.WindowTests`: clicks and types in the real window without a display. Name a folder in `SWITCHYARD_SHOTS` to save pictures.
 - `tests/Switchyard.UiCheck`: drives the real window headlessly and saves screenshots.
 
-To add a provider that speaks ACP, add its launch line to `ProviderCatalog`. For another protocol, implement `IAgentDriver`.
+To add a provider that speaks ACP, add its launch line to `ProviderCatalog`. Set `ListsModels` if it can tell its models before a conversation starts; otherwise they show after the first message. For another protocol, implement `IAgentDriver`.
 
 ## Worktrees
 
