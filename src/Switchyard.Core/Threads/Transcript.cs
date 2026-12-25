@@ -7,8 +7,10 @@ namespace Switchyard.Core.Threads;
 /// <summary>A conversation as a Markdown document. Names what the agent did, but leaves out output, which can hold secrets.</summary>
 public static class Transcript
 {
-    public static string ToMarkdown(string title, string agent, IEnumerable<ThreadEntry> entries)
+    /// <param name="agent">Who has it now. Earlier parts are under the names of those who had it then.</param>
+    public static string ToMarkdown(string title, string agent, IReadOnlyList<ThreadEntry> entries)
     {
+        agent = entries.FirstOrDefault(e => e.Switch is not null)?.Switch!.From ?? agent;
         var text = new StringBuilder($"# {title.ReplaceLineEndings(" ")}\n");
         var speaker = EntryKind.Notice;
         foreach (var entry in entries)
@@ -27,6 +29,7 @@ public static class Transcript
                 _ => "", // Reasoning is a by-product.
             };
             if (part.Length > 0) text.Append('\n').Append(part).Append('\n');
+            if (entry.Switch is { Pending: false } change) agent = change.To;
         }
         return text.ToString();
     }

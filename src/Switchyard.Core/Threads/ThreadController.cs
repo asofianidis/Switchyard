@@ -12,6 +12,8 @@ public sealed class ThreadController : IAsyncDisposable
 {
     const string Restarted = "The earlier session could not be resumed, so a new one started with this conversation as context.";
 
+    const string StartsLater = " It starts with your next message; this turn goes on as it was.";
+
     readonly Workspace _workspace;
     readonly object _gate = new();
     readonly SemaphoreSlim _sessionLock = new(1, 1);
@@ -23,6 +25,12 @@ public sealed class ThreadController : IAsyncDisposable
     /// <summary>What the live session was opened with, kept up to date when its mode changes.</summary>
     (string Provider, SessionOptions Options)? _opened;
     ThreadEntry? _modeNotice;
+    /// <summary>Says that another agent or model gets the next message.</summary>
+    ThreadEntry? _switch;
+    /// <summary>Who has the current turn, or had the last one. The user may have picked another for the next.</summary>
+    (string Provider, string? Model, string? Effort)? _agent;
+    /// <summary>The agent was given this turn's message.</summary>
+    bool _sent;
     Prompt? _prompt;
     int _epoch;
     int _attempt;
@@ -49,6 +57,10 @@ public sealed class ThreadController : IAsyncDisposable
         }
         if (record is { NativeSessionId: not null, Counted: null }) record.CountsFromNext = true; // From before usage was counted.
         _byId = record.Entries.ToDictionary(e => e.Id);
+        if (record.UsedProviderId is null && record.Entries.Any(e => e.Kind == EntryKind.User)) // From before this was kept, or a fork.
+            (record.UsedProviderId, record.UsedModel) = (record.NativeProviderId ?? record.ProviderId, record.Model);
+        _switch = record.Entries.Find(e => e.Switch is { Pending: true });
+        if (_switch is not null) NoteSwitch();
         ReturnQueue();
     }
 
@@ -79,9 +91,72 @@ public sealed class ThreadController : IAsyncDisposable
             Record.Model = model;
             Record.Effort = effort;
             Record.Mode = mode;
+            NoteSwitch();
         }
         Touch();
         _ = SyncModeAsync();
+    }
+
+    /// <summary>
+    /// Says in the transcript that another agent or model goes on from here. Picking again changes the same
+    /// notice, and going back to the one in use takes it away. Call under the lock.
+    /// </summary>
+    void NoteSwitch()
+    {
+        if (Record.UsedProviderId is not { } used) return; // Nothing was sent yet.
+        var other = used != Record.ProviderId;
+        if (!other && (Record.UsedModel ?? "default") == (Record.Model ?? "default"))
+        {
+            if (_switch is not null) Remove(_switch);
+            _switch = null;
+            return;
+        }
+        if (_switch is null) Add(_switch = new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Notice });
+        var (from, to) = (AgentName(used), AgentName(Record.ProviderId));
+        var (before, after) = (ModelName(used, Record.UsedModel), ModelName(Record.ProviderId, Record.Model));
+        _switch.Switch = new AgentSwitch(from, to, true);
+        _switch.Text = (other ? $"Switched from {from} ({before}) to {to} ({after}). {to} gets the messages so far, without the output of tools." : $"Model changed from {before} to {after}.")
+            + (_busy ? StartsLater : "");
+    }
+
+    string AgentName(string id) => _workspace.Catalog.Drivers.FirstOrDefault(d => d.Info.Id == id)?.Info.Name ?? "a removed agent";
+
+    string ModelName(string providerId, string? model)
+    {
+        if (_workspace.Catalog.Drivers.All(d => d.Info.Id != providerId)) return model ?? "Default";
+        var option = _workspace.GetModels(providerId, model).FirstOrDefault(m => m.Id == (model ?? "default"));
+        return option is { Id: "default", Version: { } version } ? $"Default ({version})" : option?.Name ?? model ?? "Default";
+    }
+
+    /// <summary>Settles who gets the message that is about to be sent, and puts the notice right above it. Call under the lock.</summary>
+    void BeginWithChosenAgent()
+    {
+        _agent = (Record.ProviderId, Record.Model, Record.Effort);
+        NoteSwitch();
+        if (_switch is { Switch: { } change } entry)
+        {
+            Remove(entry); // Output of the last turn may have come after it.
+            entry.Switch = change with { Pending = false };
+            entry.Text = entry.Text.Replace(StartsLater, "", StringComparison.Ordinal);
+            Add(entry);
+            _switch = null;
+            // How full the other one's context was says nothing about this one, but what it cost was spent on this thread.
+            if (Record.UsedProviderId == Record.ProviderId) Record.Usage = Record.Usage is { } usage ? usage with { ContextWindow = null } : null;
+            else
+            {
+                Record.EarlierCostUsd = Record.Usage?.CostUsd;
+                Record.Usage = Record.EarlierCostUsd is { } spent ? new TokenUsage(0, null, spent) : null;
+            }
+        }
+        if (_opened is { } open && open.Provider != Record.ProviderId)
+        {
+            // The other agent can still be at work in the background. That must not end this turn, and nobody waits for its questions.
+            Interlocked.Increment(ref _epoch);
+            _opened = null;
+            foreach (var request in _requests) KeepPlan(request, false);
+            _requests.Clear();
+        }
+        (Record.UsedProviderId, Record.UsedModel) = (Record.ProviderId, Record.Model);
     }
 
     /// <summary>
@@ -267,17 +342,19 @@ public sealed class ThreadController : IAsyncDisposable
         {
             Record.SettledAt = null;
             if (_busy) Record.Queue.Add(prompt);
-            else { _busy = true; _stopping = false; Status = ThreadStatus.Starting; _ = RunAsync(prompt); } // Reset here, so that a stop from now on counts.
+            else { BeginWithChosenAgent(); _busy = true; _stopping = false; Status = ThreadStatus.Starting; _ = RunAsync(prompt); } // Reset here, so that a stop or another choice from now on counts.
         }
         Touch();
     }
 
     /// <summary>
     /// Gives a queued message to the agent now. One that cannot take messages while it works is stopped, and then gets it.
+    /// So is one that another agent or model was picked to follow, because the message is for that one.
     /// </summary>
     public async Task SendNowAsync(Prompt prompt)
     {
         IAgentSession session;
+        bool switching;
         var entry = new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.User, Text = prompt.Text, Images = prompt.ImagePaths.Count > 0 ? prompt.ImagePaths : null };
         lock (_gate)
         {
@@ -286,21 +363,25 @@ public sealed class ThreadController : IAsyncDisposable
             var at = Record.Queue.FindIndex(p => ReferenceEquals(p, prompt));
             if (at < 0) return;
             Record.Queue.RemoveAt(at);
-            Add(entry); // First, so that the answer comes after it.
+            switching = _switch is not null;
+            if (switching) Record.Queue.Insert(0, prompt);
+            else Add(entry); // First, so that the answer comes after it.
             session = live;
         }
         Touch();
-        bool taken;
-        try { taken = await session.SteerAsync(prompt.ForAgent()); }
-        catch (AgentException) { taken = false; }
-        if (taken) return;
-        lock (_gate)
+        if (!switching)
         {
-            Record.Entries.Remove(entry);
-            _byId.Remove(entry.Id);
-            if (_busy) Record.Queue.Insert(0, prompt);
+            bool taken;
+            try { taken = await session.SteerAsync(prompt.ForAgent()); }
+            catch (AgentException) { taken = false; }
+            if (taken) return;
+            lock (_gate)
+            {
+                Remove(entry);
+                if (_busy) Record.Queue.Insert(0, prompt);
+            }
+            if (!IsBusy) { Send(prompt); return; } // The turn ended meanwhile.
         }
-        if (!IsBusy) { Send(prompt); return; } // The turn ended meanwhile.
         Touch();
         try { await session.InterruptAsync(); }
         catch (AgentException) { } // It stays first in line.
@@ -312,6 +393,7 @@ public sealed class ThreadController : IAsyncDisposable
         lock (_gate)
         {
             (Record.NativeSessionId, Record.NativeProviderId) = (sessionId, Record.ProviderId);
+            (Record.UsedProviderId, Record.UsedModel) = (Record.ProviderId, Record.Model);
             Record.CountsFromNext = true;
             foreach (var e in events) Write(e);
             foreach (var entry in Record.Entries)
@@ -361,10 +443,12 @@ public sealed class ThreadController : IAsyncDisposable
             {
                 _prompt = prompt;
                 _modeNotice = null;
-                if (retry || Record.NativeProviderId != Record.ProviderId)
+                _sent = false;
+                var moved = retry || Record.NativeProviderId != _agent!.Value.Provider;
+                if (moved || Record.Untold)
                 {
-                    Record.NativeSessionId = null;
-                    if (Record.Entries.Count > 0) handoff = Handoff();
+                    if (moved || _session is null) Record.NativeSessionId = null; // Otherwise it goes on in the new session, which is still open.
+                    if (Record.Entries.Count > 0) (handoff, Record.Untold) = (Handoff(), true);
                 }
                 if (!Record.Entries.Any(e => e.Kind == EntryKind.User) && Record.Title == "New thread") NameIt(prompt.Text.Length > 0 ? TitleFrom(prompt.Text) : prompt.ImagePaths is [var first, ..] && !Prompt.IsImage(first) ? Path.GetFileName(first) : "Image", true);
                 if (retry) Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Notice, Text = Restarted });
@@ -397,7 +481,7 @@ public sealed class ThreadController : IAsyncDisposable
                 {
                     stopped = _stopping;
                     // The user may have picked another mode while the agent was starting.
-                    if (!stopped && _opened is { } opened && opened.Options.Mode != Record.Mode && opened.Provider == Record.ProviderId) continue;
+                    if (!stopped && _opened is { } opened && opened.Options.Mode != Record.Mode) continue;
                     if (!stopped && Status == ThreadStatus.Starting) Status = ThreadStatus.Running;
                     break;
                 }
@@ -415,6 +499,7 @@ public sealed class ThreadController : IAsyncDisposable
             var message = prompt.ForAgent();
             // A command has to stay as it was typed, so the note waits for the next message.
             if (_setupNote is { } note && !message.Text.StartsWith('/')) { message = message with { Text = $"{message.Text}\n\n{note}".Trim() }; _setupNote = null; }
+            lock (_gate) _sent = true;
             await session.SendAsync(handoff is null ? message : message with { Text = handoff + message.Text });
             if (_unnamed) _ = SuggestTitleAsync(session, prompt.Text);
         }
@@ -526,13 +611,18 @@ public sealed class ThreadController : IAsyncDisposable
             string providerId;
             lock (_gate)
             {
-                providerId = Record.ProviderId;
-                options = new SessionOptions(WorkingDirectory, Record.Model, Record.Effort, Record.Mode, freshStart ? null : Record.NativeSessionId);
+                (providerId, var model, var effort) = _agent!.Value;
+                options = new SessionOptions(WorkingDirectory, model, effort, Record.Mode, freshStart ? null : Record.NativeSessionId);
                 if (_session is { } live && _opened == (providerId, options with { ResumeId = null })) return (live, null);
             }
 
             // Changed settings apply by reopening the same provider session.
-            if (_session is not null) { await _session.DisposeAsync(); _session = null; }
+            if (_session is not null)
+            {
+                Interlocked.Increment(ref _epoch); // What it still says is not about this turn.
+                await _session.DisposeAsync();
+                _session = null;
+            }
             if (!Directory.Exists(options.WorkingDirectory)) throw new AgentException($"The folder {options.WorkingDirectory} no longer exists.{(Record.WorktreePath is null ? " If you moved it, choose its new place in the settings, under Projects." : "")}");
             var driver = _workspace.Catalog.Get(providerId);
             string? lost = null;
@@ -548,7 +638,7 @@ public sealed class ThreadController : IAsyncDisposable
                     Volatile.Write(ref lostWhileOpening, true);
                     return;
                 }
-                Apply(e);
+                Apply(e, providerId);
             }
             try
             {
@@ -567,7 +657,7 @@ public sealed class ThreadController : IAsyncDisposable
                 _session = await driver.OpenAsync(options with { ResumeId = null }, Emit);
                 lock (_gate)
                 {
-                    lost = Handoff();
+                    (lost, Record.Untold) = (Handoff(), true);
                     Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Notice, Text = Restarted });
                 }
             }
@@ -686,6 +776,12 @@ public sealed class ThreadController : IAsyncDisposable
         _byId[entry.Id] = entry;
     }
 
+    void Remove(ThreadEntry entry)
+    {
+        Record.Entries.Remove(entry);
+        _byId.Remove(entry.Id);
+    }
+
     ThreadEntry GetOrAdd(string id, EntryKind kind)
     {
         // Provider item ids are unique only within one of its sessions.
@@ -728,9 +824,11 @@ public sealed class ThreadController : IAsyncDisposable
         return true;
     }
 
-    void Apply(AgentEvent e)
+    /// <param name="providerId">Whose event it is. The user may have picked another agent since.</param>
+    void Apply(AgentEvent e, string? providerId = null)
     {
         if (_disposed) return;
+        providerId ??= _agent?.Provider ?? Record.ProviderId;
         TurnCompleted? ended = null;
         SessionTotals? used = null;
         lock (_gate)
@@ -745,7 +843,10 @@ public sealed class ThreadController : IAsyncDisposable
                     if (!Record.CountsFromNext) used = UsageLedger.Since(Record.Counted, t.Totals);
                     (Record.Counted, Record.CountsFromNext) = (t.Totals, false);
                     break;
-                case var said when Write(said): break;
+                case var said when Write(said):
+                    // It is at work, so it knows the conversation, even if the turn fails later.
+                    if (_sent && said is (TextDelta or ReasoningDelta or ToolUpdated)) Record.Untold = false;
+                    break;
                 case SessionLost when _busy && _prompt is not null:
                     Interlocked.Increment(ref _epoch); // The old process is about to exit; that is not a failure.
                     Status = ThreadStatus.Starting;
@@ -760,10 +861,10 @@ public sealed class ThreadController : IAsyncDisposable
                     if (_requests.Count == 0) Status = _busy ? ThreadStatus.Running : ThreadStatus.Idle; // A server can ask between turns too.
                     break;
                 case TitleSuggested t when Record.AutoTitle is { } auto && Record.Title == auto && t.Title.Trim().Length > 0: NameIt(TitleFrom(t.Title)); break;
-                case UsageUpdated u: Record.Usage = u.Usage with { ContextWindow = u.Usage.ContextWindow ?? Record.Usage?.ContextWindow, CostUsd = u.Usage.CostUsd ?? Record.Usage?.CostUsd }; break;
-                case LimitsUpdated l: _workspace.ReportLimits(Record.ProviderId, l.Windows); break;
-                case CommandsUpdated c: _workspace.ReportCommands(Record.ProviderId, Record.ProjectId, c.Commands); break;
-                case ModelsUpdated m: _workspace.ReportModels(Record.ProviderId, m.Models); break;
+                case UsageUpdated u: Record.Usage = u.Usage with { ContextWindow = u.Usage.ContextWindow ?? Record.Usage?.ContextWindow, CostUsd = u.Usage.CostUsd is { } cost ? cost + (Record.EarlierCostUsd ?? 0) : Record.Usage?.CostUsd }; break;
+                case LimitsUpdated l: _workspace.ReportLimits(providerId, l.Windows); break;
+                case CommandsUpdated c: _workspace.ReportCommands(providerId, Record.ProjectId, c.Commands); break;
+                case ModelsUpdated m: _workspace.ReportModels(providerId, m.Models); break;
                 case ModeChanged m when _opened is { } opened:
                     // A choice the user made in the meantime wins; SyncModeAsync or the next message applies it.
                     if (Record.Mode == opened.Options.Mode) Record.Mode = m.Mode;
@@ -778,7 +879,7 @@ public sealed class ThreadController : IAsyncDisposable
                     break;
             }
         }
-        if (used is not null) _workspace.AddUsage(Record, 0, used);
+        if (used is not null) _workspace.AddUsage(Record.ProjectId, providerId, 0, used);
         if (ended is not null) Finish(ended);
         else Touch();
         if (e is InputRequested asked) InputNeeded?.Invoke(this, asked.Request);
@@ -813,9 +914,13 @@ public sealed class ThreadController : IAsyncDisposable
     void Finish(TurnCompleted result)
     {
         Prompt? next;
+        string providerId;
         lock (_gate)
         {
             if (!_busy) return;
+            providerId = _agent?.Provider ?? Record.ProviderId;
+            // Stopped before it said anything, it may never have read the message. Telling it twice is better than not at all.
+            if (_sent && result.Outcome == TurnOutcome.Completed) Record.Untold = false;
             _ = FindBranchAsync(_began, _shared);
             _began = Task.FromResult<(string? Branch, string? Commit)?>(null);
             foreach (var entry in Record.Entries.Where(e => e.Streaming))
@@ -836,12 +941,14 @@ public sealed class ThreadController : IAsyncDisposable
             if (next is not null) Record.Queue.RemoveAt(0);
             _busy = next is not null;
             _stopping = false;
+            if (next is not null) BeginWithChosenAgent();
+            else if (_switch is not null) NoteSwitch(); // This turn is over.
             if (_turn is { } turn) _ = RecordChangesAsync(turn, _before, _shared);
             _turn = null;
             Status = next is not null ? ThreadStatus.Starting : result.Outcome == TurnOutcome.Failed ? ThreadStatus.Failed : ThreadStatus.Idle;
         }
         Touch();
-        _workspace.AddUsage(Record, 1);
+        _workspace.AddUsage(Record.ProjectId, providerId, 1);
         TurnEnded?.Invoke(this, result.Outcome);
         if (next is not null) _ = RunAsync(next);
     }

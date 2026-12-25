@@ -7,7 +7,7 @@ namespace Switchyard.App.Controls;
 public enum IconKind
 {
     None, Agent, ArrowDown, ArrowLeft, ArrowUp, Attach, Bookmark, Branch, Check, ChevronDown, ChevronRight, Clock, Close, Code, Columns, Compare, Copy, Dot, Edit, File, Filter, Folder, FolderPlus,
-    Globe, Info, Issue, Minus, More, Panel, Plus, PullRequest, Refresh, Search, Settings, Shield, Terminal, Undo,
+    Globe, Info, Issue, Minus, More, Panel, Plus, PullRequest, Refresh, Search, Settings, Shield, Switch, Terminal, Undo,
 }
 
 /// <summary>A line icon in the colour of the text around it.</summary>
@@ -53,6 +53,7 @@ public sealed class Icon : Control
         IconKind.Search => "M11 4A7 7 0 0 1 11 18A7 7 0 0 1 11 4ZM16.2 16.2L20.5 20.5",
         IconKind.Settings => "M4 8H13.5M18.5 8H20M4 16H5.5M10.5 16H20M16 5.5A2.5 2.5 0 0 1 16 10.5A2.5 2.5 0 0 1 16 5.5ZM8 13.5A2.5 2.5 0 0 1 8 18.5A2.5 2.5 0 0 1 8 13.5Z",
         IconKind.Shield => "M12 3.5L19 6V11.5C19 16 16 19 12 20.5C8 19 5 16 5 11.5V6Z",
+        IconKind.Switch => "M4.5 9H19.5M15.5 5L19.5 9M19.5 15H4.5M8.5 19L4.5 15",
         IconKind.Terminal => Frame + "M7.5 9.5L10 12L7.5 14.5M12.5 14.5H16",
         IconKind.Undo => "M9 14L4.5 9.5L9 5M4.5 9.5H14A5 5 0 0 1 14 19.5H11",
         _ => "M12 10.5A1.5 1.5 0 0 1 12 13.5A1.5 1.5 0 0 1 12 10.5Z",

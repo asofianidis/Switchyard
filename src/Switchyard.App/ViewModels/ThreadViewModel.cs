@@ -404,7 +404,8 @@ public sealed partial class ThreadViewModel : ObservableObject
         IsSettled = Controller.Record.SettledAt is not null;
         CanSettle = IsSettled || !IsBusy && !IsEmpty && requests.Count == 0;
         LastChanges = IsBusy ? null : entries.LastOrDefault(e => e.Kind == EntryKind.User)?.Changes;
-        CanRetry = !IsBusy && entries is [.., { Kind: EntryKind.Error }] && entries.Any(e => e.Kind == EntryKind.User);
+        CanRetry = !IsBusy && entries.LastOrDefault(e => e.Switch is null) is { Kind: EntryKind.Error } && // Another agent may be what helps.
+            entries.Any(e => e.Kind == EntryKind.User);
         CanChooseWorktree = IsEmpty && Controller.Record.WorktreePath is null;
         QueueLabel = queued.Count == 0 ? null : queued.Count == 1 ? "Sends when this turn ends" : $"{queued.Count} messages send in order when this turn ends";
         if (!queued.SequenceEqual(Queue.Select(q => q.Prompt), ReferenceEqualityComparer.Instance))
@@ -414,6 +415,7 @@ public sealed partial class ThreadViewModel : ObservableObject
         }
         if (Controller.Record.Usage is { ContextTokens: > 0 } usage)
             UsageLabel = usage.ContextWindow is > 0 and var window ? $"{(double)usage.ContextTokens / window:P0} of context" : $"{usage.ContextTokens / 1000.0:0.#}k tokens";
+        else UsageLabel = null;
         CostLabel = Controller.Record.Usage?.CostUsd is > 0 and var cost ? $"about ${cost.ToString(cost < 1 ? "0.000" : "0.00", CultureInfo.InvariantCulture)} at API prices" : null;
         SyncLimits();
         if (!full) return;
@@ -425,9 +427,14 @@ public sealed partial class ThreadViewModel : ObservableObject
         for (var i = 0; i < offset; i++) Entries.Insert(i, EntryViewModel.Create(shown[i]));
         for (var i = 0; i < shown.Count; i++)
         {
-            if (i < Entries.Count) Entries[i].Sync();
-            else Entries.Add(EntryViewModel.Create(shown[i]));
+            while (i < Entries.Count && Entries[i].Entry != shown[i] && shown.IndexOf(Entries[i].Entry, i) < 0) Entries.RemoveAt(i); // Taken back.
+            if (i < Entries.Count && Entries[i].Entry == shown[i]) { Entries[i].Sync(); continue; }
+            var moved = Entries.Skip(i).FirstOrDefault(e => e.Entry == shown[i]);
+            if (moved is not null) Entries.Remove(moved);
+            Entries.Insert(i, moved ?? EntryViewModel.Create(shown[i]));
+            Entries[i].Sync();
         }
+        while (Entries.Count > shown.Count) Entries.RemoveAt(Entries.Count - 1);
 
         foreach (var gone in Requests.Where(r => requests.All(q => q.Id != r.Request.Id)).ToList())
         {

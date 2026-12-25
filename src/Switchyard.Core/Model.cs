@@ -63,11 +63,16 @@ public sealed class Project
 /// </summary>
 public sealed record TurnChanges(string Before, string After, int Count, IReadOnlyList<string> Names, bool Undone = false, bool Shared = false);
 
+/// <summary>Another agent or model takes over. The names are those of the agents. Pending until the first message that it gets.</summary>
+public sealed record AgentSwitch(string From, string To, bool Pending);
+
 /// <summary>One item in a thread's transcript. Mutated only while the owning controller holds its lock.</summary>
 public sealed class ThreadEntry
 {
     /// <summary>On a message of the user: what its turn changed.</summary>
     public TurnChanges? Changes { get; set; }
+    /// <summary>On a notice that says who goes on with the conversation.</summary>
+    public AgentSwitch? Switch { get; set; }
     public required string Id { get; init; }
     public required EntryKind Kind { get; init; }
     public string Text { get; set; } = "";
@@ -103,6 +108,13 @@ public sealed class ThreadRecord
     public string? NativeSessionId { get; set; }
     public string? NativeProviderId { get; set; }
 
+    /// <summary>Who got the last message. The provider and model above are for the next one. Null before the first.</summary>
+    public string? UsedProviderId { get; set; }
+    public string? UsedModel { get; set; }
+
+    /// <summary>The conversation so far still has to be told to the provider's session, which did not take part in it.</summary>
+    public bool Untold { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.Now;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.Now;
     public bool Archived { get; set; }
@@ -120,6 +132,9 @@ public sealed class ThreadRecord
     /// <summary>Shared by the threads that were given the same task to compare.</summary>
     public string? GroupId { get; set; }
     public TokenUsage? Usage { get; set; }
+
+    /// <summary>What the agents before the current one cost. Usage includes it, while an agent only tells its own.</summary>
+    public decimal? EarlierCostUsd { get; set; }
 
     /// <summary>What the provider's session had used when it last told, so that only what is new gets counted.</summary>
     public SessionTotals? Counted { get; set; }
