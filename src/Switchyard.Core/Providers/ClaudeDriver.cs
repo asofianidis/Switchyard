@@ -80,7 +80,7 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
         var (name, version) = (model.Str("displayName") ?? id, VersionOf(model.Str("resolvedModel") ?? id));
         // Some versions of Claude Code say only "Opus".
         if (id != "default" && version is not null && !name.Any(char.IsDigit)) name = version;
-        return new ModelOption(id, name, (model["supportedEffortLevels"] as JsonArray)?.Select(e => e!.GetValue<string>()).ToList() ?? [], model.Str("description"), version, model.Flag("overflow"));
+        return new ModelOption(id, name, ModelOption.InOrder((model["supportedEffortLevels"] as JsonArray)?.Select(e => e!.GetValue<string>()) ?? []), model.Str("description"), version, model.Flag("overflow"));
     }
 
     public override async Task<IAgentSession> OpenAsync(SessionOptions options, Action<AgentEvent> emit, CancellationToken ct = default)

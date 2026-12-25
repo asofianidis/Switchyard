@@ -4,8 +4,12 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
+      increase:
+        description: What goes up from the latest version
+        type: choice
+        options: [Patch (0.1.0 to 0.1.1), Minor (0.1.0 to 0.2.0), Major (0.1.0 to 1.0.0)]
       version:
-        description: Version, such as 0.2.0. Empty takes the one in Directory.Build.props.
+        description: Or exactly this version, such as 0.2.0
         type: string
       result:
         description: What to make
@@ -35,20 +39,35 @@ jobs:
       - id: version
         env:
           VERSION: ${{ inputs.version }}
+          INCREASE: ${{ inputs.increase }}
           RELEASING: ${{ inputs.result != 'Packages only' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           fail() { echo "::error::$1"; exit 1; }
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref')
           version=${VERSION#v}
-          [ -n "$version" ] || version=$(sed -n 's/.*<Version>\(.*\)<\/Version>.*/\1/p' Directory.Build.props)
+          if [ -z "$version" ]; then
+            latest=$(sed -nE 's|^refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$|\1|p' <<< "$tags" | sort -V | tail -1)
+            if [ -n "$latest" ]; then
+              IFS=. read -r major minor patch <<< "$latest"
+              case $INCREASE in
+              Major*) version=$((major + 1)).0.0 ;;
+              Minor*) version=$major.$((minor + 1)).0 ;;
+              *) version=$major.$minor.$((patch + 1)) ;;
+              esac
+            else
+              # The first release.
+              version=$(sed -n 's/.*<Version>\(.*\)<\/Version>.*/\1/p' Directory.Build.props)
+            fi
+          fi
           # The app compares versions of this form to find updates.
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "'$version' is not a version such as 0.2.0"
           if [ "$RELEASING" = true ]; then
             [ "$GITHUB_REF" = refs/heads/main ] || fail "Releases are made from main, not $GITHUB_REF_NAME"
-            tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$version" --jq '.[].ref')
             if grep -qxF "refs/tags/v$version" <<< "$tags"; then fail "v$version exists already. Pick a higher version."; fi
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version $version" >> "$GITHUB_STEP_SUMMARY"
 
   package:
     needs: version

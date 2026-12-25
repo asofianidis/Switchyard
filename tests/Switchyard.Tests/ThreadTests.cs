@@ -153,7 +153,8 @@ public class ThreadTests
         await host.Workspace.ProbeAsync("codex");
         var status = host.Workspace.GetStatus("codex")!;
         Assert.Equal((AuthState.SignedIn, "ChatGPT plus"), (status.Auth, status.Account));
-        Assert.Equal(["default", "g"], host.Workspace.GetModels("codex").Select(m => m.Id));
+        // The user's own settings say "high", which only one of the models has.
+        Assert.Equal([("default", "low,high", "high"), ("g", "low", "low"), ("h", "low,high", "high")], host.Workspace.GetModels("codex").Select(m => (m.Id, string.Join(",", m.Efforts), m.DefaultEffort)));
     }
 
     [Fact]

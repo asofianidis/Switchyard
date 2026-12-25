@@ -28,6 +28,7 @@ public class LiveAgentTests
         await workspace.ProbeAsync(agent);
         Assert.True(workspace.GetStatus(agent)!.Installed);
         Assert.NotEqual(AuthState.SignedOut, workspace.GetStatus(agent)!.Auth);
+        if (agent != "antigravity") Assert.True(workspace.GetModels(agent).Count > 1, "It did not list its models."); // That one tells them in a conversation.
 
         var thread = workspace.CreateThread(workspace.AddProject(host.Project.Path).Id, agent, null, null, PermissionMode.Ask, false);
         string Last() => thread.Snapshot().Entries.LastOrDefault(e => e.Kind is EntryKind.Assistant or EntryKind.Error)?.Text ?? "";

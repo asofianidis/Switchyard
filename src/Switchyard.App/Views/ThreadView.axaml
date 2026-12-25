@@ -389,20 +389,36 @@
                   <Button x:Name="ModelButton" Classes="pill" ToolTip.Tip="{Binding ModelTip}" AutomationProperties.Name="Model">
                     <Button.Flyout>
                       <Flyout Placement="TopEdgeAlignedLeft" FlyoutPresenterClasses="popover" Opened="Models_Opened" Closed="Models_Closed">
-                        <Grid Width="400" RowDefinitions="Auto,Auto,Auto,Auto" DataContext="{Binding #Root.((vm:PaneViewModel)DataContext).ModelPicker}" x:DataType="vm:ModelPickerViewModel">
+                        <Grid Width="450" RowDefinitions="Auto,Auto,Auto,Auto,Auto" DataContext="{Binding #Root.((vm:PaneViewModel)DataContext).ModelPicker}" x:DataType="vm:ModelPickerViewModel">
                           <Grid ColumnDefinitions="Auto,*" Margin="14,6,8,6">
                             <c:Icon Kind="Search" Classes="faint" />
                             <TextBox Grid.Column="1" x:Name="ModelFilter" Classes="bare" Text="{Binding Filter}" PlaceholderText="Search models and agents" KeyDown="ModelFilter_KeyDown" />
                           </Grid>
-                          <Border Grid.Row="1" Classes="divider" />
-                          <ScrollViewer Grid.Row="2" MaxHeight="340">
+                          <ItemsControl Grid.Row="1" x:Name="ModelTabs" ItemsSource="{Binding Tabs}" Margin="8,0,8,7">
+                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="vm:ProviderTab">
+                                <Button Classes="segment" Classes.on="{Binding IsOpen}" Focusable="False" Margin="0,1,2,1" AutomationProperties.Name="{Binding Provider.Name}" Click="ModelTab_Click"
+                                        Command="{Binding #Root.((vm:PaneViewModel)DataContext).ModelPicker.OpenTabCommand}" CommandParameter="{Binding}">
+                                  <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <Border Width="8" Height="8" CornerRadius="3" Background="{Binding Provider.Color}" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding Provider.Name}" />
+                                    <TextBlock Text="{Binding Chosen}" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" IsVisible="{Binding Chosen}" />
+                                  </StackPanel>
+                                </Button>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                          <Border Grid.Row="2" Classes="divider" />
+                          <!-- Always as high: the list opens upwards, and the tabs would move away from the pointer. -->
+                          <ScrollViewer Grid.Row="3" Height="300">
                             <StackPanel Margin="6,4,6,8">
                               <TextBlock Text="Nothing matches" Classes="faint" Margin="10,10" IsVisible="{Binding NothingFound}" />
                               <ItemsControl x:Name="ModelList" ItemsSource="{Binding Groups}">
                                 <ItemsControl.ItemTemplate>
                                   <DataTemplate x:DataType="vm:ModelGroup">
                                     <StackPanel>
-                                      <StackPanel Orientation="Horizontal" Spacing="8" Margin="10,10,10,5">
+                                      <StackPanel Orientation="Horizontal" Spacing="8" Margin="10,10,10,5" IsVisible="{Binding ShowsName}">
                                         <Border Width="9" Height="9" CornerRadius="3" Background="{Binding Provider.Color}" VerticalAlignment="Center" />
                                         <TextBlock Text="{Binding Provider.Name}" Classes="faint" FontWeight="Medium" />
                                       </StackPanel>
@@ -420,24 +436,21 @@
                               </ItemsControl>
                             </StackPanel>
                           </ScrollViewer>
-                          <StackPanel Grid.Row="3">
+                          <StackPanel Grid.Row="4">
                             <Border Classes="divider" />
                             <StackPanel Margin="12,10,12,12" Spacing="7" IsVisible="{Binding !IsComparing}">
-                              <StackPanel Spacing="7" IsVisible="{Binding Pane.Selected.Efforts.Count, FallbackValue=False}">
-                                <TextBlock Text="Effort" Classes="faint" />
-                                <Border Background="{DynamicResource Sunken}" CornerRadius="8" Padding="2">
-                                  <ItemsControl ItemsSource="{Binding Pane.Selected.Efforts}">
-                                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                      <DataTemplate x:DataType="x:String">
-                                        <Button Classes="segment" Padding="2,3" Content="{Binding Converter={x:Static v:Labels.Effort}}" Command="{Binding #Root.((vm:PaneViewModel)DataContext).Selected.PickEffortCommand}" CommandParameter="{Binding}">
-                                          <Classes.on><MultiBinding Converter="{x:Static v:Is.Same}"><Binding /><Binding Path="#Root.((vm:PaneViewModel)DataContext).Selected.Effort" /></MultiBinding></Classes.on>
-                                        </Button>
-                                      </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                  </ItemsControl>
-                                </Border>
-                              </StackPanel>
+                              <TextBlock Text="{Binding EffortTitle}" Classes="faint" TextTrimming="CharacterEllipsis" />
+                              <!-- Keeps its place without levels too, so that nothing moves. -->
+                              <Border Background="{DynamicResource Sunken}" CornerRadius="8" Padding="2" Height="30" Opacity="{Binding Efforts.Count, Converter={x:Static v:Labels.Shown}}">
+                                <ItemsControl x:Name="EffortList" ItemsSource="{Binding Efforts}">
+                                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                  <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:EffortLevel">
+                                      <Button Classes="segment" Classes.on="{Binding IsOn}" Padding="2,3" Content="{Binding Name}" ToolTip.Tip="{Binding Tip}" Command="{Binding #Root.((vm:PaneViewModel)DataContext).ModelPicker.PickEffortCommand}" CommandParameter="{Binding}" />
+                                    </DataTemplate>
+                                  </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                              </Border>
                               <Button Classes="option" Margin="-6,0,-6,-6" IsVisible="{Binding Pane.Selected.IsEmpty, FallbackValue=False}" Command="{Binding ToggleComparingCommand}" AutomationProperties.Name="Compare several">
                                 <Grid ColumnDefinitions="26,*,Auto">
                                   <c:Icon Kind="Compare" Classes="faint" HorizontalAlignment="Left" />

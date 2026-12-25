@@ -315,6 +315,94 @@ public class WindowTests
     });
 
     [Fact]
+    public Task Each_agent_has_a_tab_of_models() => WindowHost.RunAsync(async w =>
+    {
+        foreach (var id in (string[])["codex", "cursor", "antigravity", "grok"]) w.Workspace.Settings.For(id).ExecutablePath = w.Workspace.Settings.For("claude").ExecutablePath;
+        await w.Workspace.ProbeAllAsync();
+        w.Named<TextBox>("Input").Focus();
+        await w.TypeAsync("compare");
+        await w.ClickAsync(w.Button("Model"));
+        string[] Shown() => [.. w.All<Button>().Select(b => b.DataContext).OfType<AgentOption>().Select(o => o.Provider.Id).Distinct()];
+        ProviderTab[] Tabs() => [.. w.All<Button>().Select(b => b.DataContext).OfType<ProviderTab>()];
+        Assert.Equal(["claude", "codex", "cursor", "antigravity", "grok"], Tabs().Select(t => t.Provider.Id));
+        Assert.Equal(["claude"], Shown()); // The one in use.
+        double Top() => w.Named<ItemsControl>("ModelTabs").TranslatePoint(default, w.Window)!.Value.Y;
+        var top = Top();
+
+        await w.ClickAsync(w.Button("Grok Build"));
+        Assert.Equal(["grok"], Shown());
+        Assert.Equal("grok", Tabs().Single(t => t.IsOpen).Provider.Id);
+        Assert.Equal("claude", w.Thread.Controller.Record.ProviderId); // Looking chooses nothing.
+        Assert.Equal(top, Top());
+        w.Shot("tabs");
+
+        // The arrows go from tab to tab, and around.
+        w.Named<TextBox>("ModelFilter").Focus();
+        await w.PressAsync(PhysicalKey.ArrowRight);
+        Assert.Equal(["claude"], Shown());
+        await w.PressAsync(PhysicalKey.ArrowLeft);
+        Assert.Equal(["grok"], Shown());
+
+        // A search looks through all of them. A tab ends it.
+        await w.TypeAsync("opus");
+        Assert.Equal(["claude", "cursor"], Shown());
+        Assert.DoesNotContain(Tabs(), t => t.IsOpen);
+        w.Shot("tabs-search");
+        await w.ClickAsync(w.Button("Cursor"));
+        Assert.Equal(["cursor"], Shown());
+        Assert.Equal("", w.Model.ActivePane.ModelPicker.Filter);
+
+        // What was chosen for a comparison stays so in the other tabs.
+        await w.ClickAsync(w.Button("Compare several"));
+        await w.ClickAsync(w.All<Button>().First(b => b.DataContext is AgentOption { Model.Id: "haiku" }));
+        await w.ClickAsync(w.Button("Grok Build"));
+        Assert.Equal([1, 0, 1, 0, 0], Tabs().Select(t => t.Chosen));
+        w.Button("Send to 2 agents");
+        w.Shot("tabs-compare");
+    });
+
+    [Fact]
+    public Task Effort_levels_are_those_of_the_model() => WindowHost.RunAsync(async w =>
+    {
+        foreach (var id in (string[])["codex", "cursor", "grok"]) w.Workspace.Settings.For(id).ExecutablePath = w.Workspace.Settings.For("claude").ExecutablePath;
+        await w.Workspace.ProbeAllAsync();
+        await w.ClickAsync(w.Button("Model"));
+        string[] Levels() => [.. w.All<Button>().Select(b => b.DataContext).OfType<EffortLevel>().Select(l => l.IsOn ? $"[{l.Name}]" : l.Name)];
+        string Title() => w.Model.ActivePane.ModelPicker.EffortTitle;
+        Button Row(string provider, string model) => w.All<Button>().First(b => b.DataContext is AgentOption o && o.Key == (provider, model));
+        double Top() => w.Named<ItemsControl>("ModelTabs").TranslatePoint(default, w.Window)!.Value.Y;
+        var top = Top();
+        Assert.Equal(["[Default]", "Low", "Medium", "High", "Extra high", "Max"], Levels()); // Claude does not say what it uses.
+
+        // Looking at another agent shows its levels, and chooses nothing.
+        await w.ClickAsync(w.Button("Grok Build"));
+        Assert.Equal(["Low", "[High]"], Levels());
+        Assert.Equal("claude", w.Thread.Controller.Record.ProviderId);
+        await w.ClickAsync(w.Button("Low"));
+        Assert.Equal(("grok", "low"), (w.Thread.Controller.Record.ProviderId, w.Thread.Controller.Record.Effort));
+        Assert.Equal(["[Low]", "High"], Levels());
+
+        await w.ClickAsync(Row("grok", "grok-4.6"));
+        Assert.Equal(("Effort for Grok 4.6", "Low"), (Title(), w.Thread.EffortLabel));
+        Assert.Equal(["[Low]", "High", "Extra high"], Levels());
+        await w.ClickAsync(w.Button("Extra high"));
+        w.Shot("effort-grok");
+        await w.ClickAsync(Row("grok", "grok-4.5")); // Has no such level, so its own counts.
+        Assert.Equal(["Low", "[High]"], Levels());
+        Assert.Equal((null, null), (w.Thread.Controller.Record.Effort, w.Thread.EffortLabel));
+
+        await w.ClickAsync(w.Button("Cursor"));
+        Assert.Equal(("No effort levels for Auto", 0), (Title(), Levels().Length));
+        Assert.Equal(top, Top());
+        w.Shot("effort-none");
+        await w.ClickAsync(Row("cursor", "haiku"));
+        Assert.Equal(["Thinking off", "[Thinking on]"], Levels());
+        await w.ClickAsync(w.Button("Thinking off"));
+        Assert.Equal(("false", "Thinking off"), (w.Thread.Controller.Record.Effort, w.Thread.EffortLabel));
+        w.Shot("effort-switch");
+    });
+
+    [Fact]
     public Task Another_agents_model_is_one_click_away() => WindowHost.RunAsync(async w =>
     {
         await w.SendAsync("hello");
@@ -323,12 +411,12 @@ public class WindowTests
         w.Model.NewThreadCommand.Execute(null);
         w.Workspace.Settings.For("cursor").ExecutablePath = w.Workspace.Settings.For("claude").ExecutablePath;
         await w.ClickAsync(w.Button("Model"));
-        w.Workspace.Settings.ModelCache["cursor"] = [new("default", "Default", []), new("fast", "Fast one", [])];
         await w.Workspace.ProbeAsync("cursor"); // Found while the list is open.
-        await w.UntilAsync(() => w.All<Button>().Any(b => b.DataContext is AgentOption { Model.Id: "fast" }), "the new agent's model");
-        await w.ClickAsync(w.All<Button>().First(b => b.DataContext is AgentOption { Model.Id: "fast" }));
-        Assert.Equal(("cursor", "fast", null), (w.Thread.Controller.Record.ProviderId, w.Thread.Controller.Record.Model, w.Thread.Controller.Record.Effort));
-        Assert.True(w.Model.AgentOptions.Single(o => o.IsCurrent).Model.Id == "fast");
+        await w.UntilAsync(() => w.All<Button>().Any(b => b.DataContext is ProviderTab { Provider.Id: "cursor" }), "the new agent's tab");
+        await w.ClickAsync(w.Button("Cursor"));
+        await w.ClickAsync(w.All<Button>().First(b => b.DataContext is AgentOption { Model.Id: "haiku", Provider.Id: "cursor" }));
+        Assert.Equal(("cursor", "haiku", null), (w.Thread.Controller.Record.ProviderId, w.Thread.Controller.Record.Model, w.Thread.Controller.Record.Effort));
+        Assert.True(w.Model.AgentOptions.Single(o => o.IsCurrent).Model.Id == "haiku");
 
         // The list belongs to one thread, so it goes away with it.
         w.Model.Select(earlier);
