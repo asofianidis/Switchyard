@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Switchyard.Core;
@@ -17,7 +18,8 @@ public sealed partial class PreviewViewModel(string dataFolder, Func<string, IEn
     /// <summary>Servers named in the terminals and by the agent.</summary>
     [ObservableProperty] public partial IReadOnlyList<string> Found { get; set; } = [];
 
-    public event Action? ReloadRequested;
+    /// <summary>True to load the address from the start, because nothing was there before.</summary>
+    public event Action<bool>? ReloadRequested;
     public event Action? BackRequested;
 
     public void Show(ThreadViewModel? thread)
@@ -48,11 +50,35 @@ public sealed partial class PreviewViewModel(string dataFolder, Func<string, IEn
         Problem = null;
         Address = page.ToString();
         Remember(Address);
-        if (page == Page) ReloadRequested?.Invoke();
+        if (page == Page) ReloadRequested?.Invoke(true);
         else Page = page;
     }
 
-    [RelayCommand] void Reload() { Problem = null; if (Page is not null) ReloadRequested?.Invoke(); }
+    [RelayCommand] void Reload() { if (Page is not null) ReloadRequested?.Invoke(Problem is not null); Problem = null; }
+
+    int _waiting;
+    partial void OnPageChanged(Uri? value) { _waiting++; if (value is not null) _ = WaitForServerAsync(value, _waiting); }
+
+    /// <summary>Not every web view tells when nobody answers. A server that is still starting is tried again until it is there.</summary>
+    async Task WaitForServerAsync(Uri page, int turn)
+    {
+        for (var failed = false; turn == _waiting; failed = true)
+        {
+            using var client = new TcpClient();
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try
+            {
+                await client.ConnectAsync(page.IdnHost, page.Port, limit.Token);
+                if (failed && turn == _waiting) { Problem = null; ReloadRequested?.Invoke(true); }
+                return;
+            }
+            catch (Exception e) when (e is SocketException or OperationCanceledException) { }
+            if (turn != _waiting) return;
+            Problem = $"{page.Authority} does not answer. The page appears once it does.";
+            await Task.Delay(1000);
+        }
+    }
+
     [RelayCommand] void Back() => BackRequested?.Invoke();
     [RelayCommand] void OpenInBrowser() => Platform.OpenLink(WebAddress.Read(Address)?.ToString());
 
@@ -62,7 +88,8 @@ public sealed partial class PreviewViewModel(string dataFolder, Func<string, IEn
         if (page?.Scheme is not ("http" or "https")) return;
         Address = page.ToString();
         if (ok) Remember(Address);
-        Problem = ok ? null : $"{page.Authority} did not answer. Is the server running?";
+        if (ok) Problem = null;
+        else Problem ??= $"{page.Authority} could not be loaded.";
     }
 
     void Remember(string? address)

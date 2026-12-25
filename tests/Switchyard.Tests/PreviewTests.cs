@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using Switchyard.App.ViewModels;
 using Switchyard.Core;
 
@@ -42,6 +44,24 @@ public class PreviewTests
         preview.Show(a);
         Assert.Equal(("http://localhost:3000/login", null), (preview.Address, preview.Problem));
         preview.Arrived(new Uri("http://localhost:3000/login"), false);
-        Assert.Contains("localhost:3000 did not answer", preview.Problem);
+        Assert.Contains("localhost:3000", preview.Problem);
+        preview.Show(null);
+    }
+
+    [Fact]
+    public async Task A_server_that_is_still_starting_is_waited_for()
+    {
+        await using var host = new TestHost();
+        int port;
+        using (var free = new TcpListener(IPAddress.Loopback, 0)) { free.Start(); port = ((IPEndPoint)free.LocalEndpoint).Port; }
+        var preview = new PreviewViewModel("", _ => []);
+        var loads = 0;
+        preview.ReloadRequested += afresh => { if (afresh) loads++; };
+        preview.Show(new ThreadViewModel(host.Workspace, host.Thread("acp")));
+        preview.OpenCommand.Execute($"127.0.0.1:{port}");
+        await TestHost.WaitAsync(() => preview.Problem?.Contains("does not answer") == true, 20);
+        using var server = new TcpListener(IPAddress.Loopback, port);
+        server.Start();
+        await TestHost.WaitAsync(() => loads == 1 && preview.Problem is null, 20);
     }
 }

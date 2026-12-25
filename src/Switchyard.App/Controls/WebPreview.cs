@@ -31,7 +31,11 @@ public sealed class WebPreview : Decorator
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e) { base.OnAttachedToVisualTree(e); ShowPage(); }
 
-    void Reload() => Try(() => { if (_view is { } view && !view.Refresh() && Preview?.Page is { } page) view.Navigate(page); });
+    void Reload(bool afresh) => Try(() =>
+    {
+        if (_view is null) ShowPage(); // Whatever was missing may be installed by now.
+        else if ((afresh || !_view.Refresh()) && WebAddress.Read(Preview?.Address ?? "") is { } page) _view.Navigate(page);
+    });
     void Back() => Try(() => { if (_view is { CanGoBack: true } view) view.GoBack(); });
 
     void ShowPage()
@@ -53,7 +57,7 @@ public sealed class WebPreview : Decorator
             view.NavigationStarted += (_, e) => e.Cancel = e.Request?.Scheme is not (null or "http" or "https" or "about" or "blob" or "data");
             view.NavigationCompleted += (_, e) => { if (view == _view) Preview?.Arrived(e.Request ?? view.Source, e.IsSuccess); };
             view.NewWindowRequested += (_, e) => { e.Handled = true; Platform.OpenLink(e.Request?.ToString()); };
-            view.ProcessTerminated += (_, _) => { Child = _view = null; preview.Problem = "The page crashed. Reload it by pressing Enter in its address."; preview.Page = null; };
+            view.ProcessTerminated += (_, _) => { Child = _view = null; preview.Problem = "The page crashed. Reload brings it back."; };
             view.Source = page;
             Child = _view = view;
         });
