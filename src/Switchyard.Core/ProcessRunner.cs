@@ -37,7 +37,7 @@ public static class ProcessRunner
     public static async Task<ProcessResult> RunAsync(
         string command, IEnumerable<string> args, string? cwd = null,
         IReadOnlyDictionary<string, string>? extraEnv = null, IReadOnlyDictionary<string, string>? baseEnv = null,
-        TimeSpan? timeout = null, string? input = null, CancellationToken ct = default)
+        TimeSpan? timeout = null, string? input = null, CancellationToken ct = default, int? outputLimit = null)
     {
         var env = ShellEnvironment.Copy(baseEnv ?? await ShellEnvironment.GetAsync());
         if (extraEnv is not null) foreach (var (k, v) in extraEnv) env[k] = v;
@@ -46,7 +46,7 @@ public static class ProcessRunner
 
         using var process = new Process { StartInfo = StartInfo(file, args, cwd, env) };
         process.Start();
-        var output = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var output = outputLimit is { } most ? ReadStartAsync(process, most) : process.StandardOutput.ReadToEndAsync(CancellationToken.None);
         var error = process.StandardError.ReadToEndAsync(CancellationToken.None);
         try
         {
@@ -61,6 +61,8 @@ public static class ProcessRunner
         try
         {
             await process.WaitForExitAsync(cts.Token);
+            // Ending it early was our choice, so that is not a failure.
+            if (outputLimit is { } enough && await output.WaitAsync(cts.Token) is var start && start.Length >= enough) return new ProcessResult(0, start, "");
             return new ProcessResult(process.ExitCode, await output.WaitAsync(cts.Token), await error.WaitAsync(cts.Token));
         }
         catch (OperationCanceledException)
@@ -69,6 +71,15 @@ public static class ProcessRunner
             ct.ThrowIfCancellationRequested();
             throw new TimeoutException($"'{System.IO.Path.GetFileName(file)}' did not finish within {limit.TotalSeconds:0} seconds.");
         }
+    }
+
+    /// <summary>Reads up to a number of characters, and ends the process if it has more to say.</summary>
+    static async Task<string> ReadStartAsync(Process process, int most)
+    {
+        var buffer = new char[most];
+        var length = await process.StandardOutput.ReadBlockAsync(buffer);
+        if (length == most) Kill(process);
+        return new string(buffer, 0, length);
     }
 
     public static void Kill(Process process)

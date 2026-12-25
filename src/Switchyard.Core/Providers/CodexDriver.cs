@@ -179,6 +179,7 @@ sealed class CodexSession : IAgentSession
     {
         var parameters = new JsonObject { ["cwd"] = _options.WorkingDirectory, ["approvalPolicy"] = Policy.Approval, ["sandbox"] = Policy.Sandbox };
         if (Model is { } model) parameters["model"] = model;
+        if (_options.OneQuestion) parameters["ephemeral"] = true;
         if (_options.ResumeId is { } id)
         {
             parameters["threadId"] = id;
