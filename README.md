@@ -67,7 +67,7 @@ dotnet run --project tests/Switchyard.Tests
 dotnet run --project tests/Switchyard.WindowTests
 ```
 
-Set `SWITCHYARD_LIVE_CLAUDE` to a signed-in `claude` executable to include the live tests, which use a little of your plan.
+Set `SWITCHYARD_LIVE_CLAUDE` to a signed-in `claude` executable to include the live tests, which use a little of your plan. `SWITCHYARD_LIVE_CODEX`, `SWITCHYARD_LIVE_CURSOR`, `SWITCHYARD_LIVE_ANTIGRAVITY` and `SWITCHYARD_LIVE_GROK` do the same for the other agents. Nobody has reported a run of those yet.
 
 ## Releases
 
