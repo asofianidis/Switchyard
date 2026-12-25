@@ -289,7 +289,7 @@ public sealed partial class ThreadViewModel : ObservableObject
     void LoadModels()
     {
         var record = Controller.Record;
-        Models = Provider is null ? [] : _workspace.GetModels(Provider.Id);
+        Models = Provider is null ? [] : _workspace.GetModels(Provider.Id, record.Model);
         Model = Models.FirstOrDefault(m => m.Id == record.Model) ?? Models.FirstOrDefault(m => m.Id == "default") ?? Models.FirstOrDefault();
         LoadEfforts();
         SyncLimits();

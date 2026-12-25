@@ -63,12 +63,12 @@ public class ContinueTests
                 """{"type":"mode","mode":"normal"}""",
                 """{"type":"user","uuid":"m","isMeta":true,"message":{"content":"caveat"}}""",
                 """{"type":"user","uuid":"a","parentUuid":"m","timestamp":"2025-01-01T10:00:00Z","message":{"content":"First <system-reminder>secret</system-reminder>"}}""",
-                """{"type":"assistant","uuid":"x","parentUuid":"a","message":{"content":[{"type":"text","text":"Abandoned"}]}}""",
+                """{"type":"assistant","uuid":"x","parentUuid":"a","message":{"model":"claude-sonnet-5-6","content":[{"type":"text","text":"Abandoned"}]}}""",
                 """{"type":"attachment","uuid":"h","parentUuid":"a"}""",
-                """{"type":"assistant","uuid":"b","parentUuid":"h","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}""",
+                """{"type":"assistant","uuid":"b","parentUuid":"h","message":{"model":"claude-haiku-5-5","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}""",
                 """{"type":"user","uuid":"c","parentUuid":"b","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"a.txt"}]}}""",
                 """{"type":"assistant","uuid":"s","parentUuid":"b","isSidechain":true,"message":{"content":[{"type":"text","text":"Subagent"}]}}""",
-                """{"type":"assistant","uuid":"d","parentUuid":"c","message":{"content":[{"type":"text","text":"Done"}]}}""",
+                """{"type":"assistant","uuid":"d","parentUuid":"c","message":{"model":"<synthetic>","content":[{"type":"text","text":"Done"}]}}""",
                 """{"type":"system","subtype":"compact_boundary","uuid":"e","parentUuid":null,"logicalParentUuid":"d"}""",
                 """{"type":"user","uuid":"f","parentUuid":"e","isCompactSummary":true,"message":{"content":"Summary"}}""",
                 """{"type":"user","uuid":"g","parentUuid":"f","message":{"content":"<command-name>/review</command-name><command-args>all</command-args>"}}""",
@@ -84,6 +84,8 @@ public class ContinueTests
 
             var events = new List<AgentEvent>();
             ClaudeHistory.Replay(home, "/work/my app", id, events.Add);
+            Assert.Equal("claude-haiku-5-5", Assert.Single(events.OfType<ModelUsed>()).Model); // Not from the abandoned branch, nor made up.
+            events.RemoveAll(e => e is ModelUsed);
             Assert.Equal(["First", "ls=a.txt", "Done", "/review all", "!ls"], events.Select(e => e switch { UserText u => u.Text, TextCompleted t => t.Text, ToolUpdated t => $"{t.Detail}={t.Output}", _ => "?" }));
             Assert.Throws<AgentException>(() => ClaudeHistory.Replay(home, "/work/my app", "none", events.Add));
         }

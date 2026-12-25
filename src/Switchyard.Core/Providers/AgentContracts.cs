@@ -26,6 +26,8 @@ public sealed record LimitsUpdated(IReadOnlyList<UsageWindow> Windows) : AgentEv
 /// <summary>The slash commands that the agent understands.</summary>
 public sealed record CommandsUpdated(IReadOnlyList<AgentCommand> Commands) : AgentEvent;
 public sealed record ModelsUpdated(IReadOnlyList<ModelOption> Models) : AgentEvent;
+/// <summary>The model that answered last in a conversation that is being read back.</summary>
+public sealed record ModelUsed(string Model) : AgentEvent;
 /// <summary>The agent itself moved to another mode, for example after a plan was approved.</summary>
 public sealed record ModeChanged(PermissionMode Mode) : AgentEvent;
 public sealed record Notice(string Text) : AgentEvent;
@@ -137,6 +139,9 @@ public sealed record DriverInfo(string Id, string Name, string Subscription, str
     public string? InstallHint { get; init; }
     public string? DocsUrl { get; init; }
     public IReadOnlyList<ModelOption> FallbackModels { get; init; } = [];
+
+    /// <summary>Describes a model that the agent does not list but runs when asked. Null when the agent runs only what it lists.</summary>
+    public Func<string, ModelOption>? Unlisted { get; init; }
 }
 
 public enum ServerState { Connected, Starting, NeedsSignIn, Failed, Off }
