@@ -212,9 +212,9 @@ public sealed class Workspace : IAsyncDisposable
             ProjectId = from.ProjectId, ProviderId = from.ProviderId, Model = from.Model, Effort = from.Effort, Mode = from.Mode,
             UseWorktree = from.UseWorktree, WorktreePath = from.WorktreePath, WorktreeBase = from.WorktreeBase, Folder = from.Folder, Title = $"{from.Title} (fork)",
         };
-        record.Entries = [.. source.Snapshot().Entries.TakeWhile(e => e != message).Select(e => new ThreadEntry
+        record.Entries = [.. source.Snapshot().Entries.TakeWhile(e => e != message).Where(e => e.Switch is not { Pending: true }).Select(e => new ThreadEntry
         {
-            Id = Guid.NewGuid().ToString("n"), Kind = e.Kind, Text = e.Text, Tool = e.Tool, Plan = e.Plan, At = e.At, Images = e.Images is null ? null : CopyImages(e.Images, record.Id),
+            Id = Guid.NewGuid().ToString("n"), Kind = e.Kind, Text = e.Text, Tool = e.Tool, Plan = e.Plan, Switch = e.Switch, At = e.At, Images = e.Images is null ? null : CopyImages(e.Images, record.Id),
         })];
         (record.Draft, record.DraftImages) = (message.Text, [.. CopyImages(message.Images ?? [], record.Id)]);
         return _threads[record.Id] = new ThreadController(this, record);
@@ -533,14 +533,14 @@ public sealed class Workspace : IAsyncDisposable
     /// <summary>What the agents used, by day, agent and project.</summary>
     public IReadOnlyList<UsageDay> GetUsage() { lock (_usage) return [.. _usage]; }
 
-    internal void AddUsage(ThreadRecord thread, int turns, SessionTotals? used = null)
+    internal void AddUsage(string projectId, string providerId, int turns, SessionTotals? used = null)
     {
-        if (FindProject(thread.ProjectId) is not { } project) return; // Removed just now.
+        if (FindProject(projectId) is not { } project) return; // Removed just now.
         var today = DateOnly.FromDateTime(DateTime.Now);
         lock (_usage)
         {
-            var day = _usage.Find(d => d.Date == today && d.ProviderId == thread.ProviderId && d.ProjectId == project.Id);
-            if (day is null) _usage.Add(day = new UsageDay { Date = today, ProviderId = thread.ProviderId, ProjectId = project.Id });
+            var day = _usage.Find(d => d.Date == today && d.ProviderId == providerId && d.ProjectId == project.Id);
+            if (day is null) _usage.Add(day = new UsageDay { Date = today, ProviderId = providerId, ProjectId = project.Id });
             day.ProjectName = project.Name;
             day.Turns += turns;
             day.Input += used?.Input ?? 0;

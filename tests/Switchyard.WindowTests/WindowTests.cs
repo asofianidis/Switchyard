@@ -315,6 +315,32 @@ public class WindowTests
     });
 
     [Fact]
+    public Task Another_agent_can_take_over_and_the_thread_says_so() => WindowHost.RunAsync(async w =>
+    {
+        w.Workspace.Settings.For("codex").ExecutablePath = w.Workspace.Settings.For("claude").ExecutablePath;
+        await w.Workspace.ProbeAllAsync();
+        await w.SendAsync("which model");
+        await w.UntilAsync(() => !w.Thread.IsBusy && w.Thread.Entries.Count == 2, "the first answer");
+        string[] Notices() => [.. w.All<SelectableTextBlock>().Where(t => t.DataContext is SwitchEntry).Select(t => t.Text!)];
+
+        await w.ClickAsync(w.Button("Model"));
+        await w.ClickAsync(w.All<Button>().First(b => b.DataContext is AgentOption { Model.Id: "sonnet" }));
+        Assert.Equal(["Model changed from Default (Opus 5.6) to Sonnet 5.6."], Notices());
+        await w.ClickAsync(w.Button("Codex"));
+        await w.ClickAsync(w.All<Button>().First(b => b.DataContext is AgentOption { Provider.Id: "codex", Model.Id: "default" }));
+        Assert.StartsWith("Switched from Claude (Default (Opus 5.6)) to Codex (Default).", Assert.Single(Notices()));
+        await w.PressAsync(PhysicalKey.Escape);
+
+        await w.SendAsync("and you");
+        await w.UntilAsync(() => !w.Thread.IsBusy && w.Thread.Entries.Count == 5, "the answer of the other agent");
+        Assert.IsType<SwitchEntry>(w.Thread.Entries[2]);
+        w.Shot("switch");
+        w.Model.Theme = AppTheme.Dark;
+        try { await w.PumpAsync(); w.Shot("switch-dark"); }
+        finally { w.Model.Theme = AppTheme.System; }
+    });
+
+    [Fact]
     public Task Older_models_are_folded_away_but_found() => WindowHost.RunAsync(async w =>
     {
         await w.UntilAsync(() => w.Thread.ModelLabel == "Opus 5.6", "the version behind the default");

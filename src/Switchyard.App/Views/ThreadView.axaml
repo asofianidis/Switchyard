@@ -128,6 +128,14 @@
     <DataTemplate DataType="vm:NoticeEntry">
       <SelectableTextBlock Text="{Binding Text}" Classes="faint" Foreground="{DynamicResource InkFaint}" FontSize="12" TextWrapping="Wrap" Margin="0,6" />
     </DataTemplate>
+    <DataTemplate DataType="vm:SwitchEntry">
+      <Border Background="{DynamicResource Sunken}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="10" Padding="12,9" Margin="0,8">
+        <Grid ColumnDefinitions="Auto,*">
+          <c:Icon Kind="Switch" Size="15" Classes="accent" VerticalAlignment="Top" Margin="0,2,10,0" />
+          <SelectableTextBlock Grid.Column="1" Text="{Binding Text}" Classes="soft" TextWrapping="Wrap" />
+        </Grid>
+      </Border>
+    </DataTemplate>
     <DataTemplate DataType="vm:ErrorEntry">
       <Border Background="{DynamicResource HaltWash}" CornerRadius="12" Padding="14,11" Margin="0,6">
         <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" LineHeight="20" />

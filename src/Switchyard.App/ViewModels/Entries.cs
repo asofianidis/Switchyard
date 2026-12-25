@@ -18,6 +18,7 @@ public abstract class EntryViewModel(ThreadEntry entry) : ObservableObject
         EntryKind.Tool => new ToolEntry(entry),
         EntryKind.Plan => new PlanEntry(entry),
         EntryKind.Error => new ErrorEntry(entry),
+        _ when entry.Switch is not null => new SwitchEntry(entry),
         _ => new NoticeEntry(entry),
     };
 }
@@ -47,6 +48,8 @@ public sealed partial class UserEntry(ThreadEntry entry) : TextEntry(entry)
 }
 public sealed class AssistantEntry(ThreadEntry entry) : TextEntry(entry);
 public sealed class NoticeEntry(ThreadEntry entry) : TextEntry(entry);
+/// <summary>Another agent or model goes on from here.</summary>
+public sealed class SwitchEntry(ThreadEntry entry) : TextEntry(entry);
 public sealed class ErrorEntry(ThreadEntry entry) : TextEntry(entry);
 
 public sealed partial class ReasoningEntry(ThreadEntry entry) : TextEntry(entry)
