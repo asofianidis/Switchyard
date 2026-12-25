@@ -30,6 +30,7 @@ public sealed class ThreadController : IAsyncDisposable
     readonly SemaphoreSlim _files = new(1, 1);
     ThreadEntry? _turn;
     Task<string?> _before = Task.FromResult<string?>(null);
+    Task<(string? Branch, string? Commit)?> _began = Task.FromResult<(string? Branch, string? Commit)?>(null);
     bool _noSnapshots;
     volatile bool _shared;
     bool _stopping;
@@ -182,6 +183,69 @@ public sealed class ThreadController : IAsyncDisposable
         Changed?.Invoke(this);
     }
 
+    /// <summary>Marks the thread as done, or takes that back. A new message takes it back too.</summary>
+    public void SetSettled(bool settled)
+    {
+        lock (_gate)
+        {
+            if (settled == Record.SettledAt is not null || settled && (_busy || _requests.Count > 0)) return;
+            if (settled) Record.SettledAt = DateTimeOffset.Now;
+            else (Record.SettledAt, Record.ReopenedAt) = (null, DateTimeOffset.Now);
+            ScheduleSave();
+        }
+        Changed?.Invoke(this);
+    }
+
+    /// <summary>Settles the thread when its pull request was merged after the user last turned to it.</summary>
+    public void SettleIfMerged(PullRequest pr)
+    {
+        lock (_gate)
+        {
+            if (pr.MergedAt is not { } at || pr.HeadBranch != Record.Branch || at < Record.CreatedAt || at < Record.ReopenedAt) return;
+            if (Record.Entries.LastOrDefault(e => e.Kind == EntryKind.User) is { } last && at < last.At) return;
+        }
+        SetSettled(true);
+    }
+
+    public void SetBranch(string branch)
+    {
+        lock (_gate)
+        {
+            if (Record.Branch == branch) return;
+            Record.Branch = branch;
+            ScheduleSave();
+        }
+    }
+
+    /// <summary>
+    /// Remembers the branch, because the folder may be on another one by the time it is merged. In the project's own folder,
+    /// which others use too, it only counts when it is not where the turn began: the turn switched to it or committed on it.
+    /// </summary>
+    internal async Task FindBranchAsync((string? Branch, string? Commit)? began = null)
+    {
+        if (!GitService.LooksLikeRepository(WorkingDirectory) || Record.WorktreePath is null && began is null) return;
+        try
+        {
+            var now = await _workspace.Git.GetHeadAsync(WorkingDirectory);
+            if (now.Branch is not { } branch || branch == Record.Branch || Record.WorktreePath is null && now == began) return;
+            if (await _workspace.IsWorkBranchAsync(_workspace.GetProject(Record.ProjectId), WorkingDirectory, branch)) SetBranch(branch);
+        }
+        catch (GitException e) { Log.Write($"Could not find the branch of a thread: {e.Message}"); }
+    }
+
+    /// <summary>What is checked out as a turn begins.</summary>
+    async Task<(string? Branch, string? Commit)?> HeadAsync()
+    {
+        try { return GitService.LooksLikeRepository(WorkingDirectory) ? await _workspace.Git.GetHeadAsync(WorkingDirectory) : null; }
+        catch (GitException) { return null; }
+    }
+
+    /// <summary>With another thread at work in the same folder, there is no telling whose branch it is.</summary>
+    async Task FindBranchAsync(Task<(string? Branch, string? Commit)?> began, bool shared) => await FindBranchAsync(shared ? null : await began);
+
+    /// <summary>The agent has something new, so the thread is open again, also after a merge.</summary>
+    void Unsettle() { if (Record.SettledAt is not null) (Record.SettledAt, Record.ReopenedAt) = (null, DateTimeOffset.Now); }
+
     /// <summary>The comparison is over for this thread.</summary>
     public void LeaveGroup()
     {
@@ -200,6 +264,7 @@ public sealed class ThreadController : IAsyncDisposable
     {
         lock (_gate)
         {
+            Record.SettledAt = null;
             if (_busy) Record.Queue.Add(prompt);
             else { _busy = true; Status = ThreadStatus.Starting; _ = RunAsync(prompt); }
         }
@@ -317,7 +382,7 @@ public sealed class ThreadController : IAsyncDisposable
             {
                 _shared = false;
                 foreach (var other in _workspace.Threads.Where(t => t != this && t.IsBusy && t.WorkingDirectory == WorkingDirectory)) _shared = other._shared = true;
-                lock (_gate) _before = SnapshotAsync(); // Alongside the agent, which is starting.
+                lock (_gate) (_before, _began) = (SnapshotAsync(), HeadAsync()); // Alongside the agent, which is starting.
             }
             var fresh = handoff is not null || Record.NativeSessionId is null;
             IAgentSession session;
@@ -339,6 +404,7 @@ public sealed class ThreadController : IAsyncDisposable
             if (stopped) { Finish(new TurnCompleted(TurnOutcome.Interrupted)); return; }
             Touch();
             await _before;
+            await _began;
             var message = prompt.ForAgent();
             // A command has to stay as it was typed, so the note waits for the next message.
             if (_setupNote is { } note && !message.Text.StartsWith('/')) { message = message with { Text = $"{message.Text}\n\n{note}".Trim() }; _setupNote = null; }
@@ -670,8 +736,8 @@ public sealed class ThreadController : IAsyncDisposable
                     Status = ThreadStatus.Starting;
                     _ = RunAsync(_prompt, retry: true);
                     break;
-                case TurnStarted: _busy = true; Status = ThreadStatus.Running; break;
-                case InputRequested r: _requests.Add(r.Request); Status = ThreadStatus.NeedsInput; break;
+                case TurnStarted: if (!_busy) Unsettle(); _busy = true; Status = ThreadStatus.Running; break;
+                case InputRequested r: Unsettle(); _requests.Add(r.Request); Status = ThreadStatus.NeedsInput; break;
                 case InputWithdrawn w:
                     if (_requests.Find(r => r.Id == w.RequestId) is not { } withdrawn) break;
                     _requests.Remove(withdrawn);
@@ -734,6 +800,8 @@ public sealed class ThreadController : IAsyncDisposable
         lock (_gate)
         {
             if (!_busy) return;
+            _ = FindBranchAsync(_began, _shared);
+            _began = Task.FromResult<(string? Branch, string? Commit)?>(null);
             foreach (var entry in Record.Entries.Where(e => e.Streaming))
             {
                 entry.Streaming = false;

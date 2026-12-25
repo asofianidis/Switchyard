@@ -53,6 +53,51 @@ public class WindowTests
     });
 
     [Fact]
+    public Task The_sidebar_can_be_an_inbox() => WindowHost.RunAsync(async w =>
+    {
+        await w.SendAsync("hello");
+        await w.UntilAsync(() => w.Thread is { IsBusy: false, Entries.Count: 2 }, "an answer");
+        w.Model.AddProject(Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(w.Repo)!, "second")).FullName);
+        await w.SendAsync("slow");
+        await w.UntilAsync(() => w.Thread.Status == ThreadStatus.Running, "work");
+        w.Model.ToggleSettingsCommand.Execute(null);
+        await w.PumpAsync();
+        w.All<TabControl>().First(t => t.Items.Count > 2).SelectedIndex = 1;
+        await w.PumpAsync();
+        await w.ClickAsync(w.All<ToggleSwitch>().Single(t => Avalonia.Automation.AutomationProperties.GetName(t) == "Inbox sidebar"));
+        Assert.True(w.Model.InboxSidebar);
+        w.Shot("inbox-setting");
+        w.Model.ToggleSettingsCommand.Execute(null);
+        await w.PumpAsync();
+        var (rests, works) = (w.Model.Waiting.Threads.Single(), w.Model.Working.Threads.Single());
+        w.Shot("inbox");
+
+        var settle = w.All<Button>().Single(b => b.Classes.Contains("settle"));
+        Assert.Equal(0, settle.Opacity);
+        w.Window.MouseMove(settle.TranslatePoint(new Point(-80, 8), w.Window)!.Value);
+        await w.PumpAsync();
+        Assert.Equal(1, settle.Opacity); // It takes the place of the age.
+        Assert.Equal(0, w.All<TextBlock>().First(t => t.Classes.Contains("age") && t.DataContext == rests).Opacity);
+        w.Shot("inbox-hover");
+        await w.ClickAsync(settle);
+        Assert.Same(rests, w.Model.Settled.Threads.Single());
+        Assert.Same(works, w.Model.Selected); // The row under the button was not clicked.
+        w.Shot("inbox-settled");
+        w.Model.Select(rests);
+        await w.PumpAsync();
+        await w.ClickAsync(w.All<Button>().Single(b => b.Content as string == "Reopen"));
+        Assert.Same(rests, w.Model.Waiting.Threads.Single());
+
+        await w.ClickAsync(w.Button("New thread"));
+        Assert.Equal(["repo", "second"], w.Model.Picker!.Items.Select(i => i.Title));
+        w.Model.Picker.CancelCommand.Execute(null);
+        w.Model.InboxSidebar = false;
+        await w.PumpAsync();
+        w.Shot("projects");
+        await works.Controller.StopAsync();
+    });
+
+    [Fact]
     public Task Quitting_asks_about_programs_in_a_terminal() => WindowHost.RunAsync(async w =>
     {
         await w.ClickAsync(w.Button("Terminal"));
