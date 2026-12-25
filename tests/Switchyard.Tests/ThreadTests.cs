@@ -76,6 +76,23 @@ public class ThreadTests
     }
 
     [Fact]
+    public async Task Stopping_right_after_sending_works()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("acp");
+        for (var i = 0; i < 3; i++)
+        {
+            thread.Send(new Prompt("slow", []));
+            await thread.StopAsync(); // Before the turn has got anywhere.
+            await WaitAsync(() => !thread.IsBusy, 5);
+            Assert.Equal(ThreadStatus.Idle, thread.Status);
+        }
+        thread.Send(new Prompt("hello", [])); // An earlier stop does not carry over.
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Contains("echo: hello", Said(thread));
+    }
+
+    [Fact]
     public async Task Queued_messages_run_in_order()
     {
         await using var host = new TestHost();

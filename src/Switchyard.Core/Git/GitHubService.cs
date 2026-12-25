@@ -22,6 +22,7 @@ public sealed partial record PullRequest(int Number, string Title, string Url, s
     public string? NodeId { get; init; }
     public IReadOnlyList<ReviewThread> Threads { get; init; } = [];
     public bool AutoMerge { get; init; }
+    public DateTimeOffset? MergedAt { get; init; }
     public int Additions { get; init; }
     public int Deletions { get; init; }
     public IReadOnlyList<PullRequestCheck> Checks { get; init; } = [];
@@ -56,7 +57,7 @@ public sealed class GitHubException(string message) : Exception(message);
 /// <summary>GitHub through the user's signed-in `gh`, so Switchyard never holds a token.</summary>
 public sealed class GitHubService(Func<string, IReadOnlyList<string>, string?, Task<ProcessResult>>? run = null)
 {
-    const string Summary = "number,title,url,state,isDraft,headRefName,baseRefName,author,reviewDecision,mergeable,additions,deletions,statusCheckRollup,isCrossRepository,headRefOid,autoMergeRequest,id";
+    const string Summary = "number,title,url,state,isDraft,headRefName,baseRefName,author,reviewDecision,mergeable,additions,deletions,statusCheckRollup,isCrossRepository,headRefOid,autoMergeRequest,mergedAt,id";
     static readonly Dictionary<string, string> Quiet = new() { ["GH_PROMPT_DISABLED"] = "1", ["GH_NO_UPDATE_NOTIFIER"] = "1", ["NO_COLOR"] = "1", ["GIT_TERMINAL_PROMPT"] = "0" };
 
     string? _me;
@@ -133,6 +134,24 @@ public sealed class GitHubService(Func<string, IReadOnlyList<string>, string?, T
     public async Task<IReadOnlyList<PullRequest>> ListOpenAsync(string path) =>
         (Parse(await RunAsync(path, ["pr", "list", "--limit", "50", "--json", Summary])) as JsonArray)?.OfType<JsonObject>().Select(Read).ToList() ?? [];
 
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _defaults = new();
+
+    /// <summary>The default branch on GitHub. Asked once for each folder.</summary>
+    public async Task<string> GetDefaultBranchAsync(string path)
+    {
+        if (_defaults.TryGetValue(path, out var known)) return known;
+        var name = Parse(await RunAsync(path, ["repo", "view", "--json", "defaultBranchRef"])).Obj("defaultBranchRef").Str("name");
+        return _defaults[path] = name is { Length: > 0 } ? name : throw new GitHubException("GitHub did not name a default branch.");
+    }
+
+    /// <summary>The pull requests merged lately, without those from other people's forks, whose branches can have the same names.</summary>
+    public async Task<IReadOnlyList<PullRequest>> ListMergedAsync(string path)
+    {
+        var list = (Parse(await RunAsync(path, ["pr", "list", "--state", "merged", "--search", "sort:updated-desc", "--limit", "100", "--json", "number,title,url,state,headRefName,baseRefName,author,isCrossRepository,mergedAt"])) as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
+        var me = list.Any(p => p.Flag("isCrossRepository")) ? await MeAsync(path) : null;
+        return [.. list.Where(p => !p.Flag("isCrossRepository") || me is not null && p.Obj("author").Str("login") == me).Select(Read)];
+    }
+
     public async Task<string> CreateAsync(string path, string title, string body, string? baseBranch, bool draft)
     {
         List<string> args = ["pr", "create", "--title", title, "--body-file", "-"];
@@ -194,6 +213,7 @@ public sealed class GitHubService(Func<string, IReadOnlyList<string>, string?, T
         Mergeable = p.Str("mergeable"),
         HeadCommit = p.Str("headRefOid"),
         NodeId = p.Str("id"),
+        MergedAt = p.Str("mergedAt") is { Length: > 0 } merged ? Date(merged) : null,
         AutoMerge = p.Obj("autoMergeRequest") is not null,
         Additions = (int)(p.Long("additions") ?? 0),
         Deletions = (int)(p.Long("deletions") ?? 0),
