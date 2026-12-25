@@ -520,7 +520,7 @@ sealed class ClaudeSession : IAgentSession
                 _emit(new ToolOutputDelta(id, $"Result:\n{output}"));
                 output = null;
             }
-            _emit(new ToolUpdated(id, Title: title, Output: output, Status: failed ? ToolStatus.Failed : ToolStatus.Completed));
+            _emit(new ToolUpdated(id, Title: title, Output: output, Status: failed ? ToolStatus.Failed : ToolStatus.Completed) { Images = ClaudeTools.ImagesOf(block) });
         }
     }
 
@@ -594,6 +594,9 @@ static class ClaudeTools
     public static bool IsHidden(string? name) => name is "AskUserQuestion" or "ExitPlanMode" or "TodoWrite" or "TaskCreate" or "TaskUpdate" or "TaskList" or "TaskGet";
 
     public static string OutputOf(JsonObject result) => result.Str("content") ?? string.Join('\n', result.Items("content").Select(c => c.Str("text")).Where(t => t is not null));
+
+    public static IReadOnlyList<ToolImage> ImagesOf(JsonObject result) => [.. result.Items("content").Where(c => c.Str("type") == "image")
+        .Select(c => c.Obj("source")).Where(s => s.Str("data") is not null).Select(s => new ToolImage(null, s.Str("data"), s.Str("media_type")))];
 
     public static ToolKind KindOf(string? name) => name switch
     {

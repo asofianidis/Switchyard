@@ -31,6 +31,20 @@ public class WindowTests
     });
 
     [Fact]
+    public Task An_image_from_a_tool_shows_when_its_row_opens() => WindowHost.RunAsync(async w =>
+    {
+        await w.SendAsync("picture");
+        await w.UntilAsync(() => w.Thread is { IsBusy: false, Entries.Count: 2 }, "the tool");
+        var tool = Assert.IsType<ToolEntry>(w.Thread.Entries[1]);
+        Assert.Equal("1 image", tool.Counts);
+        bool Shown() => w.All<Image>().Any(i => i.IsEffectivelyVisible && i.DataContext is ImageViewModel && i.Source is not null);
+        Assert.False(Shown());
+        tool.ToggleCommand.Execute(null);
+        await w.UntilAsync(Shown, "the image");
+        w.Shot("tool-image");
+    });
+
+    [Fact]
     public Task A_thread_can_start_without_a_project() => WindowHost.RunAsync(async w =>
     {
         await w.ClickAsync(w.Button("New thread without a project"));

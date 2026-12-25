@@ -232,7 +232,7 @@ public sealed class Workspace : IAsyncDisposable
         };
         record.Entries = [.. source.Snapshot().Entries.TakeWhile(e => e != message).Where(e => e.Switch is not { Pending: true }).Select(e => new ThreadEntry
         {
-            Id = Guid.NewGuid().ToString("n"), Kind = e.Kind, Text = e.Text, Tool = e.Tool, Plan = e.Plan, Switch = e.Switch, At = e.At, Images = e.Images is null ? null : CopyImages(e.Images, record.Id),
+            Id = Guid.NewGuid().ToString("n"), Kind = e.Kind, Text = e.Text, Tool = e.Tool is { Images: { } shown } tool ? tool with { Images = CopyImages(shown, record.Id) } : e.Tool, Plan = e.Plan, Switch = e.Switch, At = e.At, Images = e.Images is null ? null : CopyImages(e.Images, record.Id),
         })];
         (record.Draft, record.DraftImages) = (message.Text, [.. CopyImages(message.Images ?? [], record.Id)]);
         return _threads[record.Id] = new ThreadController(this, record);
@@ -243,7 +243,7 @@ public sealed class Workspace : IAsyncDisposable
     {
         path = Path.GetFullPath(path);
         if (!path.StartsWith(Store.Home + Path.DirectorySeparatorChar, StringComparison.Ordinal) || !File.Exists(path)) return path;
-        var copy = Store.NewImagePath(threadId);
+        var copy = Store.NewImagePath(threadId, Path.GetExtension(path));
         File.Copy(path, copy);
         return copy;
     })];

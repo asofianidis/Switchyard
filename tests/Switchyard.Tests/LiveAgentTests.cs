@@ -34,6 +34,26 @@ public class LiveAgentTests
     }
 
     [Theory, InlineData("claude"), InlineData("codex")]
+    public async Task An_image_that_the_agent_looks_at_is_shown(string agent)
+    {
+        var variable = $"SWITCHYARD_LIVE_{agent.ToUpperInvariant()}";
+        var executable = Environment.GetEnvironmentVariable(variable);
+        Assert.SkipWhen(string.IsNullOrEmpty(executable), $"{variable} is not set.");
+        await using var host = new TestHost();
+        host.Workspace.Settings.For(agent).ExecutablePath = executable;
+        await using var workspace = new Workspace(new AppStore(Path.Combine(host.Root, "live")), new ProviderCatalog(host.Workspace.Settings));
+        var fake = host.Thread("claude");
+        fake.Send(new Prompt("picture", [])); // Only to get a picture.
+        await WaitAsync(() => !fake.IsBusy);
+        File.Copy(fake.Snapshot().Entries.Single(e => e.Tool is not null).Tool!.Images![0], Path.Combine(host.Project.Path, "shot.png"));
+        var thread = workspace.CreateThread(workspace.AddProject(host.Project.Path).Id, agent, null, null, PermissionMode.Ask, false);
+        thread.Send(new Prompt("Look at the image shot.png in this folder with your own tool for images, not with a script. Which color is it? Answer with one word.", []));
+        await WaitAsync(() => thread.Status == ThreadStatus.NeedsInput || !thread.IsBusy, 180);
+        var shown = thread.Snapshot().Entries.SelectMany(e => e.Tool?.Images ?? []).ToList();
+        Assert.True(File.Exists(Assert.Single(shown)));
+    }
+
+    [Theory, InlineData("claude"), InlineData("codex")]
     public async Task In_auto_the_agent_reviews_for_itself(string agent)
     {
         var variable = $"SWITCHYARD_LIVE_{agent.ToUpperInvariant()}";

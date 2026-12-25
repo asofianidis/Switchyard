@@ -128,7 +128,7 @@ static partial class ClaudeHistory
                 var result = results.GetValueOrDefault(tool);
                 emit(ClaudeTools.Describe(block.Str("name") ?? "Tool", block.Obj("input") ?? []) with
                 {
-                    ItemId = tool, Output = result is null ? null : ClaudeTools.OutputOf(result),
+                    ItemId = tool, Output = result is null ? null : ClaudeTools.OutputOf(result), Images = result is null ? [] : ClaudeTools.ImagesOf(result),
                     Status = result is null ? ToolStatus.Cancelled : result.Flag("is_error") ? ToolStatus.Failed : ToolStatus.Completed,
                 });
             }

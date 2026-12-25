@@ -935,6 +935,7 @@ public sealed class ThreadController : IAsyncDisposable
             Detail = Relative(t.Detail) ?? current.Detail,
             Output = t.Output is null ? current.Output : Clip(t.Output),
             Diff = t.Diff is { Length: > 0 } ? t.Diff : current.Diff,
+            Images = t.Images.Select(i => i.Path ?? _workspace.Store.SaveToolImage(Record.Id, i.Data ?? "", i.Type)).OfType<string>().ToList() is { Count: > 0 } images ? images : current.Images,
             Status = t.Status ?? current.Status,
         };
         entry.Streaming = entry.Tool.Status == ToolStatus.Running;

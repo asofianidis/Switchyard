@@ -100,6 +100,19 @@
               <ScrollViewer MaxHeight="360" HorizontalScrollBarVisibility="Auto" IsVisible="{Binding Diff, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Margin="0,0,0,8">
                 <c:DiffView FilePath="{Binding Detail}" Text="{Binding Diff}" FontFamily="{StaticResource Mono}" Added="{DynamicResource AddedWash}" Removed="{DynamicResource RemovedWash}" Muted="{DynamicResource InkFaint}" />
               </ScrollViewer>
+              <ItemsControl ItemsSource="{Binding Images}" IsVisible="{Binding Images.Count}" Margin="12,4,12,8">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ImageViewModel">
+                    <Button Classes="quiet small" Padding="0" Margin="0,0,8,4" Command="{Binding OpenCommand}" ToolTip.Tip="{Binding Path}" AutomationProperties.Name="{Binding Name}">
+                      <Panel>
+                        <Image Source="{Binding Preview}" MaxHeight="160" MaxWidth="280" StretchDirection="DownOnly" />
+                        <TextBlock Text="{Binding Name}" Classes="faint" Margin="8,4" IsVisible="{Binding Preview, Converter={x:Static ObjectConverters.IsNull}}" />
+                      </Panel>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
               <ScrollViewer MaxHeight="280" HorizontalScrollBarVisibility="Auto" IsVisible="{Binding Output, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <SelectableTextBlock Text="{Binding Output}" Classes="mono" Foreground="{DynamicResource InkSoft}" Margin="12,4,12,12" LineHeight="17" />
               </ScrollViewer>
