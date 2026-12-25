@@ -26,6 +26,7 @@ string[] skills = [];
 var turns = 0;
 var settings = "";
 var told = "";
+var asks = false;
 var reviewer = "";
 long next = 100;
 // Real agents keep a session's mode across processes, so this one does too.
@@ -53,10 +54,20 @@ static string TextOf(JsonNode content) => content.AsArray().FirstOrDefault(c => 
 
 async Task<string> Turn(string text)
 {
+    if (!codex && text.EndsWith("form") && !asks) { Say("cannot ask"); return "end_turn"; }
+    if (!codex && text == "take back")
+    {
+        var asked = Ask("elicitation/create", new JsonObject { ["sessionId"] = "s1", ["mode"] = "url", ["message"] = "Sign in", ["elicitationId"] = "e", ["url"] = "https://example.com/x" });
+        await Task.Delay(300);
+        Notify("$/cancel_request", new JsonObject { ["requestId"] = next - 1 });
+        await asked;
+        Say("taken back");
+        return "end_turn";
+    }
     if (text.EndsWith("form"))
     {
         JsonObject Field(string type, string? key = null, JsonNode? value = null) { var f = new JsonObject { ["type"] = type }; if (key is not null) f[key] = value; return f; }
-        var r = await Ask("mcpServer/elicitation/request", new JsonObject { ["threadId"] = "t1", ["serverName"] = "tracker", ["mode"] = "form", ["message"] = "Details", ["requestedSchema"] = new JsonObject
+        var r = await Ask(codex ? "mcpServer/elicitation/request" : "elicitation/create", new JsonObject { ["threadId"] = "t1", ["sessionId"] = "s1", ["serverName"] = "tracker", ["mode"] = "form", ["message"] = "Details", ["requestedSchema"] = new JsonObject
         {
             ["type"] = "object", ["required"] = new JsonArray("count", "size"),
             ["properties"] = new JsonObject
@@ -71,7 +82,7 @@ async Task<string> Turn(string text)
     }
     if (text.EndsWith("link"))
     {
-        var r = await Ask("mcpServer/elicitation/request", new JsonObject { ["threadId"] = "t1", ["serverName"] = "tracker", ["mode"] = "url", ["message"] = "Sign in", ["url"] = "https://example.com/x" });
+        var r = await Ask(codex ? "mcpServer/elicitation/request" : "elicitation/create", new JsonObject { ["threadId"] = "t1", ["sessionId"] = "s1", ["serverName"] = "tracker", ["mode"] = "url", ["message"] = "Sign in", ["url"] = "https://example.com/x" });
         Say(r!["action"]!.GetValue<string>());
         return "end_turn";
     }
@@ -188,6 +199,7 @@ while (Console.In.ReadLine() is { } line)
             Reply(new JsonObject { ["protocolVersion"] = 1, ["authMethods"] = new JsonArray(), ["_meta"] = new JsonObject { ["modelState"] = GrokModels() } });
             break;
         case "initialize":
+            asks = p!["clientCapabilities"]?["elicitation"]?["form"] is not null;
             Reply(new JsonObject { ["protocolVersion"] = 1, ["agentCapabilities"] = new JsonObject { ["loadSession"] = true, ["sessionCapabilities"] = new JsonObject { ["list"] = new JsonObject() } }, ["authMethods"] = new JsonArray() });
             break;
         case "session/new" when vendor == "options": Reply(new JsonObject { ["sessionId"] = "s1", ["configOptions"] = SessionOptions("haiku") }); break;

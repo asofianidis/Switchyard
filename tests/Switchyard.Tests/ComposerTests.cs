@@ -117,13 +117,30 @@ public class ComposerTests
     }
 
     [Fact]
-    public async Task Forms_from_mcp_servers_are_shown_and_checked()
+    public async Task A_question_that_the_agent_takes_back_goes_away()
     {
         await using var host = new TestHost();
-        var view = new ThreadViewModel(host.Workspace, host.Thread("codex"));
+        var view = new ThreadViewModel(host.Workspace, host.Thread("acp"));
+        view.Controller.Send(new Prompt("take back", []));
+        await AskedAsync(view);
+        await WaitAsync(() => !view.Controller.IsBusy);
+        Assert.Equal((0, "taken back"), (view.Controller.Snapshot().Requests.Count, Said(view.Controller)));
+
+        view.Controller.Send(new Prompt("form", []));
+        await AskedAsync(view);
+        await view.Controller.StopAsync();
+        Assert.Empty(view.Controller.Snapshot().Requests);
+        Assert.EndsWith("""{"action":"cancel"}""", Said(view.Controller));
+    }
+
+    [Theory, InlineData("codex", "tracker"), InlineData("acp", "Fake")]
+    public async Task Forms_from_servers_and_agents_are_shown_and_checked(string agent, string asks)
+    {
+        await using var host = new TestHost();
+        var view = new ThreadViewModel(host.Workspace, host.Thread(agent));
         view.Controller.Send(new Prompt("form", []));
         var request = await AskedAsync(view);
-        Assert.Equal("tracker: Details", request.Heading);
+        Assert.Equal($"{asks}: Details", request.Heading);
         QuestionViewModel Field(string id) => request.Questions.Single(q => q.Question.Id == id);
         void Pick(string id, string label) => Field(id).PickCommand.Execute(Field(id).Options.Single(o => o.Option.Label == label));
 

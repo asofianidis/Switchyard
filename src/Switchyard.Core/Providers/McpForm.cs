@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 
 namespace Switchyard.Core.Providers;
 
-/// <summary>Turns the form an MCP server asks for, a flat JSON schema, into questions and the answers back into values.</summary>
+/// <summary>Turns the form that an MCP server or an agent asks for, a flat JSON schema, into questions and the answers back into values.</summary>
 static class McpForm
 {
     /// <summary>What to ask the user on behalf of a server: to fill in a form or to open a page. Null when that cannot be shown.</summary>
