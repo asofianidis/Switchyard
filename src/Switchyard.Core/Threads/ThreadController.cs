@@ -41,6 +41,8 @@ public sealed class ThreadController : IAsyncDisposable
     Task<(string? Branch, string? Commit)?> _began = Task.FromResult<(string? Branch, string? Commit)?>(null);
     bool _noSnapshots;
     volatile bool _shared;
+    /// <summary>Shared with a thread that has nothing to do with this one.</summary>
+    volatile bool _mixed;
     bool _stopping;
     CancellationTokenSource? _setup;
     bool _saveScheduled;
@@ -55,7 +57,7 @@ public sealed class ThreadController : IAsyncDisposable
         foreach (var entry in record.Entries) // The app closed while these were running.
         {
             entry.Streaming = false;
-            if (entry.Tool is { Status: ToolStatus.Running } tool) entry.Tool = tool with { Status = ToolStatus.Cancelled };
+            if (entry.Tool is { Status: ToolStatus.Running } tool) entry.Tool = tool with { Status = ToolStatus.Cancelled, NeedsUser = false };
         }
         if (record is { NativeSessionId: not null, Counted: null }) record.CountsFromNext = true; // From before usage was counted.
         _byId = record.Entries.ToDictionary(e => e.Id);
@@ -79,6 +81,47 @@ public sealed class ThreadController : IAsyncDisposable
 
     public string WorkingDirectory => Record.WorktreePath ?? _workspace.FolderOf(Record) ?? _workspace.GetProject(Record.ProjectId).Path;
     public bool IsBusy { get { lock (_gate) return _busy; } }
+
+    /// <summary>How the last turn ended. Null before the first since the app started.</summary>
+    public TurnOutcome? LastOutcome { get; private set; }
+
+    /// <summary>Counts how often it was told to stop, whether or not it was working.</summary>
+    internal int Stops => Volatile.Read(ref _stops);
+    int _stops;
+    internal bool IsStopping { get { lock (_gate) return _stopping; } }
+
+    /// <summary>What its agent may do right now. A mode that the user picked for the next message counts only when it is stricter.</summary>
+    internal PermissionMode ModeNow { get { lock (_gate) return _opened is { } opened ? Workspace.Stricter(opened.Options.Mode, Record.Mode) : Record.Mode; } }
+
+    /// <summary>The branch that its worktree was made with.</summary>
+    internal string? WorktreeBranch { get; private set; }
+
+    /// <summary>What the agent said last in its latest turn, or what went wrong. Null when it said nothing.</summary>
+    internal string? LastAnswer()
+    {
+        lock (_gate)
+        {
+            var turn = Record.Entries.Skip(Record.Entries.FindLastIndex(e => e.Kind == EntryKind.User) + 1).ToList();
+            var said = turn.LastOrDefault(e => e.Kind == EntryKind.Assistant && e.Text.Trim().Length > 0)?.Text.Trim();
+            return turn.LastOrDefault(e => e.Kind == EntryKind.Error) is { } error ? $"{said}\n\nIt failed: {error.Text}".Trim() : said;
+        }
+    }
+
+    /// <summary>Shows in the transcript that this thread's agent called another one.</summary>
+    internal ThreadEntry AddCall(ThreadController other, string name, string task)
+    {
+        // Not streaming, because the other agent can work on when this turn is over.
+        var entry = new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Tool, Tool = new ToolCall(other.Record.Id, ToolKind.Agent, name) { Detail = task, ThreadId = other.Record.Id } };
+        lock (_gate) Add(entry);
+        Touch();
+        return entry;
+    }
+
+    internal void UpdateCall(ThreadEntry entry, Func<ToolCall, ToolCall> change)
+    {
+        lock (_gate) if (entry.Tool is { } tool) entry.Tool = change(tool);
+        Touch();
+    }
 
     public (IReadOnlyList<ThreadEntry> Entries, IReadOnlyList<InputRequest> Requests, IReadOnlyList<Prompt> Queued) Snapshot()
     {
@@ -345,7 +388,7 @@ public sealed class ThreadController : IAsyncDisposable
         {
             Record.SettledAt = null;
             if (_busy) Record.Queue.Add(prompt);
-            else { BeginWithChosenAgent(); _busy = true; _stopping = false; Status = ThreadStatus.Starting; _ = RunAsync(prompt); } // Reset here, so that a stop or another choice from now on counts.
+            else { BeginWithChosenAgent(); Record.ByAgent = prompt.ByAgent; _busy = true; _stopping = false; Status = ThreadStatus.Starting; _ = RunAsync(prompt); } // Reset here, so that a stop or another choice from now on counts.
         }
         Touch();
     }
@@ -368,7 +411,11 @@ public sealed class ThreadController : IAsyncDisposable
             Record.Queue.RemoveAt(at);
             switching = _switch is not null;
             if (switching) Record.Queue.Insert(0, prompt);
-            else Add(entry); // First, so that the answer comes after it.
+            else
+            {
+                Add(entry); // First, so that the answer comes after it.
+                if (!prompt.ByAgent) Record.ByAgent = false;
+            }
             session = live;
         }
         Touch();
@@ -477,13 +524,19 @@ public sealed class ThreadController : IAsyncDisposable
             if (Record is { UseWorktree: true, WorktreePath: null })
             {
                 var path = await _workspace.CreateWorktreeAsync(Record);
+                WorktreeBranch = (await _workspace.Git.GetHeadAsync(path)).Branch;
                 lock (_gate) Record.WorktreePath = path;
                 if (_workspace.GetProject(Record.ProjectId).SetupCommand is { } command) await SetUpAsync(command, path);
             }
             if (!retry)
             {
-                _shared = false;
-                foreach (var other in _workspace.Threads.Where(t => t != this && t.IsBusy && t.WorkingDirectory == WorkingDirectory)) _shared = other._shared = true;
+                _shared = _mixed = false;
+                foreach (var other in _workspace.Threads.Where(t => t != this && t.IsBusy && t.WorkingDirectory == WorkingDirectory))
+                {
+                    _shared = other._shared = true;
+                    // An agent and those that it calls work on the same thing, so its branch is still its own.
+                    if (other.Record.ParentId != Record.Id && Record.ParentId != other.Record.Id) _mixed = other._mixed = true;
+                }
                 lock (_gate) (_before, _began) = (SnapshotAsync(), HeadAsync()); // Alongside the agent, which is starting.
             }
             var fresh = handoff is not null || Record.NativeSessionId is null;
@@ -629,7 +682,7 @@ public sealed class ThreadController : IAsyncDisposable
             lock (_gate)
             {
                 (providerId, var model, var effort) = _agent!.Value;
-                options = new SessionOptions(WorkingDirectory, model, effort, Record.Mode, freshStart ? null : Record.NativeSessionId);
+                options = new SessionOptions(WorkingDirectory, model, effort, Record.Mode, freshStart ? null : Record.NativeSessionId) { Tools = _workspace.ToolsFor(Record) };
                 if (_session is { } live && _opened == (providerId, options with { ResumeId = null })) return (live, null);
             }
 
@@ -757,6 +810,7 @@ public sealed class ThreadController : IAsyncDisposable
     public async Task StopAsync()
     {
         IAgentSession? session;
+        Interlocked.Increment(ref _stops); // First, so that a call which is still being made notices, or its thread is found below.
         lock (_gate)
         {
             if (!_busy) return;
@@ -765,6 +819,7 @@ public sealed class ThreadController : IAsyncDisposable
             session = Status == ThreadStatus.Starting ? null : _session;
             _setup?.Cancel();
         }
+        foreach (var called in _workspace.ChildrenOf(Record.Id)) _ = called.StopAsync(); // They work for this one.
         Touch();
         if (session is null) return; // RunAsync sees the flag once the session is open.
         try
@@ -847,6 +902,7 @@ public sealed class ThreadController : IAsyncDisposable
                 message.Streaming = false;
                 break;
             case ReasoningDelta d: GetOrAdd(d.ItemId, EntryKind.Reasoning).Text += d.Text; break;
+            case ToolUpdated t when IsOwnCall(t): break;
             case ToolUpdated t: Merge(t); break;
             case ToolOutputDelta t when _byId.TryGetValue($"{Record.NativeSessionId}/{t.ItemId}", out var running) && running.Tool is { } tool:
                 running.Tool = tool with { Output = Clip(tool.Output + t.Text) };
@@ -924,6 +980,30 @@ public sealed class ThreadController : IAsyncDisposable
         if (e is InputRequested asked) InputNeeded?.Invoke(this, asked.Request);
     }
 
+    readonly Dictionary<string, string> _ownCalls = [];
+
+    /// <summary>
+    /// A call of Switchyard's own tools. What it started has a row of its own, which says more, so only a call that failed
+    /// is worth another. Call under the lock.
+    /// </summary>
+    bool IsOwnCall(ToolUpdated t)
+    {
+        var key = $"{Record.NativeSessionId}/{t.ItemId}";
+        if (t.Kind is ToolKind.Execute or ToolKind.Edit or ToolKind.Read or ToolKind.Search or ToolKind.Fetch)
+        {
+            // It does something itself, whatever it is called, and that always shows.
+            if (_ownCalls.Remove(key, out var called)) Merge(t with { Title = t.Title ?? called });
+            else return false;
+            return true;
+        }
+        if (t.Title is { } title && AgentTools.IsOwn(title) && _byId.GetValueOrDefault(key) is var unnamed && unnamed?.Tool?.Kind is null or ToolKind.Other && _ownCalls.TryAdd(key, title) && unnamed is not null) Remove(unnamed);
+        if (!_ownCalls.ContainsKey(key)) return false;
+        if (t.Status != ToolStatus.Failed) return true;
+        _ownCalls.Remove(key);
+        Merge(t with { Title = "Call another agent", Kind = ToolKind.Agent });
+        return true;
+    }
+
     void Merge(ToolUpdated t)
     {
         var entry = GetOrAdd(t.ItemId, EntryKind.Tool);
@@ -958,10 +1038,11 @@ public sealed class ThreadController : IAsyncDisposable
         lock (_gate)
         {
             if (!_busy) return;
+            LastOutcome = result.Outcome;
             providerId = _agent?.Provider ?? Record.ProviderId;
             // Stopped before it said anything, it may never have read the message. Telling it twice is better than not at all.
             if (_sent && result.Outcome == TurnOutcome.Completed) Record.Untold = false;
-            _ = FindBranchAsync(_began, _shared);
+            _ = FindBranchAsync(_began, _mixed);
             _began = Task.FromResult<(string? Branch, string? Commit)?>(null);
             foreach (var entry in Record.Entries.Where(e => e.Streaming))
             {
@@ -981,7 +1062,7 @@ public sealed class ThreadController : IAsyncDisposable
             if (next is not null) Record.Queue.RemoveAt(0);
             _busy = next is not null;
             _stopping = false;
-            if (next is not null) BeginWithChosenAgent();
+            if (next is not null) { BeginWithChosenAgent(); Record.ByAgent = next.ByAgent; }
             else if (_switch is not null) NoteSwitch(); // This turn is over.
             if (_turn is { } turn) _ = RecordChangesAsync(turn, _before, _shared);
             _turn = null;

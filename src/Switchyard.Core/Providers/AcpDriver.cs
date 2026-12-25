@@ -227,7 +227,14 @@ sealed partial class AcpSession : IAgentSession
 
     async Task<JsonNode?> OpenSessionAsync(JsonObject? capabilities, CancellationToken ct)
     {
-        var parameters = new JsonObject { ["cwd"] = _options.WorkingDirectory, ["mcpServers"] = new JsonArray() };
+        var servers = new JsonArray();
+        if (_options.Tools is { } tools)
+            servers.Add(new JsonObject
+            {
+                ["name"] = AgentTools.Server, ["command"] = tools.Command, ["args"] = new JsonArray([.. tools.Arguments.Select(a => (JsonNode)a)]),
+                ["env"] = new JsonArray([.. tools.Environment.Select(e => new JsonObject { ["name"] = e.Key, ["value"] = e.Value })]),
+            });
+        var parameters = new JsonObject { ["cwd"] = _options.WorkingDirectory, ["mcpServers"] = servers };
         if (_options.ResumeId is { } id)
         {
             var method = capabilities.Obj("sessionCapabilities")?.ContainsKey("resume") == true ? "session/resume"

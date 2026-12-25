@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Switchyard.Core.Providers;
 
@@ -96,6 +97,9 @@ public sealed record InputAnswer(string? ChoiceId = null, IReadOnlyDictionary<st
 /// <summary>A message with what is attached to it. Agents get images as they are, and other files by name.</summary>
 public sealed record Prompt(string Text, IReadOnlyList<string> ImagePaths)
 {
+    /// <summary>Another agent wrote it, not the user.</summary>
+    public bool ByAgent { get; init; }
+
     static readonly string[] ImageTypes = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
     public static bool IsImage(string path) => ImageTypes.Contains(Path.GetExtension(path).ToLowerInvariant());
 
@@ -118,6 +122,36 @@ public sealed record SessionOptions(string WorkingDirectory, string? Model, stri
 {
     /// <summary>For one question that the prompt holds all of. Agents that can, leave out tools and hooks, and do not remember the session.</summary>
     public bool OneQuestion { get; init; }
+
+    /// <summary>What Switchyard lets the agent do beyond its own tools. Null for none.</summary>
+    public AgentTools? Tools { get; init; }
+}
+
+/// <summary>The tools with which an agent calls other agents: an MCP server that the agent starts, as it does those of the user.</summary>
+public sealed record AgentTools(string Command, IReadOnlyList<string> Arguments, IReadOnlyDictionary<string, string> Environment)
+{
+    public const string Server = "switchyard";
+    public const string List = "list_agents", Run = "run_agent", Message = "message_agent", Wait = "wait_for_agents", Stop = "stop_agent";
+
+    /// <summary>These start no work, so the user is not asked about them.</summary>
+    public static IReadOnlyList<string> Harmless { get; } = [List, Wait, Stop];
+
+    /// <summary>How long an agent has to wait for a call. More than any call takes.</summary>
+    public static TimeSpan Timeout { get; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// Whether an agent's name for a tool means one of these. Each agent has its own way to write them, such as "mcp__switchyard__run_agent",
+    /// "switchyard: run_agent" or "run_agent (switchyard MCP Server)". It has to be the whole title, because a title can also be a command that only mentions them.
+    /// </summary>
+    public static bool IsOwn(string title) => OwnName.IsMatch(title);
+    static readonly Regex OwnName = new($@"\A(?:(?:mcp_{{1,2}})?{Server}(?:_{{1,2}}|: ?|[/.-])(?:{Names})|(?:{Names}) \({Server}(?: MCP Server)?\))\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    const string Names = $"{List}|{Run}|{Message}|{Wait}|{Stop}";
+
+    /// <summary>What a call is about, for when the user is asked to allow it.</summary>
+    public static (string Title, string? Detail) Describe(string title, JsonObject input) =>
+        title.Contains(Run, StringComparison.OrdinalIgnoreCase) ? ($"Call another agent: {string.Join(", ", new[] { input.Str("agent"), input.Str("model"), input.Str("effort") }.Where(p => p is { Length: > 0 }))}", input.Str("task"))
+        : title.Contains(Message, StringComparison.OrdinalIgnoreCase) ? ("Send a message to an agent it called", input.Str("message"))
+        : (title, input.Count > 0 ? input.ToJsonString() : null);
 }
 
 public interface IAgentSession : IAsyncDisposable
@@ -155,6 +189,9 @@ public sealed record DriverInfo(string Id, string Name, string Subscription, str
 
     /// <summary>The agent can review its own requests, and approve what looks safe.</summary>
     public bool HasAuto { get; init; }
+
+    /// <summary>How long the agent waits for a tool. Those that do not say may give up after a minute, as many MCP clients do.</summary>
+    public TimeSpan ToolPatience { get; init; } = TimeSpan.FromSeconds(45);
 
     /// <summary>Describes a model that the agent does not list but runs when asked. Null when the agent runs only what it lists.</summary>
     public Func<string, ModelOption>? Unlisted { get; init; }

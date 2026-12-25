@@ -54,6 +54,18 @@ static string TextOf(JsonNode content) => content.AsArray().FirstOrDefault(c => 
 
 async Task<string> Turn(string text)
 {
+    if (FakeTools.Parse(text) is { } tool)
+    {
+        JsonObject Item(string status) => new() { ["threadId"] = "t1", ["item"] = new JsonObject { ["type"] = "mcpToolCall", ["id"] = $"o{turns}", ["server"] = "switchyard", ["tool"] = tool.Tool, ["status"] = status, ["arguments"] = tool.Input.DeepClone() } };
+        JsonObject Call(string status) => new() { ["sessionUpdate"] = status == "pending" ? "tool_call" : "tool_call_update", ["toolCallId"] = $"o{turns}", ["title"] = $"{tool.Tool} (switchyard MCP Server)", ["status"] = status };
+        if (codex) Notify("item/started", Item("inProgress")); else Update(Call("pending"));
+        var call = FakeTools.CallAsync(tool.Tool, tool.Input);
+        if (await Task.WhenAny(call, cancel.Task) != call) return "cancelled";
+        var (said, failed) = await call;
+        if (codex) Notify("item/completed", Item(failed ? "failed" : "completed")); else Update(Call(failed ? "failed" : "completed"));
+        Say(said);
+        return "end_turn";
+    }
     if (!codex && text.EndsWith("form") && !asks) { Say("cannot ask"); return "end_turn"; }
     if (!codex && text == "take back")
     {
@@ -77,6 +89,13 @@ async Task<string> Turn(string text)
                 ["tags"] = Field("array", "items", Field("string", "enum", new JsonArray("a", "b", "c"))),
             },
         } });
+        Say(r!.ToJsonString());
+        return "end_turn";
+    }
+    if (text == "tool approval")
+    {
+        var r = await Ask("mcpServer/elicitation/request", new JsonObject { ["threadId"] = "t1", ["serverName"] = "tracker", ["mode"] = "form", ["message"] = "Allow it?", ["requestedSchema"] = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() },
+            ["_meta"] = new JsonObject { ["codex_approval_kind"] = "mcp_tool_call", ["persist"] = new JsonArray("session", "always"), ["tool_name"] = "find", ["tool_params"] = new JsonObject { ["q"] = "x" } } });
         Say(r!.ToJsonString());
         return "end_turn";
     }
@@ -210,6 +229,9 @@ while (Console.In.ReadLine() is { } line)
             asks = p!["clientCapabilities"]?["elicitation"]?["form"] is not null;
             Reply(new JsonObject { ["protocolVersion"] = 1, ["agentCapabilities"] = new JsonObject { ["loadSession"] = true, ["sessionCapabilities"] = new JsonObject { ["list"] = new JsonObject() } }, ["authMethods"] = new JsonArray() });
             break;
+        case "session/new" when p!["mcpServers"] is JsonArray { Count: > 0 } given && FakeTools.Server is null:
+            FakeTools.Use(given[0], given[0]!["env"]);
+            goto case "session/new";
         case "session/new" when vendor == "options": Reply(new JsonObject { ["sessionId"] = "s1", ["configOptions"] = SessionOptions("haiku") }); break;
         case "session/new" when vendor == "grok": Reply(new JsonObject { ["sessionId"] = "s1", ["models"] = GrokModels() }); break;
         case "session/set_config_option":
@@ -235,7 +257,7 @@ while (Console.In.ReadLine() is { } line)
         case "session/prompt":
             _ = Task.Run(async () => Reply(new JsonObject { ["stopReason"] = await Turn(TextOf(p!["prompt"]!)) }));
             break;
-        case "thread/start" or "thread/resume": told = p!["developerInstructions"]?.GetValue<string>() ?? ""; reviewer = p["approvalsReviewer"]?.GetValue<string>() ?? ""; Reply(new JsonObject { ["model"] = "h", ["thread"] = new JsonObject { ["id"] = "t1" } }); break;
+        case "thread/start" or "thread/resume": if (p!["config"]?["mcp_servers.switchyard"] is { } own) FakeTools.Use(own, own["env"]); told = p["developerInstructions"]?.GetValue<string>() ?? ""; reviewer = p["approvalsReviewer"]?.GetValue<string>() ?? ""; Reply(new JsonObject { ["model"] = "h", ["thread"] = new JsonObject { ["id"] = "t1" } }); break;
         case "model/list": Reply(new JsonObject { ["data"] = new JsonArray(new JsonObject { ["id"] = "g", ["model"] = "g", ["displayName"] = "G", ["defaultReasoningEffort"] = "low", ["supportedReasoningEfforts"] = new JsonArray(new JsonObject { ["reasoningEffort"] = "low" }) },
             new JsonObject { ["id"] = "h", ["model"] = "h", ["displayName"] = "H", ["isDefault"] = true, ["defaultReasoningEffort"] = "low", ["supportedReasoningEfforts"] = new JsonArray(new JsonObject { ["reasoningEffort"] = "low" }, new JsonObject { ["reasoningEffort"] = "high" }) }) }); break;
         case "config/read": Reply(new JsonObject { ["config"] = new JsonObject { ["model"] = null, ["developer_instructions"] = "Be brief.", ["model_reasoning_effort"] = "high" } }); break;

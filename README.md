@@ -19,6 +19,7 @@ It needs `git`, [`gh`](https://cli.github.com) for pull requests, and at least o
 - **Threads side by side.** Up to four conversations next to each other, each with its own agent, model and permission mode. Pin, filter and search them in the sidebar, or turn it into an inbox (Settings, General) that groups them into waiting for you, working and settled.
 - **Threads without a project.** Ask an agent something that belongs to no project, with the plus next to “No project” in the sidebar. Each of these threads works in a folder of its own, under `scratch` in the application data folder. It stays when you delete the thread, unless it is empty or you choose to delete it too.
 - **One task, several agents.** Send the same message to several, each in its own worktree. Compare their diffs, checks and cost side by side, then keep the one you like.
+- **Agents that call each other.** Tell one agent to give work to another by name, such as “ask Codex to review this”. It can pick the model, run several at once and send them more. Each works in a thread of its own below the first, where you can follow it and answer what it asks. It gets at most the permissions of the agent that called it, and cannot call others itself. Turn this off in Settings, General.
 - **Change the agent or model in mid-conversation.** Pick another at any time, and the next message goes to it. A notice in the thread says who took over. Another agent gets the messages so far, without the output of tools.
 - **Pick up where you left off.** Continue a conversation that began in the agent's own command line, and send a message to an agent while it works.
 - **Review.** See uncommitted work, any commit, or what one turn changed, and take a turn back. Select lines to comment on them for the agent, or to commit only those. The agent can write the commit message, and commit and push in one step. It can also write the title and description of a pull request. To have one model write all of these and the thread titles, choose it in the settings, under General.
@@ -47,7 +48,7 @@ Switchyard starts each vendor's own command-line tool and talks to it over stdio
 
 ## Layout
 
-- `src/Switchyard.Core`: no UI. `Providers/` has one driver per protocol, all emitting the same `AgentEvent`s. `Threads/ThreadController` owns one thread's transcript, session and queue. `Git/` wraps `git` and `gh`.
+- `src/Switchyard.Core`: no UI. `Providers/` has one driver per protocol, all emitting the same `AgentEvent`s. `Threads/ThreadController` owns one thread's transcript, session and queue. `Orchestration/` is the MCP server through which agents call each other. An agent starts it as `Switchyard --agent-tools`, which only passes messages on to the running app. `Git/` wraps `git` and `gh`.
 - `src/Switchyard.App`: the Avalonia interface.
 - `tests/Switchyard.Tests`: drives real child processes through `Switchyard.FakeAgent`.
 - `tests/Switchyard.WindowTests`: clicks and types in the real window without a display. Name a folder in `SWITCHYARD_SHOTS` to save pictures.
@@ -68,7 +69,7 @@ dotnet run --project tests/Switchyard.Tests
 dotnet run --project tests/Switchyard.WindowTests
 ```
 
-Set `SWITCHYARD_LIVE_CLAUDE` to a signed-in `claude` executable to include the live tests, which use a little of your plan. `SWITCHYARD_LIVE_CODEX`, `SWITCHYARD_LIVE_ANTIGRAVITY` and `SWITCHYARD_LIVE_GROK` do the same for the other agents. So far that of Codex has been run.
+Set `SWITCHYARD_LIVE_CLAUDE` to a signed-in `claude` executable to include the live tests, which use a little of your plan. `SWITCHYARD_LIVE_CODEX`, `SWITCHYARD_LIVE_ANTIGRAVITY` and `SWITCHYARD_LIVE_GROK` do the same for the other agents. So far those of Codex, and the calls between Claude and Codex, have been run.
 
 ## Releases
 
@@ -89,6 +90,6 @@ On GitHub, the workflow does both of the macOS steps, using these repository sec
 
 ## Data and network
 
-Switchyard itself only contacts GitHub: once a day, to ask for the latest version, which you can turn off in the settings, to download that version when you ask for it, and through `gh` for pull requests. The agents talk to their own providers.
+Switchyard itself only contacts GitHub: once a day, to ask for the latest version, which you can turn off in the settings, to download that version when you ask for it, and through `gh` for pull requests. The agents talk to their own providers. When one calls another, the task it writes goes to the provider of the other.
 
 Data is kept in the user's application data folder under `Switchyard`; set `SWITCHYARD_HOME` to move it.

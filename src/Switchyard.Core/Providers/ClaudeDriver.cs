@@ -16,6 +16,7 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
         InstallHint = "Install Claude Code from https://code.claude.com, then sign in.",
         DocsUrl = "https://code.claude.com/docs/en/setup",
         HasAuto = true,
+        ToolPatience = TimeSpan.FromMinutes(10),
         FallbackModels = [new("default", "Default", Efforts), new("opus", "Opus", Efforts), new("sonnet", "Sonnet", Efforts), new("haiku", "Haiku", Efforts)],
         Unlisted = id => Describe(id, null),
     };
@@ -116,6 +117,16 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
         ];
         if (options.Effort is { Length: > 0 } effort) args.AddRange(["--effort", effort]);
         if (options.ResumeId is { } resume) args.AddRange(["--resume", resume]);
+        if (options.Tools is { } tools)
+        {
+            var server = new JsonObject
+            {
+                ["type"] = "stdio", ["command"] = tools.Command, ["args"] = new JsonArray([.. tools.Arguments.Select(a => (JsonNode)a)]),
+                ["env"] = new JsonObject(tools.Environment.Select(e => KeyValuePair.Create<string, JsonNode?>(e.Key, e.Value))), ["timeout"] = (long)AgentTools.Timeout.TotalMilliseconds,
+            };
+            args.AddRange(["--mcp-config", new JsonObject { ["mcpServers"] = new JsonObject { [AgentTools.Server] = server } }.ToJsonString(),
+                "--allowedTools", string.Join(',', AgentTools.Harmless.Select(t => $"mcp__{AgentTools.Server}__{t}"))]);
+        }
         if (options.OneQuestion) args.AddRange(["--no-session-persistence", "--strict-mcp-config", "--tools", "", "--settings", """{"disableAllHooks":true}"""]);
 
         var process = AgentProcess.Create(Require(env), args, options.WorkingDirectory, env);
@@ -415,6 +426,7 @@ sealed class ClaudeSession : IAgentSession
             return;
         }
         var view = ClaudeTools.Describe(name, input);
+        if (AgentTools.IsOwn(name) && AgentTools.Describe(name, input) is var call) view = view with { Title = call.Title, Detail = call.Detail };
         List<InputChoice> choices = [new("allow", "Allow", ChoiceKind.Allow)];
         if (request.Items("permission_suggestions").Any()) choices.Add(new("always", "Allow for this session", ChoiceKind.AllowAlways));
         var rules = request.Items("permission_suggestions").Where(IsRule).SelectMany(s => s.Items("rules")).Select(r => r.Str("ruleContent") is { } content ? $"{r.Str("toolName")}({content})" : r.Str("toolName")).ToList();

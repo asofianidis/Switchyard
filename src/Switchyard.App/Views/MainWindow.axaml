@@ -3,6 +3,8 @@
         x:Class="Switchyard.App.Views.MainWindow" x:DataType="vm:MainViewModel" x:Name="Root"
         Title="Switchyard" Icon="/Assets/icon.png" Width="1360" Height="860" MinWidth="820" MinHeight="520" WindowStartupLocation="CenterScreen">
   <Window.Styles>
+    <Style Selector="Button.thread"><Setter Property="Margin" Value="0,1" /></Style>
+    <Style Selector="Button.thread.called"><Setter Property="Margin" Value="20,1,0,1" /></Style>
     <Style Selector="Button.settle"><Setter Property="Opacity" Value="0" /></Style>
     <Style Selector="Button.row:pointerover Button.settle"><Setter Property="Opacity" Value="1" /></Style>
     <Style Selector="Button.row.settles:pointerover TextBlock.age"><Setter Property="Opacity" Value="0" /></Style>
@@ -12,8 +14,9 @@
   </Window.Styles>
   <Window.Resources>
     <DataTemplate x:Key="ThreadRow" x:DataType="vm:ThreadViewModel">
-      <Button Classes="row" Padding="8,7" Classes.selected="{Binding IsSelected}" Classes.shown="{Binding IsShown}" Margin="0,1" IsVisible="{Binding IsListed}"
+      <Button Classes="row thread" Padding="8,7" Classes.selected="{Binding IsSelected}" Classes.shown="{Binding IsShown}" IsVisible="{Binding IsListed}"
               Command="{Binding #Root.((vm:MainViewModel)DataContext).SelectCommand}" CommandParameter="{Binding}">
+        <Classes.called><MultiBinding Converter="{x:Static BoolConverters.And}"><Binding Path="IsCalled" /><Binding Path="!#Root.((vm:MainViewModel)DataContext).InboxSidebar" /></MultiBinding></Classes.called>
         <Classes.settles><MultiBinding Converter="{x:Static BoolConverters.And}"><Binding Path="CanSettle" /><Binding Path="#Root.((vm:MainViewModel)DataContext).InboxSidebar" /></MultiBinding></Classes.settles>
         <Button.ContextMenu>
           <ContextMenu>

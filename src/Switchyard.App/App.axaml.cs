@@ -34,6 +34,9 @@ public sealed class App : Application
                 return;
             }
             workspace = new Workspace(store);
+            // Run through `dotnet`, the process is not the app, which then has to be named as well.
+            if (Environment.ProcessPath is { } self)
+                workspace.OfferTools(self, Path.GetFileNameWithoutExtension(self).Equals("dotnet", StringComparison.OrdinalIgnoreCase) ? [Path.Combine(AppContext.BaseDirectory, "Switchyard.dll")] : []);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

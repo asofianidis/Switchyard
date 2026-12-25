@@ -22,6 +22,12 @@ public sealed record ToolCall(string Id, ToolKind Kind, string Title)
     /// <summary>Files with the images that it returned, such as screenshots.</summary>
     public IReadOnlyList<string>? Images { get; init; }
     public ToolStatus Status { get; init; } = ToolStatus.Running;
+
+    /// <summary>The thread of the agent that this call started or sent a message to.</summary>
+    public string? ThreadId { get; init; }
+
+    /// <summary>That agent waits for the user.</summary>
+    public bool NeedsUser { get; init; }
 }
 
 public enum StepStatus { Pending, InProgress, Completed }
@@ -133,6 +139,12 @@ public sealed class ThreadRecord
 
     /// <summary>The last branch it worked on, other than the default one. Its pull request is this thread's.</summary>
     public string? Branch { get; set; }
+
+    /// <summary>The thread whose agent started this one. Null for those that the user started.</summary>
+    public string? ParentId { get; set; }
+
+    /// <summary>The latest message came from that agent, so the answer is for it and not for the user.</summary>
+    public bool ByAgent { get; set; }
 
     /// <summary>Shared by the threads that were given the same task to compare.</summary>
     public string? GroupId { get; set; }
@@ -290,6 +302,9 @@ public sealed class AppSettings
     /// <summary>Enter adds a line, and Ctrl or Command with Enter sends.</summary>
     public bool SendWithModifier { get; set; }
     public bool WorktreeByDefault { get; set; }
+
+    /// <summary>Agents get tools with which they can call the other agents.</summary>
+    public bool AgentsCallAgents { get; set; } = true;
 
     /// <summary>The command of a known editor, or a command line of the user's own. Null picks the first one found.</summary>
     public string? Editor { get; set; }

@@ -27,10 +27,12 @@ public sealed partial class ProjectViewModel(Project project, Workspace workspac
     [ObservableProperty] public partial bool Expanded { get; set; } = true;
     [RelayCommand] void Toggle() => Expanded = !Expanded;
 
-    /// <summary>Pinned threads first, then the latest used.</summary>
+    /// <summary>Pinned threads first, then the latest used. Those of agents that another one called come right below it.</summary>
     public void Sort()
     {
-        var wanted = Threads.OrderByDescending(t => t.Pinned).ThenByDescending(t => t.ActiveAt).ToList();
+        var called = Threads.Where(t => Threads.Any(p => p.Controller == t.Parent)).ToLookup(t => t.Parent!);
+        var wanted = Threads.Where(t => !called[t.Parent!].Contains(t)).OrderByDescending(t => t.Pinned).ThenByDescending(t => t.ActiveAt)
+            .SelectMany(t => called[t.Controller].OrderBy(c => c.Controller.Record.CreatedAt).Prepend(t)).ToList();
         for (var i = 0; i < wanted.Count; i++) if (Threads[i] != wanted[i]) Threads.Move(Threads.IndexOf(wanted[i]), i);
     }
 }
@@ -189,6 +191,7 @@ public sealed partial class MainViewModel : ObservableObject
         Repository.StartOnPullRequest += StartOnPullRequestAsync;
         workspace.SavingChanged += problem => Dispatcher.UIThread.Post(() => Report(problem is null ? "Everything is saved again." : $"Your threads and settings cannot be saved right now. {problem}\nSwitchyard keeps trying. Quitting before it works loses the latest messages."));
         if (workspace.Store.Unreadable is { Count: > 0 } left) Report($"{(left.Count == 1 ? "A file" : $"{left.Count} files")} could not be read and {(left.Count == 1 ? "was" : "were")} left out. Nothing was deleted:\n{string.Join('\n', left.Take(5))}");
+        workspace.ChildCreated += child => Dispatcher.UIThread.Post(() => ShowCalled(child));
         workspace.ProviderChanged += id => _dirtyProviders[id] = true;
         foreach (var project in workspace.Projects) Projects.Add(new ProjectViewModel(project, Workspace));
         foreach (var view in Groups)
@@ -325,6 +328,7 @@ public sealed partial class MainViewModel : ObservableObject
         controller.TurnEnded += (c, outcome) => Dispatcher.UIThread.Post(() =>
         {
             if (outcome == TurnOutcome.Interrupted || c.IsBusy) return; // The user stopped it, or a queued message is next.
+            if (c.Record is { ParentId: not null, ByAgent: true }) return; // The agent that called it goes on from here.
             NotifyAway(c, outcome == TurnOutcome.Failed ? "The agent ran into a problem." : "The agent has finished.");
         });
         controller.Changed += c => _dirty[c] = true;
@@ -354,7 +358,8 @@ public sealed partial class MainViewModel : ObservableObject
             ThreadFilter.NeedsYou => t.Status is ThreadStatus.NeedsInput or ThreadStatus.Failed,
             ThreadFilter.Working => t.IsBusy,
             ThreadFilter.Unread => t.Unread,
-            _ => true,
+            // What other agents did for a thread is listed while they work, and otherwise only next to that thread.
+            _ => t.Parent is not { } parent || t.Unread || t.IsBusy || t.IsShown || AllThreads.Any(o => o.IsShown && (o.Controller == parent || o.Parent == parent)),
         };
     }
 
@@ -384,7 +389,8 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (!InboxSidebar) return;
         static bool Blocked(ThreadViewModel t) => t.Status is ThreadStatus.NeedsInput or ThreadStatus.Failed;
-        var groups = AllThreads.ToLookup(t => t.Status == ThreadStatus.NeedsInput ? Waiting : t.IsBusy ? Working : t.IsSettled ? Settled : Waiting);
+        // The agent that called another is the one to wait for, unless the other needs the user.
+        var groups = AllThreads.Where(t => !t.AnswersAgent || t.Status == ThreadStatus.NeedsInput).ToLookup(t => t.Status == ThreadStatus.NeedsInput ? Waiting : t.IsBusy ? Working : t.IsSettled ? Settled : Waiting);
         Waiting.Show([.. groups[Waiting].OrderByDescending(t => t.Pinned).ThenByDescending(Blocked).ThenByDescending(t => t.ActiveAt)]);
         Working.Show([.. groups[Working].OrderByDescending(t => t.Pinned).ThenByDescending(t => t.ActiveAt)]);
         Settled.Show([.. groups[Settled].OrderByDescending(t => t.Pinned).ThenByDescending(t => t.Controller.Record.SettledAt)]);
@@ -693,6 +699,7 @@ public sealed partial class MainViewModel : ObservableObject
     void DeleteThread(ThreadViewModel thread)
     {
         var record = thread.Controller.Record;
+        var called = Workspace.ChildrenOf(record.Id).Count();
         var removable = Workspace.CanRemoveWorktree(record);
         var own = Workspace.FolderOf(record);
         var hasFiles = Workspace.CanDeleteFolder(record) && !Workspace.IsEmptyFolder(own!);
@@ -712,6 +719,7 @@ public sealed partial class MainViewModel : ObservableObject
             try { await Workspace.DeleteFolderAsync(record); }
             catch (IOException e) { Report($"Some of {own} could not be deleted. {e.Message}"); }
         });
+        if (called > 0) ConfirmText += called == 1 ? "\n\nThe thread of the agent that it called is deleted too." : $"\n\nThe threads of the {called} agents that it called are deleted too.";
         if (hasFiles) ConfirmOption = "Also delete its folder, with all files in it. This cannot be undone.";
         if (removable) ConfirmOption = "Also remove its worktree folder, including ignored files such as .env. It stays if it has uncommitted changes.";
     }
@@ -740,13 +748,18 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     void ArchiveThread(ThreadViewModel thread)
     {
-        thread.Controller.SetArchived(true);
         Remove(thread);
-        _ = thread.Controller.StopAsync().ContinueWith(_ => thread.Controller.CloseSessionAsync(), TaskScheduler.Default);
+        foreach (var controller in Workspace.ChildrenOf(thread.Controller.Record.Id).Prepend(thread.Controller).ToList())
+        {
+            controller.SetArchived(true);
+            _ = controller.StopAsync().ContinueWith(_ => controller.CloseSessionAsync(), TaskScheduler.Default);
+        }
     }
 
+    /// <summary>Takes a thread off the lists, with those of the agents that it called.</summary>
     void Remove(ThreadViewModel thread)
     {
+        foreach (var called in AllThreads.Where(t => t.Controller.Record.ParentId == thread.Controller.Record.Id).ToList()) Remove(called);
         var project = ProjectOf(thread);
         project?.Threads.Remove(thread);
         Arrange();
@@ -827,7 +840,7 @@ public sealed partial class MainViewModel : ObservableObject
         ShowSettings = !ShowSettings;
         if (ShowSettings) { LoadWorktrees(); Usage.Sync(); Prompts.Sync(); TextModel.Sync(); foreach (var project in Projects) project.Moved(); _ = LoadEditorsAsync(); }
         Archived.Clear();
-        foreach (var thread in Workspace.Threads.Where(t => t.Record.Archived).OrderByDescending(t => t.Record.UpdatedAt)) Archived.Add(new ThreadViewModel(Workspace, thread));
+        foreach (var thread in Workspace.Threads.Where(t => t.Record.Archived && (t.Record.ParentId is null || Workspace.FindThread(t.Record.ParentId) is not { Record.Archived: true })).OrderByDescending(t => t.Record.UpdatedAt)) Archived.Add(new ThreadViewModel(Workspace, thread));
     }
 
     /// <summary>Undoes or redoes what a turn changed on disk; without a message, the latest one.</summary>
@@ -1014,6 +1027,25 @@ public sealed partial class MainViewModel : ObservableObject
         if (ProjectOf(thread.Record) is { } project) Add(project, thread);
     }
 
+    /// <summary>Lists the thread of an agent that another agent called.</summary>
+    void ShowCalled(ThreadController thread)
+    {
+        if (thread.Record.Archived || !Workspace.Threads.Contains(thread) || AllThreads.Any(t => t.Controller == thread) || ProjectOf(thread.Record) is not { } project) return;
+        project.Threads.Add(Track(thread));
+        Arrange();
+    }
+
+    /// <summary>Goes to the thread of an agent that was called.</summary>
+    public void OpenCalled(string id)
+    {
+        if (AllThreads.FirstOrDefault(t => t.Controller.Record.Id == id) is { } view) Select(view);
+        else if (Workspace.FindThread(id) is { } archived) Restore(archived);
+        else Report("That thread was deleted.");
+    }
+
+    /// <summary>Goes back to the thread whose agent called this one's.</summary>
+    [RelayCommand] void OpenParent(ThreadViewModel thread) { if (thread.Parent is { } parent) OpenCalled(parent.Record.Id); }
+
     [RelayCommand] void MoveProjectUp(ProjectViewModel project) => MoveProject(project, -1);
     [RelayCommand] void MoveProjectDown(ProjectViewModel project) => MoveProject(project, 1);
     void MoveProject(ProjectViewModel project, int by)
@@ -1035,6 +1067,11 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (ProjectOf(controller.Record) is not { } project) return;
         controller.SetArchived(false);
+        foreach (var called in Workspace.ChildrenOf(controller.Record.Id).Where(c => c.Record.Archived).ToList())
+        {
+            called.SetArchived(false);
+            ShowCalled(called);
+        }
         Open(project, controller);
     }
 
@@ -1115,6 +1152,12 @@ public sealed partial class MainViewModel : ObservableObject
     {
         get => Workspace.Settings.WorktreeByDefault;
         set { Workspace.Settings.WorktreeByDefault = value; Save(nameof(WorktreeByDefault)); }
+    }
+
+    public bool AgentsCallAgents
+    {
+        get => Workspace.Settings.AgentsCallAgents;
+        set { Workspace.Settings.AgentsCallAgents = value; Save(nameof(AgentsCallAgents)); }
     }
 
     // Editor.

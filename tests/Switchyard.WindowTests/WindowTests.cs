@@ -45,6 +45,46 @@ public class WindowTests
     });
 
     [Fact]
+    public Task An_agent_that_another_one_calls_has_its_own_thread() => WindowHost.RunAsync(async w =>
+    {
+        w.Workspace.OfferTools(Path.Combine(AppContext.BaseDirectory, "Switchyard" + (OperatingSystem.IsWindows() ? ".exe" : "")), []);
+        await w.SendAsync("""call run_agent {"agent":"claude","task":"run","title":"Check the numbers"}""");
+        var parent = w.Thread;
+        await w.UntilAsync(() => parent.Entries.OfType<ToolEntry>().Any(t => t.NeedsUser), "the question of the called agent");
+        var listed = w.Model.Projects[0].Threads;
+        Assert.Equal([parent.Title, "Check the numbers"], listed.Select(t => t.Title));
+        w.Shot("call-needs-user");
+        await w.ClickAsync(w.Button("Open thread"));
+        Assert.Equal("Check the numbers", w.Thread.Title);
+        await w.UntilAsync(() => w.All<Button>().Any(b => b.Content as string == "Allow"), "the question");
+        w.Shot("call-opened");
+        await w.ClickAsync(w.Button("Allow"));
+        await w.UntilAsync(() => !parent.IsBusy, "the end");
+        await w.ClickAsync(w.Button("Back to the thread that called this one"));
+        Assert.Same(parent, w.Thread);
+        var call = Assert.Single(parent.Entries.OfType<ToolEntry>());
+        Assert.False(call.NeedsUser);
+        call.ToggleCommand.Execute(null);
+        await w.PumpAsync();
+        w.Shot("call-done");
+        // What the user asks of it is for the user again.
+        var called = listed.Single(t => t.Title == "Check the numbers");
+        Assert.False(called.Unread);
+        Assert.True(called.AnswersAgent);
+        called.Controller.Send(new Prompt("hello", []));
+        await w.UntilAsync(() => called.Unread, "the mark on the thread that the user wrote to");
+        w.Model.InboxSidebar = true;
+        await w.PumpAsync();
+        Assert.Contains(called, w.Model.Waiting.Threads);
+        w.Model.InboxSidebar = false;
+        w.Model.DeleteThreadCommand.Execute(parent);
+        Assert.Contains("The thread of the agent that it called is deleted too.", w.Model.ConfirmText);
+        await w.Model.ConfirmCommand.ExecuteAsync(null);
+        await w.PumpAsync();
+        Assert.DoesNotContain(w.Model.Projects[0].Threads, t => t.Title == "Check the numbers");
+    });
+
+    [Fact]
     public Task A_thread_can_start_without_a_project() => WindowHost.RunAsync(async w =>
     {
         await w.ClickAsync(w.Button("New thread without a project"));

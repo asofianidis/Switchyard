@@ -190,6 +190,14 @@ public sealed partial class ThreadViewModel : ObservableObject
     [RelayCommand] void ToggleSettled() => Controller.SetSettled(!IsSettled);
     public string ProjectName { get; }
 
+    /// <summary>The thread whose agent called this one's. Null for a thread that the user started, or when that one is gone.</summary>
+    public ThreadController? Parent => Controller.Record.ParentId is { } id ? _workspace.FindThread(id) : null;
+    public bool IsCalled => Parent is not null;
+
+    /// <summary>What it does now, or did last, is for the agent that called it. The user can write to it too, and then it is for them.</summary>
+    public bool AnswersAgent => IsCalled && Controller.Record.ByAgent;
+    [ObservableProperty] public partial string? ParentTitle { get; set; }
+
     /// <summary>False for a thread in a folder of its own.</summary>
     public bool InProject => Controller.Record.Folder is null;
 
@@ -392,6 +400,7 @@ public sealed partial class ThreadViewModel : ObservableObject
         foreach (var returned in Controller.TakeReturned()) AddToDraft(returned);
         var (entries, requests, queued) = Controller.Snapshot();
         Title = Controller.Record.Title;
+        ParentTitle = Parent?.Record.Title;
         Folder = Controller.WorkingDirectory;
         Pinned = Controller.Record.Pinned;
         var sent = entries.LastOrDefault(e => e.Kind == EntryKind.User)?.At;
@@ -403,7 +412,8 @@ public sealed partial class ThreadViewModel : ObservableObject
             _loading = false;
         }
         var status = Controller.Status;
-        if (Status != status && !IsShown && status is ThreadStatus.Idle or ThreadStatus.Failed && IsBusy) Unread = true;
+        // What an agent answers to the one that called it is not for the user to read.
+        if (Status != status && !IsShown && !AnswersAgent && status is ThreadStatus.Idle or ThreadStatus.Failed && IsBusy) Unread = true;
         Status = status;
         StatusLabel = status switch { ThreadStatus.Starting => "Starting", ThreadStatus.Running => "Working", ThreadStatus.NeedsInput => "Needs you", ThreadStatus.Failed => "Failed", _ => "" };
         Age = AgeOf(Controller.Record.UpdatedAt);

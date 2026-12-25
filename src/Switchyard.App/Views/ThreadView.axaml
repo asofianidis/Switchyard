@@ -89,8 +89,9 @@
               <TextBlock Grid.Column="2" Text="{Binding Detail, Converter={x:Static v:Labels.OneLine}}" Classes="mono faint" TextTrimming="CharacterEllipsis" Margin="12,0" VerticalAlignment="Center" />
               <TextBlock Grid.Column="3" Text="{Binding Counts}" Classes="mono faint" Margin="0,0,10,0" VerticalAlignment="Center" IsVisible="{Binding Counts, Converter={x:Static ObjectConverters.IsNotNull}}" />
               <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6">
+                <Button Classes="quiet small" Content="Open thread" Margin="0,-4" Click="OpenCalled_Click" IsVisible="{Binding ThreadId, Converter={x:Static ObjectConverters.IsNotNull}}" ToolTip.Tip="Go to the thread of this agent" />
                 <TextBlock Text="{Binding StatusText}" Classes="faint" VerticalAlignment="Center" />
-                <Ellipse Classes="lamp" Classes.go="{Binding IsRunning}" Classes.halt="{Binding IsFailed}" IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <Ellipse Classes="lamp" Classes.go="{Binding IsRunning}" Classes.caution="{Binding NeedsUser}" Classes.halt="{Binding IsFailed}" IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
               </StackPanel>
             </Grid>
           </Button>
@@ -174,10 +175,16 @@
         <!-- Header -->
         <Border x:Name="Header" Background="Transparent" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" PointerPressed="Header_Pressed">
           <Grid ColumnDefinitions="*,Auto" Margin="18,0,9,0">
-            <Panel VerticalAlignment="Center">
+            <DockPanel VerticalAlignment="Center">
+              <Button DockPanel.Dock="Left" Classes="quiet small" Margin="-8,0,6,0" Command="{Binding Main.OpenParentCommand}" CommandParameter="{Binding Selected}" IsVisible="{Binding Selected.IsCalled, FallbackValue=False}"
+                      ToolTip.Tip="{Binding Selected.ParentTitle, StringFormat='Its agent was called from “{0}”. Go back there', FallbackValue={x:Null}}" AutomationProperties.Name="Back to the thread that called this one">
+                <StackPanel Orientation="Horizontal" Spacing="5"><c:Icon Kind="ArrowLeft" Size="14" /><TextBlock Text="{Binding Selected.ParentTitle, FallbackValue=''}" MaxWidth="160" TextTrimming="CharacterEllipsis" /></StackPanel>
+              </Button>
+             <Panel VerticalAlignment="Center">
               <TextBlock Text="{Binding Selected.Title}" Classes="title" TextTrimming="CharacterEllipsis" IsVisible="{Binding !Selected.IsRenaming, FallbackValue=False}" Classes.soft="{Binding !IsActive}" DoubleTapped="Title_DoubleTapped" ToolTip.Tip="Double-click to rename" />
               <TextBox x:Name="TitleBox" Text="{Binding Selected.RenameText}" IsVisible="{Binding Selected.IsRenaming, FallbackValue=False}" LostFocus="Title_LostFocus" KeyDown="Title_KeyDown" MaxWidth="420" HorizontalAlignment="Left" MinWidth="280" />
-            </Panel>
+             </Panel>
+            </DockPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
              <StackPanel Orientation="Horizontal" Spacing="2" IsVisible="{Binding IsActive}">
               <Button Classes="quiet small" Command="{Binding Main.OpenPullRequestTabCommand}" IsVisible="{Binding Main.Repository.PullRequest, Converter={x:Static ObjectConverters.IsNotNull}}" ToolTip.Tip="{Binding Main.Repository.PullRequest.ChecksLabel, FallbackValue={x:Null}}">

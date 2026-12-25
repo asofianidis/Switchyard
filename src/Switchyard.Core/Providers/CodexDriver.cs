@@ -12,6 +12,7 @@ public sealed class CodexDriver(AppSettings settings) : CliDriver(settings)
         InstallHint = "Install it with: npm install -g @openai/codex",
         DocsUrl = "https://developers.openai.com/codex",
         HasAuto = true,
+        ToolPatience = TimeSpan.FromMinutes(10),
         FallbackModels = [new("default", "Default", ["low", "medium", "high"])],
     };
 
@@ -213,6 +214,18 @@ sealed class CodexSession : IAgentSession
         if (Model is { } model) parameters["model"] = model;
         if (_options.OneQuestion) parameters["ephemeral"] = true;
         else if (Policy.Approval == "on-request") parameters["developerInstructions"] = $"{await OwnInstructionsAsync(ct)}\n\n{AskFirst}".Trim();
+        if (_options.Tools is { } tools)
+            parameters["config"] = new JsonObject
+            {
+                // Under its full name, so that the servers of the user stay.
+                [$"mcp_servers.{AgentTools.Server}"] = new JsonObject
+                {
+                    ["command"] = tools.Command, ["args"] = new JsonArray([.. tools.Arguments.Select(a => (JsonNode)a)]),
+                    ["env"] = new JsonObject(tools.Environment.Select(e => KeyValuePair.Create<string, JsonNode?>(e.Key, e.Value))), ["tool_timeout_sec"] = AgentTools.Timeout.TotalSeconds,
+                    // Where Codex never asks, it would refuse instead. The agent that is called gets the same mode, so it cannot do more.
+                    ["default_tools_approval_mode"] = Policy.Approval == "never" ? "approve" : "auto",
+                },
+            };
         if (_options.ResumeId is { } id)
         {
             parameters["threadId"] = id;
@@ -497,6 +510,7 @@ sealed class CodexSession : IAgentSession
                     _emit(McpForm.Declined(server, p.Str("message"), p.Str("url")));
                     break;
                 }
+                if (p.Obj("_meta") is { } about && about.Str("codex_approval_kind") == "mcp_tool_call") asked = ToolApproval(asked, server, about);
                 _requests[key] = (id, method);
                 _forms[key] = p["requestedSchema"]?.DeepClone();
                 _emit(new InputRequested(asked));
@@ -506,6 +520,18 @@ sealed class CodexSession : IAgentSession
                 break;
         }
     }
+
+    /// <summary>Codex asks whether a server's tool may run with an empty form, and tells the rest next to it.</summary>
+    static InputRequest ToolApproval(InputRequest asked, string server, JsonObject about)
+    {
+        var (name, input) = ($"{server}: {about.Str("tool_name")}", about.Obj("tool_params") ?? []);
+        var (title, detail) = AgentTools.IsOwn(name) ? AgentTools.Describe(name, input) : (name, input.Count > 0 ? input.ToJsonString() : null);
+        List<InputChoice> choices = [.. asked.Choices];
+        if ((about["persist"] as JsonArray)?.Any(p => p?.ToString() == "session") == true) choices.Insert(1, new(ForSession, "Allow for this session", ChoiceKind.AllowAlways));
+        return asked with { Title = title, Detail = detail, Choices = choices };
+    }
+
+    const string ForSession = "acceptForSession";
 
     /// <summary>A line for each thing that would be allowed.</summary>
     static string DescribeAccess(JsonObject wanted)
@@ -545,7 +571,11 @@ sealed class CodexSession : IAgentSession
         }
         if (!_requests.TryRemove(requestId, out var request)) return Task.CompletedTask;
         if (_forms.TryRemove(requestId, out var form))
-            return _peer.ReplyAsync(request.Id, McpForm.Reply(form, answer));
+        {
+            var reply = McpForm.Reply(form, answer.ChoiceId == ForSession ? answer with { ChoiceId = "accept" } : answer);
+            if (answer.ChoiceId == ForSession) reply["_meta"] = new JsonObject { ["persist"] = "session" };
+            return _peer.ReplyAsync(request.Id, reply);
+        }
         if (request.Method.EndsWith("requestUserInput", StringComparison.Ordinal))
             return _peer.ReplyAsync(request.Id, new JsonObject
             {
