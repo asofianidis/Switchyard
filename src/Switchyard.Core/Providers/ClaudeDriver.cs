@@ -95,6 +95,7 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
         if (options.Model is { Length: > 0 } model and not "default") args.AddRange(["--model", model]);
         if (options.Effort is { Length: > 0 } effort) args.AddRange(["--effort", effort]);
         if (options.ResumeId is { } resume) args.AddRange(["--resume", resume]);
+        if (options.OneQuestion) args.AddRange(["--no-session-persistence", "--strict-mcp-config", "--tools", "", "--settings", """{"disableAllHooks":true}"""]);
 
         var process = AgentProcess.Create(Require(env), args, options.WorkingDirectory, env);
         var session = new ClaudeSession(process, emit);
