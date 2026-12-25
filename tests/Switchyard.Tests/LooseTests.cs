@@ -118,12 +118,24 @@ public class LooseTests
         thread.Send(new Prompt("hello", []));
         await WaitAsync(() => !thread.IsBusy);
         Assert.DoesNotContain(thread.Snapshot().Entries, e => e.Kind == EntryKind.Notice);
-        await thread.CloseSessionAsync(); // Windows keeps the folder of a running program.
-        Directory.Delete(thread.WorkingDirectory, true);
+        await thread.CloseSessionAsync();
+        await Workspace.DeleteAsync(thread.WorkingDirectory); // Windows still keeps it for a moment.
         thread.Send(new Prompt("again", []));
         await WaitAsync(() => !thread.IsBusy && Said(thread).Contains("again"));
         Assert.Contains(thread.Snapshot().Entries, e => e.Kind == EntryKind.Notice && e.Text.Contains(thread.WorkingDirectory));
         Assert.Contains("Note from Switchyard", Said(thread));
+    }
+
+    [Fact]
+    public async Task A_folder_that_Windows_still_holds_is_deleted_all_the_same()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Other systems remove folders that are in use.");
+        await using var host = new TestHost();
+        var thread = Start(host);
+        var folder = thread.WorkingDirectory;
+        using var holder = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ping", ["-n", "2", "127.0.0.1"]) { WorkingDirectory = folder, RedirectStandardOutput = true })!;
+        await host.Workspace.DeleteFolderAsync(thread.Record);
+        Assert.False(Directory.Exists(folder));
     }
 
     [Fact]

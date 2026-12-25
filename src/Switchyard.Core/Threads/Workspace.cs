@@ -329,19 +329,29 @@ public sealed class Workspace : IAsyncDisposable
 
     /// <summary>Deletes the folder of a thread without a project, with everything in it.</summary>
     /// <exception cref="IOException">Some of it is in use, or may not be deleted.</exception>
-    public Task DeleteFolderAsync(ThreadRecord record) => CanDeleteFolder(record) ? Task.Run(() => Delete(FolderOf(record)!)) : Task.CompletedTask;
+    public Task DeleteFolderAsync(ThreadRecord record) => CanDeleteFolder(record) ? Task.Run(() => DeleteAsync(FolderOf(record)!)) : Task.CompletedTask;
 
-    static void Delete(string folder)
+    /// <summary>Tries for a moment, because Windows keeps a folder for a while after a program that worked in it has ended.</summary>
+    internal static async Task DeleteAsync(string folder)
     {
-        try
+        for (var tries = 1; ; tries++)
         {
-            // Windows does not delete read-only files, which git makes. Links are left alone, because they can lead anywhere.
-            if (OperatingSystem.IsWindows())
-                foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
-                    file.IsReadOnly = false;
-            Directory.Delete(folder, true);
+            try
+            {
+                // Windows does not delete read-only files, which git makes. Links are left alone, because they can lead anywhere.
+                if (OperatingSystem.IsWindows())
+                    foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
+                        file.IsReadOnly = false;
+                Directory.Delete(folder, true);
+                return;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                if (!Directory.Exists(folder)) return;
+                if (tries == 30) throw e as IOException ?? new IOException(e.Message, e);
+            }
+            await Task.Delay(100);
         }
-        catch (UnauthorizedAccessException e) { throw new IOException(e.Message, e); }
     }
 
     /// <summary>Left by new threads that were not saved, because the app did not get to quit.</summary>
