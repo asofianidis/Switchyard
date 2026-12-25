@@ -297,8 +297,8 @@ public sealed partial class MainViewModel : ObservableObject
 
     readonly HashSet<ThreadController> _tracked = [];
 
-    /// <summary>Shows a system notification: title, text, and what a click does where the system tells us about it.</summary>
-    public Action<string, string, Action> Notify { get; set; } = Platform.Notify;
+    /// <summary>Shows a system notification: the thread it is about, title, text, and what a click does where the system tells us about it.</summary>
+    public Action<string, string, string, Action> Notify { get; set; } = Platform.Notify;
 
     public bool Notifications
     {
@@ -310,7 +310,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (WindowActive || controller.Record.Archived) return;
         NoteAway(controller, text);
-        if (Notifications) Notify(controller.Record.Title, text, () => Dispatcher.UIThread.Post(() => { ShowWindowRequested?.Invoke(); OpenThread(controller); }));
+        if (Notifications) Notify(controller.Record.Id, controller.Record.Title, text, () => Dispatcher.UIThread.Post(() => ShowThread(controller.Record.Id)));
     }
 
     ThreadViewModel Track(ThreadController controller)
@@ -954,6 +954,13 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>The user clicked a notification.</summary>
     public event Action? ShowWindowRequested;
     public void ShowWindow() => ShowWindowRequested?.Invoke();
+
+    /// <summary>Brings up the window with a thread, or just the window when the thread is gone.</summary>
+    public void ShowThread(string id)
+    {
+        ShowWindow();
+        if (AllThreads.FirstOrDefault(t => t.Controller.Record.Id == id) is { } view) Select(view);
+    }
 
     public static string KeepRunningLabel { get; } = $"Keep running when the window is closed, with an icon in the {(OperatingSystem.IsMacOS() ? "menu bar" : "system tray")}";
     public bool KeepRunning

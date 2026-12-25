@@ -35,13 +35,16 @@ public sealed class AppStore : IDisposable
     }
 
     string CallPath => Path.Combine(Home, "show");
+    string CallThreadPath => Path.Combine(Home, "show-thread");
     FileSystemWatcher? _calls;
 
-    /// <summary>Asks the copy of the app that is running to show itself. False when it does not answer.</summary>
-    public bool CallRunning()
+    /// <summary>Asks the copy of the app that is running to show itself, and a thread if one is given. False when it does not answer.</summary>
+    public bool CallRunning(string? threadId = null)
     {
         try
         {
+            // Written first, because the other file is what the running copy waits for.
+            if (threadId is null) File.Delete(CallThreadPath); else File.WriteAllText(CallThreadPath, threadId);
             File.WriteAllText(CallPath, "");
             for (var i = 0; i < 40; i++) { if (!File.Exists(CallPath)) return true; Thread.Sleep(50); }
             File.Delete(CallPath);
@@ -51,7 +54,7 @@ public sealed class AppStore : IDisposable
     }
 
     /// <summary>Answers such calls. Raised from any thread.</summary>
-    public void OnCalled(Action show)
+    public void OnCalled(Action<string?> show)
     {
         try
         {
@@ -59,9 +62,24 @@ public sealed class AppStore : IDisposable
             _calls = new FileSystemWatcher(Home, "show");
             _calls.Created += (_, _) =>
             {
-                if (!File.Exists(CallPath)) return; // Word of an earlier call.
-                try { File.Delete(CallPath); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
-                show();
+                string? thread = null;
+                for (var i = 0; ; i++)
+                {
+                    if (!File.Exists(CallPath)) return; // Word of an earlier call, or the caller gave up.
+                    try
+                    {
+                        if (File.Exists(CallThreadPath)) { thread = File.ReadAllText(CallThreadPath); File.Delete(CallThreadPath); }
+                        File.Delete(CallPath);
+                        break;
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        // Windows does not delete a file that the caller, or a virus scanner, still has open.
+                        if (i == 40) { Log.Write("Could not answer a second start", e); return; }
+                        Thread.Sleep(25);
+                    }
+                }
+                show(thread);
             };
             _calls.EnableRaisingEvents = true;
         }

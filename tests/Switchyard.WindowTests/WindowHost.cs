@@ -51,7 +51,7 @@ sealed class WindowHost
                 settings.LastProviderId = "claude";
                 store.SaveSettings(settings);
                 var workspace = new Workspace(store);
-                var model = new MainViewModel(workspace) { Notify = (_, _, _) => { } };
+                var model = new MainViewModel(workspace) { Notify = (_, _, _, _) => { } };
                 var window = new MainWindow { DataContext = model, Width = 1500, Height = 860 };
                 window.Show();
                 model.AddProject(repo);

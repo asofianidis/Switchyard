@@ -140,8 +140,34 @@ public class ScheduleTests
         var shown = 0;
         using var second = new AppStore(host.Workspace.Store.Home);
         Assert.False(second.CallRunning());
-        host.Workspace.Store.OnCalled(() => Interlocked.Increment(ref shown));
+        var threads = new System.Collections.Concurrent.ConcurrentQueue<string?>();
+        host.Workspace.Store.OnCalled(thread => { threads.Enqueue(thread); Interlocked.Increment(ref shown); });
         Assert.True(second.CallRunning());
         await WaitAsync(() => shown == 1);
+        Assert.True(second.CallRunning("abc"));
+        await WaitAsync(() => shown == 2);
+        Assert.True(second.CallRunning());
+        await WaitAsync(() => shown == 3);
+        Assert.Equal([null, "abc", null], threads);
     }
+
+    [Fact]
+    public async Task A_call_is_answered_although_its_file_is_still_open()
+    {
+        await using var host = new TestHost();
+        var threads = new System.Collections.Concurrent.ConcurrentQueue<string?>();
+        host.Workspace.Store.OnCalled(threads.Enqueue);
+        await File.WriteAllTextAsync(Path.Combine(host.Workspace.Store.Home, "show-thread"), "abc");
+        await using (new FileStream(Path.Combine(host.Workspace.Store.Home, "show"), FileMode.Create, FileAccess.Write, FileShare.Read)) await System.Threading.Tasks.Task.Delay(300);
+        await WaitAsync(() => !threads.IsEmpty);
+        Assert.Equal(["abc"], threads);
+    }
+
+    [Theory]
+    [InlineData("switchyard:0f3a", "0f3a")]
+    [InlineData("SWITCHYARD://0f3a/", "0f3a")]
+    [InlineData("switchyard:../x", null)]
+    [InlineData("switchyard:", null)]
+    [InlineData("--flag", null)]
+    public void A_link_names_a_thread(string argument, string? thread) => Assert.Equal(thread, ThreadLink.Find(["first", argument]));
 }
