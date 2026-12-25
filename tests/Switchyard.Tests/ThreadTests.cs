@@ -139,6 +139,15 @@ public class ThreadTests
         Assert.Equal(["default", "g"], host.Workspace.GetModels("codex").Select(m => m.Id));
     }
 
+    [Fact]
+    public async Task Claude_probe_reads_exact_and_older_models()
+    {
+        await using var host = new TestHost();
+        await host.Workspace.ProbeAsync("claude");
+        Assert.Equal([("Default (recommended)", "Opus 5.6", false), ("Opus 5.6", "Opus 5.6", false), ("Sonnet 5.6", "Sonnet 5.6", false), ("Opus 5.5", "Opus 5.5", true), ("Opus 4.6", "Opus 4.6", true), ("Sonnet 4.6", "Sonnet 4.6", true)],
+            host.Workspace.GetModels("claude").Select(m => (m.Name, m.Version, m.Older)));
+    }
+
     /// <summary>Counts its open sessions.</summary>
     sealed class CountingDriver : IAgentDriver, IAgentSession
     {

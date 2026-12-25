@@ -71,8 +71,8 @@ public class WindowTests
     [Fact]
     public Task A_list_opens_narrows_down_and_closes() => WindowHost.RunAsync(async w =>
     {
-        await w.UntilAsync(() => w.All<Button>().Any(b => b.Content as string == "Continue…"), "the button");
-        await w.ClickAsync(w.Button("Continue…"));
+        w.Shot("empty");
+        await w.ClickAsync(w.Button("Continue a conversation"));
         await w.UntilAsync(() => w.Model.Picker is { Status: not "Looking…" }, "an answer from the agent");
         Assert.Equal("PickerFilter", w.Focused);
         var chosen = "";
@@ -157,10 +157,11 @@ public class WindowTests
     {
         w.Named<TextBox>("Input").Focus();
         await w.TypeAsync("compare");
-        await w.ClickAsync(w.Button("Several…"));
-        await w.UntilAsync(() => w.All<CheckBox>().Count(c => c.DataContext is AgentOption) > 1, "the agents");
-        await w.ClickAsync(w.All<CheckBox>().First(c => c.DataContext is AgentOption { Chosen: false }));
-        await w.ClickAsync(w.Button("Send to these"));
+        await w.ClickAsync(w.Button("Model"));
+        await w.ClickAsync(w.Button("Compare several"));
+        await w.ClickAsync(w.All<Button>().First(b => b.DataContext is AgentOption { Chosen: false }));
+        w.Shot("compare");
+        await w.ClickAsync(w.Button("Send to 2 agents"));
         await w.UntilAsync(() => w.Model.Panes.Count == 2 && w.Model.Panes.All(p => p.Selected is { IsBusy: false, Entries.Count: >= 2 }), "two answers");
         w.Shot("several");
         var kept = w.Thread;
@@ -168,6 +169,93 @@ public class WindowTests
         await w.ClickAsync(w.Button("Keep this one"));
         await w.UntilAsync(() => w.Model.Panes.Count == 1 && w.Model.Projects[0].Threads.Count == 1, "one thread");
         Assert.Same(kept, w.Thread);
+    });
+
+    [Fact]
+    public Task One_button_chooses_agent_model_and_effort() => WindowHost.RunAsync(async w =>
+    {
+        w.Model.Theme = AppTheme.Dark;
+        try
+        {
+            await w.PressAsync(PhysicalKey.L, command: true);
+            await w.UntilAsync(() => w.Focused == "ModelFilter", "the list of models");
+            Assert.True(w.All<Button>().Count(b => b.DataContext is AgentOption) > 2);
+            await w.TypeAsync("opus 5.6");
+            var option = Assert.Single(w.All<Button>(), b => b.DataContext is AgentOption);
+            await w.ClickAsync(option);
+            Assert.Equal("opus", w.Thread.Controller.Record.Model);
+            await w.ClickAsync(w.Button("High")); // Still open, because effort belongs to the same choice.
+            Assert.Equal("high", w.Thread.Controller.Record.Effort);
+            Assert.Equal(("Opus 5.6", "High"), (w.Thread.ModelLabel, w.Thread.EffortLabel));
+            w.Model.ActivePane.ModelPicker.Filter = "";
+            await w.PumpAsync();
+            w.Shot("models");
+
+            // By keyboard: the arrows move, Enter chooses and goes back to the message.
+            w.Named<TextBox>("ModelFilter").Focus();
+            await w.PressAsync(PhysicalKey.ArrowDown);
+            await w.PressAsync(PhysicalKey.Enter);
+            Assert.Equal("sonnet", w.Thread.Controller.Record.Model);
+            Assert.Equal("Input", w.Focused);
+            Assert.DoesNotContain(w.All<Button>(), b => b.DataContext is AgentOption);
+
+            await w.ClickAsync(w.Button("Permissions"));
+            w.Shot("permissions");
+            await w.ClickAsync(w.Button("Plan"));
+            Assert.Equal(PermissionMode.Plan, w.Thread.Controller.Record.Mode);
+            await w.ClickAsync(w.Button("Where to work"));
+            await w.ClickAsync(w.Button("New worktree"));
+            await w.UntilAsync(() => w.Thread.Bases.Count > 1, "the branches");
+            w.Shot("place");
+            Assert.True(w.Thread.Controller.Record.UseWorktree);
+        }
+        finally { w.Model.Theme = AppTheme.System; }
+    });
+
+    [Fact]
+    public Task Older_models_are_folded_away_but_found() => WindowHost.RunAsync(async w =>
+    {
+        await w.UntilAsync(() => w.Thread.ModelLabel == "Opus 5.6", "the version behind the default");
+        IEnumerable<string> Shown() => w.All<Button>().Select(b => b.DataContext).OfType<AgentOption>().Select(o => o.Model.Id);
+        await w.ClickAsync(w.Button("Model"));
+        Assert.DoesNotContain("claude-opus-4-6", Shown());
+        await w.ClickAsync(w.Button("Older models"));
+        Assert.Contains("claude-opus-4-6", Shown());
+        w.Shot("older");
+        await w.ClickAsync(w.Button("Older models"));
+        Assert.DoesNotContain("claude-opus-4-6", Shown());
+
+        w.Named<TextBox>("ModelFilter").Focus();
+        await w.TypeAsync("opus 4.6");
+        await w.PressAsync(PhysicalKey.Enter);
+        Assert.Equal(("claude-opus-4-6", "Opus 4.6"), (w.Thread.Controller.Record.Model, w.Thread.ModelLabel));
+
+        // What is in use shows without unfolding anything.
+        await w.ClickAsync(w.Button("Model"));
+        Assert.Contains("claude-opus-4-6", Shown());
+    });
+
+    [Fact]
+    public Task Another_agents_model_is_one_click_away() => WindowHost.RunAsync(async w =>
+    {
+        await w.SendAsync("hello");
+        await w.UntilAsync(() => w.Thread is { IsBusy: false, Entries.Count: 2 }, "an answer");
+        var earlier = w.Thread;
+        w.Model.NewThreadCommand.Execute(null);
+        w.Workspace.Settings.For("cursor").ExecutablePath = w.Workspace.Settings.For("claude").ExecutablePath;
+        await w.ClickAsync(w.Button("Model"));
+        w.Workspace.Settings.ModelCache["cursor"] = [new("default", "Default", []), new("fast", "Fast one", [])];
+        await w.Workspace.ProbeAsync("cursor"); // Found while the list is open.
+        await w.UntilAsync(() => w.All<Button>().Any(b => b.DataContext is AgentOption { Model.Id: "fast" }), "the new agent's model");
+        await w.ClickAsync(w.All<Button>().First(b => b.DataContext is AgentOption { Model.Id: "fast" }));
+        Assert.Equal(("cursor", "fast", null), (w.Thread.Controller.Record.ProviderId, w.Thread.Controller.Record.Model, w.Thread.Controller.Record.Effort));
+        Assert.True(w.Model.AgentOptions.Single(o => o.IsCurrent).Model.Id == "fast");
+
+        // The list belongs to one thread, so it goes away with it.
+        w.Model.Select(earlier);
+        await w.PumpAsync();
+        Assert.DoesNotContain(w.All<Button>(), b => b.DataContext is AgentOption);
+        Assert.Equal("claude", earlier.Controller.Record.ProviderId);
     });
 
     [Fact]
@@ -319,6 +407,8 @@ public class WindowTests
     public Task Closing_can_leave_the_app_running() => WindowHost.RunAsync(async w =>
     {
         w.Model.ShowSettings = true;
+        await w.PumpAsync();
+        w.All<TabItem>().Single(t => t.Name == "ScheduleSection").IsSelected = true;
         w.Model.Schedule.AddCommand.Execute(null);
         w.Model.Schedule.Text = "Look for outdated dependencies and open a pull request for each.\nLeave major versions alone.";
         w.Model.Schedule.SaveCommand.Execute(null);
@@ -469,6 +559,12 @@ public class WindowTests
         await w.PumpAsync(500);
         Assert.Single(w.All<SettingsView>());
         w.Shot("settings");
+        foreach (var section in w.All<TabItem>().Where(t => t.FindAncestorOfType<SettingsView>() is not null).ToList())
+        {
+            section.IsSelected = true;
+            await w.PumpAsync();
+            w.Shot($"settings-{section.Header}");
+        }
         w.Model.Theme = AppTheme.Dark;
         await w.ClickAsync(w.Button("Done"));
         Assert.Empty(w.All<SettingsView>());

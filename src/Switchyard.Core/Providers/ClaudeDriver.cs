@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Switchyard.Core.Providers;
 
@@ -34,9 +35,52 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
             var auth = JsonNode.Parse(result.Output);
             if (!auth.Flag("loggedIn")) return status with { Auth = AuthState.SignedOut };
             var plan = auth.Str("subscriptionType");
-            return status with { Auth = AuthState.SignedIn, Account = plan is null ? auth.Str("authMethod") : $"{char.ToUpperInvariant(plan[0])}{plan[1..]} plan" };
+            status = status with { Auth = AuthState.SignedIn, Account = plan is null ? auth.Str("authMethod") : $"{char.ToUpperInvariant(plan[0])}{plan[1..]} plan" };
         }
-        catch (JsonException) { return status; } // Older versions have no JSON status.
+        catch (JsonException) { } // Older versions have no JSON status.
+        return status with { Models = await ListModelsAsync(status.ExecutablePath!, env, ct) };
+    }
+
+    /// <summary>Asks for the models without starting a conversation, so hooks and MCP servers are left out. Null when there is no answer.</summary>
+    static async Task<IReadOnlyList<ModelOption>?> ListModelsAsync(string file, Dictionary<string, string> env, CancellationToken ct)
+    {
+        IReadOnlyList<ModelOption>? found = null;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(20));
+        try
+        {
+            var process = AgentProcess.Create(file, ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                "--strict-mcp-config", "--settings", """{"disableAllHooks":true}"""], Path.GetTempPath(), env);
+            await using var session = new ClaudeSession(process, e => { if (e is ModelsUpdated m) found = m.Models; });
+            await session.InitializeAsync(limit.Token);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested) { Log.Write($"Claude Code did not list its models: {e.Message}"); }
+        return found;
+    }
+
+    /// <summary>"claude-opus-5-6" as "Opus 5.6", or null when the ID has another form.</summary>
+    internal static string? VersionOf(string? id) =>
+        id is not null && Regex.Match(id, @"^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?(?:\[\w+\])?$") is { Success: true } m
+            ? $"{char.ToUpperInvariant(m.Groups[1].Value[0])}{m.Groups[1].Value[1..]} {m.Groups[2].Value}{(m.Groups[3].Success ? "." + m.Groups[3].Value : "")}" : null;
+
+    /// <summary>Models that Claude Code runs when asked, but leaves out of its list.</summary>
+    static readonly ModelOption[] Unlisted = [new("claude-sonnet-4-6", "Sonnet 4.6", ["low", "medium", "high", "max"], null, "Sonnet 4.6", true)];
+
+    internal static List<ModelOption> ReadModels(IEnumerable<JsonNode> reported)
+    {
+        var models = reported.Where(m => m.Str("value") is not null).Select(ReadModel).ToList();
+        // Only next to other older models with such IDs: cloud accounts name theirs differently.
+        if (models.Any(m => m.Older && m.Id.StartsWith("claude-", StringComparison.Ordinal))) models.AddRange(Unlisted.Where(u => models.All(m => m.Version != u.Version)));
+        return models;
+    }
+
+    static ModelOption ReadModel(JsonNode model)
+    {
+        var id = model.Str("value")!;
+        var (name, version) = (model.Str("displayName") ?? id, VersionOf(model.Str("resolvedModel") ?? id));
+        // Some versions of Claude Code say only "Opus".
+        if (id != "default" && version is not null && !name.Any(char.IsDigit)) name = version;
+        return new ModelOption(id, name, (model["supportedEffortLevels"] as JsonArray)?.Select(e => e!.GetValue<string>()).ToList() ?? [], model.Str("description"), version, model.Flag("overflow"));
     }
 
     public override async Task<IAgentSession> OpenAsync(SessionOptions options, Action<AgentEvent> emit, CancellationToken ct = default)
@@ -135,11 +179,7 @@ sealed class ClaudeSession : IAgentSession
     {
         _process.Start();
         var response = await ControlAsync(new JsonObject { ["subtype"] = "initialize", ["forwardSubagentText"] = true }, ct);
-        var models = response.Items("models")
-            .Where(m => m.Str("value") is not null)
-            .Select(m => new ModelOption(m.Str("value")!, m.Str("displayName") ?? m.Str("value")!,
-                (m["supportedEffortLevels"] as JsonArray)?.Select(e => e!.GetValue<string>()).ToList() ?? [], m.Str("description")))
-            .ToList();
+        var models = ClaudeDriver.ReadModels(response.Items("models"));
         if (models.Count > 0) _emit(new ModelsUpdated(models));
         var commands = response.Items("commands").Where(c => c.Str("name") is not null).Select(c => new AgentCommand(c.Str("name")!, c.Str("description"))).ToList();
         if (commands.Count > 0) _emit(new CommandsUpdated(commands));

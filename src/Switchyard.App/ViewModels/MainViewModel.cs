@@ -100,19 +100,30 @@ public sealed partial class ProviderViewModel(Workspace workspace, IAgentDriver 
     [RelayCommand] void OpenDocs() => Platform.OpenLink(Info.DocsUrl);
 }
 
-/// <summary>An agent with one of its models, to pick when a task goes to several.</summary>
+/// <summary>An agent with one of its models, as the model picker lists it.</summary>
 public sealed partial class AgentOption(ProviderChoice provider, ModelOption model) : ObservableObject
 {
     public ProviderChoice Provider { get; } = provider;
     public ModelOption Model { get; } = model;
     public string Name => Model.Id == "default" ? Provider.Name : $"{Provider.Name}, {Model.Name}";
+    public string? Detail => Model.Older ? Model.Id : string.IsNullOrWhiteSpace(Model.Description) ? null : Model.Description;
+    public (string, string) Key => (Provider.Id, Model.Id);
+
+    /// <summary>Picked for a task that goes to several.</summary>
     [ObservableProperty] public partial bool Chosen { get; set; }
+
+    /// <summary>What the thread uses now.</summary>
+    [ObservableProperty] public partial bool IsCurrent { get; set; }
+    [ObservableProperty] public partial bool IsHighlighted { get; set; }
 }
 
 /// <summary>One of the threads shown side by side.</summary>
-public sealed partial class PaneViewModel(MainViewModel main) : ObservableObject
+public sealed partial class PaneViewModel : ObservableObject
 {
-    public MainViewModel Main { get; } = main;
+    public PaneViewModel(MainViewModel main) => (Main, ModelPicker) = (main, new ModelPickerViewModel(this));
+
+    public MainViewModel Main { get; }
+    public ModelPickerViewModel ModelPicker { get; }
     [ObservableProperty] public partial ThreadViewModel? Selected { get; set; }
     [ObservableProperty] public partial bool IsActive { get; set; }
     [ObservableProperty] public partial bool IsSplit { get; set; }
@@ -123,6 +134,8 @@ public sealed partial class PaneViewModel(MainViewModel main) : ObservableObject
 
     public event Action? FocusRequested;
     public event Action? FindRequested;
+    public event Action? ModelPickerRequested;
+    public void ChooseModel() => ModelPickerRequested?.Invoke();
     public void Focus() => FocusRequested?.Invoke();
 
     public void Find()
@@ -714,10 +727,12 @@ public sealed partial class MainViewModel : ObservableObject
     // One task for several agents.
     [ObservableProperty] public partial IReadOnlyList<AgentOption> AgentOptions { get; set; } = [];
 
+    public IEnumerable<AgentOption> OptionsFor(ThreadViewModel thread) => thread.Providers.SelectMany(p => Workspace.GetModels(p.Id).Select(m => new AgentOption(p, m)));
+
     [RelayCommand]
     void LoadAgentOptions(ThreadViewModel thread)
     {
-        AgentOptions = [.. thread.Providers.SelectMany(p => Workspace.GetModels(p.Id).Select(m => new AgentOption(p, m)))];
+        AgentOptions = [.. OptionsFor(thread)];
         if (AgentOptions.FirstOrDefault(o => o.Provider == thread.Provider && o.Model.Id == thread.Model?.Id) is { } current) current.Chosen = true;
     }
 
@@ -926,7 +941,7 @@ public sealed partial class MainViewModel : ObservableObject
     public string ComposerHint => SendWithModifier ? $"Describe a task. {Modifier}+Enter sends" : "Describe a task. Enter sends, Shift+Enter adds a line";
     public string Shortcuts => string.Join("\n", new[]
     {
-        ("N", "New thread"), ("K", "Search all threads"), ("F", "Find in this thread"), ("E", "Open in editor"), ("D", "New thread beside this one"), ("1 to 4", "Go to a thread shown side by side"), ("W", "Close a thread shown side by side"), ("J", "Show or hide the side panel"),
+        ("N", "New thread"), ("K", "Search all threads"), ("F", "Find in this thread"), ("L", "Choose a model"), ("E", "Open in editor"), ("D", "New thread beside this one"), ("1 to 4", "Go to a thread shown side by side"), ("W", "Close a thread shown side by side"), ("J", "Show or hide the side panel"),
         (".", "Stop the agent"), (",", "Settings"), ("+  -  0", "Text size"),
     }.Select(s => $"{Modifier} {s.Item1}   {s.Item2}").Append("Ctrl `   Show or hide the terminal"));
 

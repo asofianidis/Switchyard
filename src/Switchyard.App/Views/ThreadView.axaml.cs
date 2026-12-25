@@ -64,6 +64,7 @@ public sealed partial class ThreadView : UserControl
             _pane.PropertyChanged -= OnPaneChanged;
             _pane.FocusRequested -= FocusInput;
             _pane.FindRequested -= FocusFind;
+            _pane.ModelPickerRequested -= OpenModels;
         }
         _pane = pane;
         Watch(pane?.Selected);
@@ -71,6 +72,7 @@ public sealed partial class ThreadView : UserControl
         pane.PropertyChanged += OnPaneChanged;
         pane.FocusRequested += FocusInput;
         pane.FindRequested += FocusFind;
+        pane.ModelPickerRequested += OpenModels;
     }
 
     void FocusInput() => Input.Focus();
@@ -78,6 +80,7 @@ public sealed partial class ThreadView : UserControl
     void OnPaneChanged(object? sender, PropertyChangedEventArgs change)
     {
         if (change.PropertyName != nameof(PaneViewModel.Selected)) return;
+        ModelButton.Flyout?.Hide(); // It belongs to the thread that was here.
         Watch(_pane?.Selected);
         _follow = true;
         Scroller.ScrollToEnd();
@@ -121,6 +124,40 @@ public sealed partial class ThreadView : UserControl
         else thread.FindOlderCommand.Execute(null);
     }
 
+    void OpenModels() => ModelButton.Flyout?.ShowAt(ModelButton);
+
+    void Models_Opened(object? sender, EventArgs e)
+    {
+        Model?.ModelPicker.Open();
+        Dispatcher.UIThread.Post(() => { ModelFilter.Focus(); ShowHighlighted(); }, DispatcherPriority.Background);
+    }
+
+    void Models_Closed(object? sender, EventArgs e) => Model?.ModelPicker.Close();
+
+    void ShowHighlighted()
+    {
+        if (Model?.ModelPicker.Highlighted is { } option) ModelList.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.DataContext == option)?.BringIntoView();
+    }
+
+    void ModelFilter_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (Model?.ModelPicker is not { } picker) return;
+        switch (e.Key)
+        {
+            case Key.Down: picker.Move(1); ShowHighlighted(); break;
+            case Key.Up: picker.Move(-1); ShowHighlighted(); break;
+            case Key.Enter when picker.Highlighted is { } option:
+                picker.PickCommand.Execute(option);
+                if (!picker.IsComparing) CloseModels();
+                break;
+            case Key.Escape: CloseModels(); break;
+            default: return;
+        }
+        e.Handled = true;
+    }
+
+    void CloseModels() { ModelButton.Flyout?.Hide(); Input.Focus(); }
+
     void Suggest()
     {
         if (Input.IsKeyboardFocusWithin && Model?.Selected is { } thread) _ = thread.SuggestAsync(Input.Text ?? "", Input.CaretIndex);
@@ -160,9 +197,10 @@ public sealed partial class ThreadView : UserControl
     {
         if (sender is not Button { DataContext: AssistantEntry message } button || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
         await clipboard.SetTextAsync(message.Text);
-        button.Content = "Copied";
+        if (button.Content is not Icon icon) return;
+        icon.Kind = IconKind.Check;
         await Task.Delay(1500);
-        button.Content = "Copy";
+        icon.Kind = IconKind.Copy;
     }
 
     async void Export_Click(object? sender, RoutedEventArgs e) { if (Model?.Selected is { } thread && TopLevel.GetTopLevel(this) is MainWindow window) await window.ExportAsync(thread); }

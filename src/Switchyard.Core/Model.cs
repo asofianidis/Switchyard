@@ -26,7 +26,9 @@ public enum StepStatus { Pending, InProgress, Completed }
 
 public sealed record PlanStep(string Text, StepStatus Status);
 
-public sealed record ModelOption(string Id, string Name, IReadOnlyList<string> Efforts, string? Description = null);
+/// <param name="Version">The exact model behind a name that moves with new releases, such as "Opus 5.6" for the default.</param>
+/// <param name="Older">Replaced by a newer model, but still offered.</param>
+public sealed record ModelOption(string Id, string Name, IReadOnlyList<string> Efforts, string? Description = null, string? Version = null, bool Older = false);
 
 public sealed record UsageWindow(string Name, double UsedFraction, DateTimeOffset? ResetsAt);
 

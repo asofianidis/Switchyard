@@ -21,6 +21,23 @@ static class FakeClaude
         Out(new JsonObject { ["type"] = "control_request", ["request_id"] = Guid.NewGuid().ToString(), ["request"] = request });
     }
 
+    static JsonArray Models()
+    {
+        static JsonObject Model(string value, string resolved, string name, string about, bool older = false) => new()
+        {
+            ["value"] = value, ["resolvedModel"] = resolved, ["displayName"] = name, ["description"] = about, ["overflow"] = older,
+            ["supportedEffortLevels"] = new JsonArray("low", "medium", "high", "xhigh", "max"),
+        };
+        return
+        [
+            Model("default", "claude-opus-5-6", "Default (recommended)", "Opus 5.6 · For complex work and everyday tasks"),
+            Model("opus", "claude-opus-5-6", "Opus 5.6", "For complex work and everyday tasks"),
+            Model("sonnet", "claude-sonnet-5-6", "Sonnet", "Most efficient for simpler tasks"), // Not every version says which one.
+            Model("claude-opus-5-5", "claude-opus-5-5", "Opus 5.5", "For complex work and everyday tasks", true),
+            Model("claude-opus-4-6", "claude-opus-4-6", "Opus 4.6", "For complex work and everyday tasks", true),
+        ];
+    }
+
     public static void Run(string[] args)
     {
         var started = args[Array.IndexOf(args, "--permission-mode") + 1];
@@ -35,7 +52,7 @@ static class FakeClaude
                     var wanted = request["mode"]?.GetValue<string>();
                     var refused = wanted == "bypassPermissions" && started != wanted;
                     if (wanted is not null && !refused) mode = wanted;
-                    Out(new JsonObject { ["type"] = "control_response", ["response"] = new JsonObject { ["subtype"] = refused ? "error" : "success", ["request_id"] = m["request_id"]!.DeepClone(), ["error"] = refused ? "refused" : null, ["response"] = new JsonObject { ["title"] = request["description"] is { } about ? "About " + about.GetValue<string>().Length : null, ["commands"] = new JsonArray(new JsonObject { ["name"] = "compact", ["description"] = "Shortens" }), ["mcpServers"] = new JsonArray(new JsonObject { ["name"] = "tracker", ["status"] = "connected", ["tools"] = new JsonArray(new JsonObject { ["name"] = "find" }) }, new JsonObject { ["name"] = "broken", ["status"] = "failed", ["error"] = "exit 1" }) } } });
+                    Out(new JsonObject { ["type"] = "control_response", ["response"] = new JsonObject { ["subtype"] = refused ? "error" : "success", ["request_id"] = m["request_id"]!.DeepClone(), ["error"] = refused ? "refused" : null, ["response"] = new JsonObject { ["title"] = request["description"] is { } about ? "About " + about.GetValue<string>().Length : null, ["models"] = Models(), ["commands"] = new JsonArray(new JsonObject { ["name"] = "compact", ["description"] = "Shortens" }), ["mcpServers"] = new JsonArray(new JsonObject { ["name"] = "tracker", ["status"] = "connected", ["tools"] = new JsonArray(new JsonObject { ["name"] = "find" }) }, new JsonObject { ["name"] = "broken", ["status"] = "failed", ["error"] = "exit 1" }) } } });
                     if (wanted is not null && !refused) Say("now " + mode);
                     if (request["subtype"]!.GetValue<string>() == "interrupt") Result();
                     break;

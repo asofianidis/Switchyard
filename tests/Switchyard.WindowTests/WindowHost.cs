@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -87,7 +88,8 @@ sealed class WindowHost
 
     public IEnumerable<T> All<T>() where T : Control => Window.GetVisualDescendants().OfType<T>().Where(c => c.IsEffectivelyVisible);
     public T Named<T>(string name) where T : Control => All<T>().First(c => c.Name == name);
-    public Button Button(string text) => All<Button>().LastOrDefault(b => b.Content as string == text) ?? throw new InvalidOperationException($"There is no button “{text}”.");
+    /// <summary>By what it says, or by the name that a screen reader gives an icon.</summary>
+    public Button Button(string text) => All<Button>().LastOrDefault(b => b.Content as string == text || AutomationProperties.GetName(b) == text) ?? throw new InvalidOperationException($"There is no button “{text}”.");
     public string? Focused => (Window.FocusManager!.GetFocusedElement() as Control)?.Name;
 
     public async Task ClickAsync(Control control)

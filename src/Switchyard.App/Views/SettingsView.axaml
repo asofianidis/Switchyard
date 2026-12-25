@@ -1,20 +1,31 @@
-<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:c="using:Switchyard.App.Controls"
              xmlns:vm="using:Switchyard.App.ViewModels" x:Class="Switchyard.App.Views.SettingsView" x:DataType="vm:MainViewModel" x:Name="Root">
-  <ScrollViewer>
-    <StackPanel MaxWidth="720" Margin="28,40,28,40" Spacing="14">
-      <DockPanel>
-        <Button DockPanel.Dock="Right" Content="Done" Command="{Binding ToggleSettingsCommand}" />
-        <Button DockPanel.Dock="Right" Classes="quiet" Content="Scan again" Command="{Binding ScanCommand}" Margin="0,0,6,0" />
-        <TextBlock Text="Providers" FontSize="20" FontWeight="SemiBold" />
-      </DockPanel>
-      <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="21" Text="Each provider runs through its own command-line tool, signed in with your account. Switchyard finds the ones on this computer, adds them here, and never sees your password or tokens." />
+  <UserControl.Styles>
+    <Style Selector="TextBlock.heading"><Setter Property="FontSize" Value="22" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="LetterSpacing" Value="-0.3" /></Style>
+    <Style Selector="StackPanel.page"><Setter Property="MaxWidth" Value="700" /><Setter Property="Margin" Value="32,36,32,40" /><Setter Property="Spacing" Value="12" /></Style>
+    <Style Selector="Grid.setting"><Setter Property="Margin" Value="16,9" /><Setter Property="MinHeight" Value="34" /></Style>
+    <Style Selector="Grid.setting > :is(Control)"><Setter Property="VerticalAlignment" Value="Center" /></Style>
+    <Style Selector="TabControl#Sections /template/ ItemsPresenter#PART_ItemsPresenter"><Setter Property="Margin" Value="12,54,12,12" /></Style>
+    <Style Selector="TabControl#Sections > TabItem"><Setter Property="Margin" Value="0,0,0,2" /><Setter Property="MinHeight" Value="34" /><Setter Property="MinWidth" Value="148" /><Setter Property="FontWeight" Value="Normal" /></Style>
+  </UserControl.Styles>
+  <Border Classes="sheet">
+  <Panel>
+    <TabControl x:Name="Sections" TabStripPlacement="Left">
+      <TabItem Header="Agents">
+        <ScrollViewer>
+        <StackPanel Classes="page">
+          <DockPanel>
+            <Button DockPanel.Dock="Right" Classes="small" Content="Scan again" Command="{Binding ScanCommand}" />
+            <TextBlock Text="Agents" Classes="heading" />
+          </DockPanel>
+          <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="20" Text="Each agent runs through its own command-line tool, signed in with your account. Switchyard finds the ones on this computer, adds them here, and never sees your password or tokens." />
       <ItemsControl ItemsSource="{Binding Found}">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="vm:ProviderViewModel">
             <Border Classes="card" Padding="16,14" Margin="0,0,0,10">
               <StackPanel Spacing="10">
                 <Grid ColumnDefinitions="Auto,*,Auto">
-                  <Ellipse Classes="lamp" Classes.go="{Binding IsReady}" Classes.caution="{Binding NeedsAttention}" Margin="0,6,12,0" VerticalAlignment="Top" />
+                  <Ellipse Classes="lamp" Classes.go="{Binding IsReady}" Classes.caution="{Binding NeedsAttention}" Margin="0,7,13,0" VerticalAlignment="Top" />
                   <StackPanel Grid.Column="1" Spacing="3">
                     <StackPanel Orientation="Horizontal" Spacing="8"><TextBlock Text="{Binding Info.Name}" Classes="title" FontSize="14" /><TextBlock Text="{Binding Info.Subscription}" Classes="faint" VerticalAlignment="Center" /></StackPanel>
                     <TextBlock Text="{Binding Summary}" Classes="soft" TextWrapping="Wrap" />
@@ -41,10 +52,10 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
-
-      <StackPanel IsVisible="{Binding Missing.Count}" Spacing="8" Margin="0,4,0,0">
-        <TextBlock Text="Not on this computer" FontSize="16" FontWeight="SemiBold" />
-        <TextBlock Classes="soft" TextWrapping="Wrap" Text="These appear above by themselves once you install them." />
+          <StackPanel IsVisible="{Binding Missing.Count}" Spacing="8">
+          <TextBlock Text="Not on this computer" Classes="section" Margin="0,6,0,0" />
+          <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="20" Text="These appear above by themselves once you install them." />
+          <Border Classes="card" Padding="16,8">
         <ItemsControl ItemsSource="{Binding Missing}">
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:ProviderViewModel">
@@ -60,11 +71,11 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
-      </StackPanel>
-
-      <TextBlock Text="Add another agent" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" IsVisible="{Binding !IsEditingAgent}" />
-      <TextBlock Text="Edit agent" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" IsVisible="{Binding IsEditingAgent}" />
-      <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="21" Text="Any agent that speaks the Agent Client Protocol works. Enter the command that starts it over stdio, with quotes around anything that contains spaces." />
+          </Border>
+          </StackPanel>
+          <TextBlock Text="Add another agent" Classes="section" Margin="0,14,0,0" IsVisible="{Binding !IsEditingAgent}" />
+          <TextBlock Text="Edit agent" Classes="section" Margin="0,14,0,0" IsVisible="{Binding IsEditingAgent}" />
+          <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="20" Text="Any agent that speaks the Agent Client Protocol works. Enter the command that starts it over stdio, with quotes around anything that contains spaces." />
       <Grid ColumnDefinitions="180,*,Auto">
         <TextBox Text="{Binding AgentName}" PlaceholderText="Name" />
         <TextBox Grid.Column="1" Text="{Binding AgentCommand}" Classes="mono" PlaceholderText="opencode acp" Margin="8,0" />
@@ -74,24 +85,72 @@
           <Button Content="Cancel" Command="{Binding CancelEditAgentCommand}" IsVisible="{Binding IsEditingAgent}" />
         </StackPanel>
       </Grid>
-
-      <TextBlock Text="Appearance" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
-      <StackPanel Orientation="Horizontal" Spacing="8">
-        <TextBlock Text="Theme" VerticalAlignment="Center" />
-        <ComboBox ItemsSource="{x:Static vm:MainViewModel.Themes}" SelectedItem="{Binding Theme}" AutomationProperties.Name="Theme" />
-        <TextBlock Text="Size" VerticalAlignment="Center" Margin="16,0,0,0" />
-        <Button Classes="small" Content="−" Command="{Binding ZoomOutCommand}" AutomationProperties.Name="Smaller" />
-        <TextBlock Text="{Binding ZoomLabel}" VerticalAlignment="Center" MinWidth="42" TextAlignment="Center" />
-        <Button Classes="small" Content="+" Command="{Binding ZoomInCommand}" AutomationProperties.Name="Larger" />
-      </StackPanel>
-
-      <TextBlock Text="Threads" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
-      <CheckBox IsChecked="{Binding SendWithModifier}" Content="{Binding SendWithModifierLabel}" />
-      <CheckBox IsChecked="{Binding WorktreeByDefault}" Content="Start new threads in a worktree of their own, in projects that use git" />
-
-      <StackPanel IsVisible="{Binding HasProjects}" Spacing="6" Margin="0,12,0,0">
-        <TextBlock Text="Preparing worktrees" FontSize="16" FontWeight="SemiBold" />
-        <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="21" Text="A command to run in every new worktree before the agent starts, such as: npm install. It does not run for pull requests, whose code may not be yours." />
+        </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="General">
+        <ScrollViewer>
+        <StackPanel Classes="page">
+          <TextBlock Text="General" Classes="heading" />
+          <TextBlock Text="Appearance" Classes="section" Margin="0,4,0,0" />
+          <Border Classes="card"><StackPanel>
+            <Grid ColumnDefinitions="*,Auto" Classes="setting">
+              <StackPanel Spacing="2" VerticalAlignment="Center"><TextBlock Text="Theme" TextWrapping="Wrap" /></StackPanel>
+              <ComboBox Grid.Column="1" MinWidth="130" ItemsSource="{x:Static vm:MainViewModel.Themes}" SelectedItem="{Binding Theme}" AutomationProperties.Name="Theme" />
+            </Grid>
+            <Border Classes="divider" />
+            <Grid ColumnDefinitions="*,Auto" Classes="setting">
+              <StackPanel Spacing="2" VerticalAlignment="Center"><TextBlock Text="Size" TextWrapping="Wrap" /></StackPanel>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                <Button Classes="icon" Command="{Binding ZoomOutCommand}" AutomationProperties.Name="Smaller"><c:Icon Kind="Minus" Size="14" /></Button>
+                <TextBlock Text="{Binding ZoomLabel}" VerticalAlignment="Center" MinWidth="46" TextAlignment="Center" />
+                <Button Classes="icon" Command="{Binding ZoomInCommand}" AutomationProperties.Name="Larger"><c:Icon Kind="Plus" Size="14" /></Button>
+              </StackPanel>
+            </Grid>
+          </StackPanel></Border>
+          <TextBlock Text="Threads" Classes="section" Margin="0,14,0,0" />
+          <Border Classes="card"><StackPanel>
+            <Grid ColumnDefinitions="*,Auto" Classes="setting">
+              <StackPanel Spacing="2" VerticalAlignment="Center"><TextBlock Text="{Binding SendWithModifierLabel}" TextWrapping="Wrap" /></StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding SendWithModifier}" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="Send with a modifier key" />
+            </Grid>
+            <Border Classes="divider" />
+            <Grid ColumnDefinitions="*,Auto" Classes="setting">
+              <StackPanel Spacing="2" VerticalAlignment="Center"><TextBlock Text="Start new threads in a worktree of their own" TextWrapping="Wrap" /><TextBlock Text="In projects that use git" Classes="faint" TextWrapping="Wrap" /></StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding WorktreeByDefault}" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="Worktree by default" />
+            </Grid>
+            <Border Classes="divider" />
+            <Grid ColumnDefinitions="*,Auto" Classes="setting">
+              <StackPanel Spacing="2" VerticalAlignment="Center"><TextBlock Text="Editor" TextWrapping="Wrap" /><TextBlock Text="Opens files and folders" Classes="faint" TextWrapping="Wrap" /></StackPanel>
+              <ComboBox Grid.Column="1" ItemsSource="{Binding EditorChoices}" SelectedItem="{Binding ChosenEditor}" MinWidth="200" AutomationProperties.Name="Editor">
+          <ComboBox.ItemTemplate><DataTemplate x:DataType="vm:EditorChoice"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>
+        </ComboBox>
+            </Grid>
+            <TextBox Classes="mono" Margin="16,0,16,14" Text="{Binding EditorCommand}" PlaceholderText="Such as: emacsclient -n, or: vim +{line} {file}" IsVisible="{Binding IsCustomEditor}" />
+          </StackPanel></Border>
+          <TextBlock Text="Window and notifications" Classes="section" Margin="0,14,0,0" />
+          <Border Classes="card"><StackPanel>
+            <Grid ColumnDefinitions="*,Auto" Classes="setting">
+              <StackPanel Spacing="2" VerticalAlignment="Center"><TextBlock Text="{x:Static vm:MainViewModel.KeepRunningLabel}" TextWrapping="Wrap" /></StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding KeepRunning}" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="Keep running" />
+            </Grid>
+            <Border Classes="divider" />
+            <Grid ColumnDefinitions="*,Auto" Classes="setting">
+              <StackPanel Spacing="2" VerticalAlignment="Center"><TextBlock Text="Tell me when an agent finishes or needs me" TextWrapping="Wrap" /><TextBlock Text="While I'm in another app" Classes="faint" TextWrapping="Wrap" /></StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding Notifications}" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="Notifications" />
+            </Grid>
+          </StackPanel></Border>
+        </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="Projects">
+        <ScrollViewer>
+        <StackPanel Classes="page">
+          <TextBlock Text="Projects" Classes="heading" />
+          <StackPanel IsVisible="{Binding HasProjects}" Spacing="8">
+          <TextBlock Text="Preparing worktrees" Classes="section" Margin="0,4,0,0" />
+          <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="20" Text="A command to run in every new worktree before the agent starts, such as: npm install. It does not run for pull requests, whose code may not be yours." />
+          <Border Classes="card" Padding="16,10">
         <ItemsControl ItemsSource="{Binding Projects}">
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:ProjectViewModel">
@@ -102,19 +161,53 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
-      </StackPanel>
-
-      <TextBlock Text="Editor" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
-      <Grid ColumnDefinitions="Auto,*">
-        <ComboBox ItemsSource="{Binding EditorChoices}" SelectedItem="{Binding ChosenEditor}" MinWidth="200" AutomationProperties.Name="Editor">
-          <ComboBox.ItemTemplate><DataTemplate x:DataType="vm:EditorChoice"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>
-        </ComboBox>
-        <TextBox Grid.Column="1" Classes="mono" Margin="8,0,0,0" Text="{Binding EditorCommand}" PlaceholderText="Such as: emacsclient -n, or: vim +{line} {file}" IsVisible="{Binding IsCustomEditor}" />
-      </Grid>
-
-      <StackPanel Spacing="8" Margin="0,12,0,0" IsVisible="{Binding Projects.Count}" DataContext="{Binding Schedule}" x:DataType="vm:ScheduleViewModel" x:Name="ScheduleArea">
-        <TextBlock Text="Scheduled tasks" FontSize="16" FontWeight="SemiBold" />
-        <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="21" Text="Start a thread with the same message at a set time. This works while Switchyard is open. What was missed on the same day is started when it opens." />
+          </Border>
+          </StackPanel>
+          <TextBlock Text="Add a project first. Its settings appear here." Classes="soft" IsVisible="{Binding !HasProjects}" />
+          <StackPanel IsVisible="{Binding UnusedWorktrees.Count}" Spacing="8">
+          <TextBlock Text="Unused worktrees" Classes="section" Margin="0,14,0,0" />
+          <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="20" Text="Folders left behind by threads you deleted." />
+          <Border Classes="card" Padding="16,10">
+        <ItemsControl ItemsSource="{Binding UnusedWorktrees}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:WorktreeViewModel">
+              <Grid ColumnDefinitions="*,Auto" Margin="0,2">
+                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding Path}" />
+                <Button Grid.Column="1" Classes="small" Content="Remove…" Command="{Binding #Root.((vm:MainViewModel)DataContext).RemoveUnusedWorktreeCommand}" CommandParameter="{Binding}" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+          </Border>
+          </StackPanel>
+          <StackPanel IsVisible="{Binding Archived.Count}" Spacing="8">
+          <TextBlock Text="Archived threads" Classes="section" Margin="0,14,0,0" />
+          <Border Classes="card" Padding="16,10">
+        <ItemsControl ItemsSource="{Binding Archived}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ThreadViewModel">
+              <Grid ColumnDefinitions="*,Auto" Margin="0,2">
+                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                  <Button Classes="small" Content="Restore" Command="{Binding #Root.((vm:MainViewModel)DataContext).RestoreThreadCommand}" CommandParameter="{Binding}" />
+                  <Button Classes="small" Content="Delete…" Command="{Binding #Root.((vm:MainViewModel)DataContext).DeleteThreadCommand}" CommandParameter="{Binding}" />
+                </StackPanel>
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+          </Border>
+          </StackPanel>
+        </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="Scheduled tasks" x:Name="ScheduleSection">
+        <ScrollViewer>
+        <StackPanel Classes="page">
+          <TextBlock Text="Scheduled tasks" Classes="heading" />
+          <TextBlock Text="Add a project first. Tasks run in one." Classes="soft" IsVisible="{Binding !HasProjects}" />
+          <StackPanel Spacing="10" IsVisible="{Binding Projects.Count}" DataContext="{Binding Schedule}" x:DataType="vm:ScheduleViewModel" x:Name="ScheduleArea">
+          <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="20" Text="Start a thread with the same message at a set time. This works while Switchyard is open. What was missed on the same day is started when it opens." />
         <ItemsControl ItemsSource="{Binding Tasks}">
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:ScheduledTaskViewModel">
@@ -132,7 +225,7 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
-        <Button Classes="small" Content="Add a task" Command="{Binding AddCommand}" IsVisible="{Binding !IsAdding}" HorizontalAlignment="Left" />
+        <Button Content="Add a task" Command="{Binding AddCommand}" IsVisible="{Binding !IsAdding}" HorizontalAlignment="Left" />
         <Border Classes="card" Padding="14" IsVisible="{Binding IsAdding}">
           <StackPanel Spacing="10">
             <TextBox x:Name="TaskText" Text="{Binding Text}" PlaceholderText="What should the agent do?" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="200" />
@@ -151,58 +244,34 @@
             </StackPanel>
           </StackPanel>
         </Border>
-      </StackPanel>
-
-      <TextBlock Text="Window" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
-      <CheckBox IsChecked="{Binding KeepRunning}" Content="{x:Static vm:MainViewModel.KeepRunningLabel}" />
-
-      <TextBlock Text="Notifications" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
-      <CheckBox IsChecked="{Binding Notifications}" Content="Tell me when an agent finishes or needs me while I'm in another app" />
-
-      <StackPanel IsVisible="{Binding UnusedWorktrees.Count}" Spacing="6" Margin="0,12,0,0">
-        <TextBlock Text="Unused worktrees" FontSize="16" FontWeight="SemiBold" />
-        <TextBlock Classes="soft" TextWrapping="Wrap" Text="Folders left behind by threads you deleted." />
-        <ItemsControl ItemsSource="{Binding UnusedWorktrees}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="vm:WorktreeViewModel">
-              <Grid ColumnDefinitions="*,Auto" Margin="0,2">
-                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding Path}" />
-                <Button Grid.Column="1" Classes="small" Content="Remove…" Command="{Binding #Root.((vm:MainViewModel)DataContext).RemoveUnusedWorktreeCommand}" CommandParameter="{Binding}" />
-              </Grid>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-      </StackPanel>
-
-      <StackPanel IsVisible="{Binding Archived.Count}" Spacing="6" Margin="0,12,0,0">
-        <TextBlock Text="Archived threads" FontSize="16" FontWeight="SemiBold" />
-        <ItemsControl ItemsSource="{Binding Archived}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="vm:ThreadViewModel">
-              <Grid ColumnDefinitions="*,Auto" Margin="0,2">
-                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                  <Button Classes="small" Content="Restore" Command="{Binding #Root.((vm:MainViewModel)DataContext).RestoreThreadCommand}" CommandParameter="{Binding}" />
-                  <Button Classes="small" Content="Delete…" Command="{Binding #Root.((vm:MainViewModel)DataContext).DeleteThreadCommand}" CommandParameter="{Binding}" />
-                </StackPanel>
-              </Grid>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-      </StackPanel>
-
-      <TextBlock Text="{Binding VersionLabel}" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
-      <CheckBox IsChecked="{Binding CheckForUpdates}" Content="Ask GitHub once a day whether there is a newer version" />
-      <StackPanel Orientation="Horizontal" Spacing="8">
-        <Button Classes="small" Content="Check now" Command="{Binding FindUpdateCommand}" />
-        <Button Classes="small" Content="Open the download page" Command="{Binding OpenUpdateCommand}" IsVisible="{Binding Update, Converter={x:Static ObjectConverters.IsNotNull}}" />
-        <TextBlock Text="{Binding UpdateStatus}" Classes="faint" VerticalAlignment="Center" />
-      </StackPanel>
-
-      <Button Classes="small" Content="Open the log folder" Command="{Binding OpenLogCommand}" HorizontalAlignment="Left" Margin="0,12,0,0" ToolTip.Tip="Errors are written there. Your conversations are not" />
-
-      <TextBlock Text="Shortcuts" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
-      <SelectableTextBlock Text="{Binding Shortcuts}" Classes="mono" LineHeight="20" />
-    </StackPanel>
-  </ScrollViewer>
+          </StackPanel>
+        </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="About">
+        <ScrollViewer>
+        <StackPanel Classes="page">
+          <TextBlock Text="{Binding VersionLabel}" Classes="heading" />
+          <Border Classes="card"><StackPanel>
+            <Grid ColumnDefinitions="*,Auto" Classes="setting">
+              <StackPanel Spacing="2" VerticalAlignment="Center"><TextBlock Text="Look for new versions" TextWrapping="Wrap" /><TextBlock Text="Asks GitHub once a day" Classes="faint" TextWrapping="Wrap" /></StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding CheckForUpdates}" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="Look for new versions" />
+            </Grid>
+            <Border Classes="divider" />
+            <WrapPanel Margin="16,12" ItemSpacing="8" LineSpacing="8">
+              <Button Classes="small" Content="Check now" Command="{Binding FindUpdateCommand}" />
+              <Button Classes="small" Content="Open the download page" Command="{Binding OpenUpdateCommand}" IsVisible="{Binding Update, Converter={x:Static ObjectConverters.IsNotNull}}" />
+              <Button Classes="small" Content="Open the log folder" Command="{Binding OpenLogCommand}" ToolTip.Tip="Errors are written there. Your conversations are not" />
+              <TextBlock Text="{Binding UpdateStatus}" Classes="faint" VerticalAlignment="Center" />
+            </WrapPanel>
+          </StackPanel></Border>
+          <TextBlock Text="Shortcuts" Classes="section" Margin="0,14,0,0" />
+          <Border Classes="card" Padding="16,12"><SelectableTextBlock Text="{Binding Shortcuts}" Classes="mono" LineHeight="22" /></Border>
+        </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+    </TabControl>
+    <Button Content="Done" Command="{Binding ToggleSettingsCommand}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,12,0,0" />
+  </Panel>
+  </Border>
 </UserControl>
