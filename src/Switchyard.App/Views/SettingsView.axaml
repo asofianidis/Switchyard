@@ -107,6 +107,11 @@
                 <Button Classes="icon" Command="{Binding ZoomInCommand}" AutomationProperties.Name="Larger"><c:Icon Kind="Plus" Size="14" /></Button>
               </StackPanel>
             </Grid>
+            <Border Classes="divider" />
+            <Grid ColumnDefinitions="*,Auto" Classes="setting">
+              <StackPanel Spacing="2" VerticalAlignment="Center"><TextBlock Text="Show the sidebar as an inbox" TextWrapping="Wrap" /><TextBlock Text="Groups threads into waiting for you, working and settled, instead of by project" Classes="faint" TextWrapping="Wrap" /></StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding InboxSidebar}" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="Inbox sidebar" />
+            </Grid>
           </StackPanel></Border>
           <TextBlock Text="Threads" Classes="section" Margin="0,14,0,0" />
           <Border Classes="card"><StackPanel>
