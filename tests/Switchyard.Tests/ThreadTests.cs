@@ -166,6 +166,68 @@ public class ThreadTests
             host.Workspace.GetModels("claude").Select(m => (m.Name, m.Version, m.Older)));
     }
 
+    [Theory]
+    [InlineData("default", "default")] // Claude Code would run the model in the user's own settings.
+    [InlineData(null, "default")]
+    [InlineData("opus", "opus")]
+    public async Task Claude_is_always_told_which_model_to_run(string? model, string expected)
+    {
+        await using var host = new TestHost();
+        var thread = host.Workspace.CreateThread(host.Project.Id, "claude", model, null, PermissionMode.Ask, false);
+        thread.Send(new Prompt("which model", []));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Equal(expected, Said(thread));
+    }
+
+    [Fact]
+    public async Task Models_from_the_users_Claude_settings_can_be_chosen()
+    {
+        await using var host = new TestHost();
+        var folder = Directory.CreateDirectory(Path.Combine(host.Project.Path, ".claude")).FullName;
+        File.WriteAllText(Path.Combine(folder, "settings.json"), """{"model":"opusplan","env":{"ANTHROPIC_MODEL":"claude-opus-5-6"}}""");
+        var thread = host.Thread("claude");
+        thread.Send(new Prompt("which model", []));
+        await WaitAsync(() => !thread.IsBusy);
+        var models = host.Workspace.GetModels("claude");
+        Assert.Equal(("opusplan", "opusplan", "From your Claude Code settings"), (models[^1].Id, models[^1].Name, models[^1].Description));
+        Assert.DoesNotContain(models, m => m.Id == "claude-opus-5-6"); // Listed as "opus".
+
+        thread.Configure("claude", "opusplan", null, PermissionMode.Ask);
+        thread.Send(new Prompt("which model", []));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Equal("default|opusplan", Said(thread));
+    }
+
+    [Theory]
+    [InlineData("claude-opus-5-6", "opus", "Opus 5.6")] // By its name in the list.
+    [InlineData("claude-opus-4-6", "claude-opus-4-6", "Opus 4.6")]
+    [InlineData("claude-haiku-5-5", "claude-haiku-5-5", "Haiku 5.5")] // Not listed here.
+    public async Task A_continued_Claude_conversation_keeps_its_model(string used, string expected, string shown)
+    {
+        await using var host = new TestHost();
+        await host.Workspace.ProbeAsync("claude");
+        var home = Path.Combine(host.Root, "claude-home");
+        var id = Guid.NewGuid().ToString();
+        var driver = new ReplayingDriver(host.Workspace.Catalog.Get("claude"), [new UserText("a", "hi"), new TextCompleted("b", "hello"), new ModelUsed(used)]);
+        await using var workspace = new Workspace(new AppStore(home), new ProviderCatalog([driver]));
+        await workspace.ProbeAsync("claude");
+        var thread = await workspace.ContinueSessionAsync(workspace.AddProject(host.Project.Path), "claude", new PastSession(id, "Earlier", DateTimeOffset.Now), PermissionMode.Ask);
+        Assert.Equal(expected, thread.Record.Model);
+        Assert.Equal(shown, new Switchyard.App.ViewModels.MainViewModel(workspace).Projects[0].Threads.Single().ModelLabel);
+        thread.Send(new Prompt("which model", []));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Equal("hello|" + expected, Said(thread));
+    }
+
+    /// <summary>The agent it wraps, with a conversation from elsewhere.</summary>
+    sealed class ReplayingDriver(IAgentDriver agent, AgentEvent[] past) : IAgentDriver
+    {
+        public DriverInfo Info => agent.Info;
+        public Task<ProviderStatus> ProbeAsync(CancellationToken ct = default) => agent.ProbeAsync(ct);
+        public Task<IAgentSession> OpenAsync(SessionOptions options, Action<AgentEvent> emit, CancellationToken ct = default) => agent.OpenAsync(options, emit, ct);
+        public Task ReplayAsync(string folder, string sessionId, Action<AgentEvent> emit, CancellationToken ct = default) { foreach (var e in past) emit(e); return Task.CompletedTask; }
+    }
+
     /// <summary>Counts its open sessions.</summary>
     sealed class CountingDriver : IAgentDriver, IAgentSession
     {

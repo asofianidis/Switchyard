@@ -42,7 +42,7 @@ public sealed partial class TextModelViewModel(Workspace workspace) : Observable
 
     void LoadModels(string? model)
     {
-        List<ModelOption> models = Agent?.Id is { } id && workspace.Catalog.Drivers.Any(d => d.Info.Id == id) ? [.. workspace.GetModels(id)] : [];
+        List<ModelOption> models = Agent?.Id is { } id && workspace.Catalog.Drivers.Any(d => d.Info.Id == id) ? [.. workspace.GetModels(id, model)] : [];
         if (model is not null && models.All(m => m.Id != model)) models.Add(new ModelOption(model, model, []));
         if (!models.Select(Looks).SequenceEqual(Models.Select(Looks))) Models = models;
         Model = Models.FirstOrDefault(m => m.Id == (model ?? "default")) ?? Models.FirstOrDefault();

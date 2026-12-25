@@ -16,6 +16,7 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
         InstallHint = "Install Claude Code from https://code.claude.com, then sign in.",
         DocsUrl = "https://code.claude.com/docs/en/setup",
         FallbackModels = [new("default", "Default", Efforts), new("opus", "Opus", Efforts), new("sonnet", "Sonnet", Efforts), new("haiku", "Haiku", Efforts)],
+        Unlisted = id => Describe(id, null),
     };
 
     protected override IReadOnlyList<string> Commands => ["claude"];
@@ -51,7 +52,7 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
         {
             var process = AgentProcess.Create(file, ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                 "--strict-mcp-config", "--settings", """{"disableAllHooks":true}"""], Path.GetTempPath(), env);
-            await using var session = new ClaudeSession(process, e => { if (e is ModelsUpdated m) found = m.Models; });
+            await using var session = new ClaudeSession(process, e => { if (e is ModelsUpdated m) found = m.Models; }, env);
             await session.InitializeAsync(limit.Token);
         }
         catch (Exception e) when (!ct.IsCancellationRequested) { Log.Write($"Claude Code did not list its models: {e.Message}"); }
@@ -74,6 +75,24 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
         return models;
     }
 
+    /// <summary>A model that Claude Code does not list. It ignores an effort level that the model does not have.</summary>
+    static ModelOption Describe(string id, string? about)
+    {
+        var version = id.EndsWith(']') ? null : VersionOf(id); // "[1m]" is another choice than the same model without it.
+        return new ModelOption(id, version ?? id, Efforts, about, version);
+    }
+
+    /// <summary>Adds the models that the user's own settings name, as Claude Code lists only its own.</summary>
+    internal static void AddConfigured(List<ModelOption> models, IEnumerable<string?> configured)
+    {
+        foreach (var id in configured)
+        {
+            if (string.IsNullOrWhiteSpace(id) || models.Any(m => m.Id == id)) continue;
+            var option = Describe(id, "From your Claude Code settings");
+            if (option.Version is null || models.All(m => m.Id == "default" || m.Version != option.Version)) models.Add(option);
+        }
+    }
+
     static ModelOption ReadModel(JsonNode model)
     {
         var id = model.Str("value")!;
@@ -91,14 +110,15 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
             "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--include-partial-messages", "--permission-prompt-tool", "stdio",
             "--permission-mode", ModeName(options.Mode),
+            // Always named: without it, a model in the user's Claude Code settings would run instead of the default that the picker shows.
+            "--model", options.Model is { Length: > 0 } model ? model : "default",
         ];
-        if (options.Model is { Length: > 0 } model and not "default") args.AddRange(["--model", model]);
         if (options.Effort is { Length: > 0 } effort) args.AddRange(["--effort", effort]);
         if (options.ResumeId is { } resume) args.AddRange(["--resume", resume]);
         if (options.OneQuestion) args.AddRange(["--no-session-persistence", "--strict-mcp-config", "--tools", "", "--settings", """{"disableAllHooks":true}"""]);
 
         var process = AgentProcess.Create(Require(env), args, options.WorkingDirectory, env);
-        var session = new ClaudeSession(process, emit);
+        var session = new ClaudeSession(process, emit, env);
         try
         {
             await session.InitializeAsync(ct);
@@ -149,6 +169,7 @@ sealed class ClaudeSession : IAgentSession
 {
     readonly AgentProcess _process;
     readonly Action<AgentEvent> _emit;
+    readonly IReadOnlyDictionary<string, string> _env;
     readonly ConcurrentDictionary<string, TaskCompletionSource<JsonNode?>> _controls = new();
     readonly ConcurrentDictionary<string, JsonObject> _permissions = new();
     readonly ConcurrentDictionary<string, JsonNode?> _forms = new();
@@ -164,10 +185,11 @@ sealed class ClaudeSession : IAgentSession
     volatile bool _inTurn;
     volatile bool _interrupted;
 
-    public ClaudeSession(AgentProcess process, Action<AgentEvent> emit)
+    public ClaudeSession(AgentProcess process, Action<AgentEvent> emit, IReadOnlyDictionary<string, string> env)
     {
         _process = process;
         _emit = emit;
+        _env = env;
         process.OnMessage = Receive;
         process.OnUnexpectedExit = reason =>
         {
@@ -181,9 +203,26 @@ sealed class ClaudeSession : IAgentSession
         _process.Start();
         var response = await ControlAsync(new JsonObject { ["subtype"] = "initialize", ["forwardSubagentText"] = true }, ct);
         var models = ClaudeDriver.ReadModels(response.Items("models"));
-        if (models.Count > 0) _emit(new ModelsUpdated(models));
+        if (models.Count > 0)
+        {
+            ClaudeDriver.AddConfigured(models, await ConfiguredModelsAsync(ct));
+            _emit(new ModelsUpdated(models));
+        }
         var commands = response.Items("commands").Where(c => c.Str("name") is not null).Select(c => new AgentCommand(c.Str("name")!, c.Str("description"))).ToList();
         if (commands.Count > 0) _emit(new CommandsUpdated(commands));
+    }
+
+    /// <summary>The models that the shell and the settings for this folder name.</summary>
+    async Task<IReadOnlyList<string?>> ConfiguredModelsAsync(CancellationToken ct)
+    {
+        const string variable = "ANTHROPIC_MODEL";
+        JsonObject? settings = null;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(5));
+        try { settings = (await ControlAsync(new JsonObject { ["subtype"] = "get_settings" }, limit.Token)).Obj("effective"); }
+        catch (AgentException) { } // Older versions cannot tell.
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        return [_env.GetValueOrDefault(variable), settings.Obj("env").Str(variable), settings.Str("model")];
     }
 
     public async Task<IReadOnlyList<McpServer>> ListServersAsync(CancellationToken ct) =>

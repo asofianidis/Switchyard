@@ -844,7 +844,7 @@ public sealed partial class MainViewModel : ObservableObject
     // One task for several agents.
     [ObservableProperty] public partial IReadOnlyList<AgentOption> AgentOptions { get; set; } = [];
 
-    public IEnumerable<AgentOption> OptionsFor(ThreadViewModel thread) => thread.Providers.SelectMany(p => Workspace.GetModels(p.Id).Select(m => new AgentOption(p, m)));
+    public IEnumerable<AgentOption> OptionsFor(ThreadViewModel thread) => thread.Providers.SelectMany(p => Workspace.GetModels(p.Id, p == thread.Provider ? thread.Model?.Id : null).Select(m => new AgentOption(p, m)));
 
     [RelayCommand]
     void LoadAgentOptions(ThreadViewModel thread)

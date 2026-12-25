@@ -109,6 +109,8 @@ static partial class ClaudeHistory
         var seen = new HashSet<string>();
         for (var at = last; at is not null && seen.Add(at); at = parents.GetValueOrDefault(at)) if (messages.TryGetValue(at, out var m)) chain.Add(m);
         chain.Reverse();
+        // Claude Code signs the messages that it makes up itself, such as errors, with "<synthetic>".
+        if (chain.Select(m => m.Obj("message").Str("model")).LastOrDefault(m => m is { Length: > 0 } && m[0] != '<') is { } model) emit(new ModelUsed(model));
         foreach (var m in chain)
         {
             var uuid = m.Str("uuid")!;

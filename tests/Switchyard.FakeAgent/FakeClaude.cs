@@ -38,6 +38,8 @@ static class FakeClaude
         : null;
     }
 
+    static JsonNode? Settings() => Path.Combine(".claude", "settings.json") is var path && File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path)) : null;
+
     static JsonArray Models()
     {
         static JsonObject Model(string value, string resolved, string name, string about, bool older = false) => new()
@@ -69,7 +71,7 @@ static class FakeClaude
                     var wanted = request["mode"]?.GetValue<string>();
                     var refused = wanted == "bypassPermissions" && started != wanted;
                     if (wanted is not null && !refused) mode = wanted;
-                    Out(new JsonObject { ["type"] = "control_response", ["response"] = new JsonObject { ["subtype"] = refused ? "error" : "success", ["request_id"] = m["request_id"]!.DeepClone(), ["error"] = refused ? "refused" : null, ["response"] = new JsonObject { ["title"] = request["description"] is { } about ? "About " + about.GetValue<string>().Length : null, ["models"] = Models(), ["commands"] = new JsonArray(new JsonObject { ["name"] = "compact", ["description"] = "Shortens" }), ["mcpServers"] = new JsonArray(new JsonObject { ["name"] = "tracker", ["status"] = "connected", ["tools"] = new JsonArray(new JsonObject { ["name"] = "find" }) }, new JsonObject { ["name"] = "broken", ["status"] = "failed", ["error"] = "exit 1" }) } } });
+                    Out(new JsonObject { ["type"] = "control_response", ["response"] = new JsonObject { ["subtype"] = refused ? "error" : "success", ["request_id"] = m["request_id"]!.DeepClone(), ["error"] = refused ? "refused" : null, ["response"] = new JsonObject { ["title"] = request["description"] is { } about ? "About " + about.GetValue<string>().Length : null, ["models"] = Models(), ["effective"] = Settings(), ["commands"] = new JsonArray(new JsonObject { ["name"] = "compact", ["description"] = "Shortens" }), ["mcpServers"] = new JsonArray(new JsonObject { ["name"] = "tracker", ["status"] = "connected", ["tools"] = new JsonArray(new JsonObject { ["name"] = "find" }) }, new JsonObject { ["name"] = "broken", ["status"] = "failed", ["error"] = "exit 1" }) } } });
                     if (wanted is not null && !refused) Say("now " + mode);
                     if (request["subtype"]!.GetValue<string>() == "interrupt") Result();
                     break;
@@ -124,6 +126,7 @@ static class FakeClaude
                             break;
                         case "fail later": Say("working"); Thread.Sleep(500); Result(failed: true); break;
                         case "which mode": Say(mode); Result(); break;
+                        case "which model": Say(Array.IndexOf(args, "--model") is >= 0 and var at ? args[at + 1] : "from the user's settings"); Result(); break;
                         case var q when q.StartsWith("Write a git commit message"):
                             if (q.Contains("=== fail.txt")) { Result(failed: true); break; }
                             if (q.Contains("=== effort.txt")) { Say("Effort " + args[Array.IndexOf(args, "--effort") + 1]); Result(); break; }

@@ -170,8 +170,16 @@ public sealed class Workspace : IAsyncDisposable
     {
         var events = new ConcurrentQueue<AgentEvent>();
         await Catalog.Get(providerId).ReplayAsync(project.Path, session.Id, events.Enqueue);
-        var thread = CreateThread(project.Id, providerId, null, null, mode, false, title: ThreadController.TitleFrom(session.Title));
-        thread.Load(session.Id, [.. events]);
+        // It goes on with its own model, under the name in the list if it has one there.
+        string? model = null;
+        if (events.OfType<ModelUsed>().LastOrDefault() is { } used)
+        {
+            var version = Catalog.Get(providerId).Info.Unlisted?.Invoke(used.Model).Version;
+            var models = GetModels(providerId);
+            model = (models.FirstOrDefault(m => m.Id == used.Model) ?? models.FirstOrDefault(m => version is not null && m.Id != "default" && m.Version == version))?.Id ?? used.Model;
+        }
+        var thread = CreateThread(project.Id, providerId, model, null, mode, false, title: ThreadController.TitleFrom(session.Title));
+        thread.Load(session.Id, [.. events.Where(e => e is not ModelUsed)]);
         return thread;
     }
 
@@ -386,7 +394,7 @@ public sealed class Workspace : IAsyncDisposable
     async Task<string> WriteAsync((string Provider, string? Model, string? Effort) writer, string what, string question, CancellationToken ct = default)
     {
         // This needs little thought unless the user wants more. Effort stays unset where the model does not have the level.
-        var levels = GetModels(writer.Provider).FirstOrDefault(m => m.Id == (writer.Model ?? "default"))?.Efforts ?? [];
+        var levels = GetModels(writer.Provider, writer.Model).FirstOrDefault(m => m.Id == (writer.Model ?? "default"))?.Efforts ?? [];
         var effort = writer.Effort is { } chosen && levels.Contains(chosen) ? chosen : levels.Contains("low") ? "low" : null;
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromMinutes(2));
@@ -404,6 +412,13 @@ public sealed class Workspace : IAsyncDisposable
             if (Settings.ModelCache.TryGetValue(providerId, out var cached) && cached.Count > 0) return [.. cached];
         var fallback = Catalog.Get(providerId).Info.FallbackModels;
         return fallback.Count > 0 ? fallback : [new ModelOption("default", "Default", [])];
+    }
+
+    /// <summary>The models to offer where one is already chosen, which stays on offer even if the agent does not list it.</summary>
+    public IReadOnlyList<ModelOption> GetModels(string providerId, string? chosen)
+    {
+        var models = GetModels(providerId);
+        return chosen is { Length: > 0 } && models.All(m => m.Id != chosen) && Catalog.Get(providerId).Info.Unlisted is { } describe ? [.. models, describe(chosen)] : models;
     }
 
     /// <summary>
@@ -435,7 +450,7 @@ public sealed class Workspace : IAsyncDisposable
 
     internal void ReportModels(string providerId, IReadOnlyList<ModelOption> models)
     {
-        // "Default" always stays available, and is never sent to a provider as a model name.
+        // "Default" always stays available. Each driver knows how to ask its provider for it.
         List<ModelOption> list = models.Any(m => m.Id == "default") ? [.. models] : [new ModelOption("default", "Default", models[0].Efforts) { DefaultEffort = models[0].DefaultEffort }, .. models];
         lock (Settings.Gate) Settings.ModelCache[providerId] = list;
         ProviderChanged?.Invoke(providerId);
