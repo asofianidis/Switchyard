@@ -1,19 +1,63 @@
-name: Packages
+name: Release
 
-# Every change to the packaging is tried out. A tag such as v0.2.0 also prepares a release as a draft,
-# which nobody sees until it is published by hand.
+# Run it by hand to publish a release: Actions, Release, Run workflow. The tag is made at the end, once every package was built.
+# Pushing a tag such as v0.2.0 prepares a draft instead, which nobody sees until it is published by hand.
+# Every change to the packaging is tried out on its pull request, without releasing anything.
 on:
   push:
     tags: ["v*"]
   pull_request:
     paths: ["packaging/**", ".github/workflows/release.yml", "src/Switchyard.App/*.csproj", "Directory.Build.props"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version, such as 0.2.0. Empty takes the one in Directory.Build.props.
+        type: string
+      result:
+        description: What to make
+        type: choice
+        options: [Published release, Draft release, Packages only]
 
 permissions:
   contents: read
 
+# A new push to a pull request replaces its older run. Releases are never cancelled.
+concurrency:
+  group: release-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # Finds mistakes before the slow part.
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: version
+        env:
+          VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+          RELEASING: ${{ github.event_name == 'workflow_dispatch' && inputs.result != 'Packages only' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          version=${VERSION#v}
+          [ -n "$version" ] || version=$(sed -n 's/.*<Version>\(.*\)<\/Version>.*/\1/p' Directory.Build.props)
+          # The app compares versions of this form to find updates.
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "'$version' is not a version such as 0.2.0"
+          if [ "$RELEASING" = true ]; then
+            [ "$GITHUB_REF" = refs/heads/main ] || fail "Releases are made from main, not $GITHUB_REF_NAME"
+            tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$version" --jq '.[].ref')
+            if grep -qxF "refs/tags/v$version" <<< "$tags"; then fail "v$version exists already. Pick a higher version."; fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   package:
+    needs: version
     name: Package (${{ matrix.rid }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60 # Apple can take a while to notarise.
@@ -80,8 +124,8 @@ jobs:
       - name: Package
         shell: bash
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-        run: packaging/package.sh ${{ matrix.rid }} ${TAG:+"${TAG#v}"}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: packaging/package.sh ${{ matrix.rid }} "$VERSION"
       - name: Check the trial signature
         if: runner.os == 'Windows' && github.event_name == 'pull_request'
         shell: pwsh
@@ -95,9 +139,11 @@ jobs:
           retention-days: 7
 
   release:
-    if: github.ref_type == 'tag'
-    needs: package
+    name: Release
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.result != 'Packages only')
+    needs: [version, package]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -105,8 +151,30 @@ jobs:
         with:
           path: files
           merge-multiple: true
-      - run: gh release create "$TAG" files/* --draft --verify-tag --generate-notes --title "Switchyard ${TAG#v}"
-        env:
-          TAG: ${{ github.ref_name }}
+      - env:
+          VERSION: ${{ needs.version.outputs.version }}
+          DRAFT: ${{ github.event_name == 'push' || inputs.result == 'Draft release' }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+        run: |
+          base="https://github.com/$GH_REPO/releases/download/v$VERSION/Switchyard-$VERSION"
+          # The app looks for these names too, so a release without one of them would be broken.
+          for file in osx-arm64.dmg osx-x64.dmg win-x64-setup.exe win-x64.zip linux-{x64,arm64}.{deb,tar.gz}; do
+            [ -f "files/Switchyard-$VERSION-$file" ] || { echo "::error::Switchyard-$VERSION-$file is missing"; exit 1; }
+          done
+          cat > notes.md <<NOTES
+          ## Downloads
+
+          | System | File |
+          | --- | --- |
+          | macOS, Apple silicon | [Disk image]($base-osx-arm64.dmg) |
+          | macOS, Intel | [Disk image]($base-osx-x64.dmg) |
+          | Windows | [Installer]($base-win-x64-setup.exe) or [zip]($base-win-x64.zip) |
+          | Linux, x64 | [deb]($base-linux-x64.deb) or [tar.gz]($base-linux-x64.tar.gz) |
+          | Linux, arm64 | [deb]($base-linux-arm64.deb) or [tar.gz]($base-linux-arm64.tar.gz) |
+
+          The Windows files are not signed yet, so Windows warns the first time: choose More info, then Run anyway.
+          NOTES
+          # Makes the tag on the commit that was packaged, unless a pushed tag started this.
+          url=$(gh release create "v$VERSION" files/* --draft="$DRAFT" --target "$GITHUB_SHA" --title "Switchyard $VERSION" --notes-file notes.md --generate-notes)
+          echo "[Switchyard $VERSION]($url)" >> "$GITHUB_STEP_SUMMARY"
