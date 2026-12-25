@@ -56,12 +56,28 @@ public sealed partial class PullRequestViewModel(PullRequest pr) : ObservableObj
     public bool ChecksPassed => Pr.Overall == CheckState.Passed;
     public bool ChecksPending => Pr.Overall == CheckState.Pending;
     public bool HasComments => Pr.Comments.Count > 0;
+    public bool HasReview => Pr.IsOpen && (HasComments || Pr.Threads.Any(t => !t.IsResolved));
     public string? Review => Pr.ReviewDecision switch { "APPROVED" => "Approved", "CHANGES_REQUESTED" => "Changes requested", "REVIEW_REQUIRED" => "Review required", _ => null };
     /// <summary>GitHub lets nobody approve their own.</summary>
     public bool CanReview { get; init; }
     public bool CanRerun => Pr.IsOpen && Pr.FailedRuns.Count > 0;
     public bool HasConflict => Pr.IsOpen && Pr.Mergeable == "CONFLICTING";
     public bool CanMerge => IsReady && Pr.Mergeable == "MERGEABLE";
+}
+
+/// <summary>A conversation about lines. It stays the same object while the panel refreshes, so that a reply being typed does too.</summary>
+public sealed partial class ReviewThreadViewModel(ReviewThread thread) : ObservableObject
+{
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(State), nameof(SettleLabel), nameof(CanReply), nameof(IsOpen))] public partial ReviewThread Thread { get; set; } = thread;
+    [ObservableProperty] public partial string Reply { get; set; } = "";
+
+    /// <summary>Resolved ones are folded until the user wants to see them.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsOpen))] public partial bool Shown { get; set; }
+    public bool IsOpen => Shown || !Thread.IsResolved;
+    public bool CanReply => Thread.ReplyTo is not null;
+    public string? State => Thread.IsResolved ? "Resolved" : Thread.IsOutdated ? "Outdated" : null;
+    public string SettleLabel => Thread.IsResolved ? "Open again" : "Resolve";
+    [RelayCommand] void Toggle() => Shown = !Shown;
 }
 
 /// <summary>Git and GitHub for the folder of the selected thread.</summary>
@@ -141,6 +157,43 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     [ObservableProperty] public partial string BranchFilter { get; set; } = "";
     [ObservableProperty] public partial IReadOnlyList<Branch> Branches { get; set; } = [];
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanCommentOnGitHub))] public partial PullRequestViewModel? PullRequest { get; set; }
+
+    /// <summary>What reviewers said about lines, the open ones first.</summary>
+    public ObservableCollection<ReviewThreadViewModel> ReviewThreads { get; } = [];
+    readonly Dictionary<string, ReviewThreadViewModel> _knownThreads = [];
+
+    partial void OnPullRequestChanged(PullRequestViewModel? value)
+    {
+        List<ReviewThreadViewModel> wanted = [];
+        foreach (var thread in value?.Pr.Threads.OrderBy(t => t.IsResolved) ?? Enumerable.Empty<ReviewThread>())
+        {
+            if (!_knownThreads.TryGetValue(thread.Id, out var view)) _knownThreads[thread.Id] = view = new ReviewThreadViewModel(thread);
+            // Records compare their lists by reference, and a new list would draw the comments again each time.
+            if (view.Thread with { Comments = thread.Comments } != thread || !view.Thread.Comments.SequenceEqual(thread.Comments)) view.Thread = thread;
+            wanted.Add(view);
+        }
+        foreach (var gone in ReviewThreads.Except(wanted).ToList()) ReviewThreads.Remove(gone);
+        for (var i = 0; i < wanted.Count; i++)
+        {
+            var at = ReviewThreads.IndexOf(wanted[i]);
+            if (at < 0) ReviewThreads.Insert(i, wanted[i]);
+            else if (at != i) ReviewThreads.Move(at, i);
+        }
+    }
+
+    [RelayCommand]
+    Task Reply(ReviewThreadViewModel thread)
+    {
+        if (PullRequest is not { } pr || thread.Reply.Trim() is not { Length: > 0 } text) return Task.CompletedTask;
+        return RunAsync(async path =>
+        {
+            await workspace.GitHub.ReplyAsync(path, pr.Pr, thread.Thread, text);
+            if (thread.Reply.Trim() == text) thread.Reply = "";
+        }, true);
+    }
+
+    [RelayCommand]
+    Task Settle(ReviewThreadViewModel thread) => PullRequest is { } pr ? RunAsync(path => workspace.GitHub.SettleAsync(path, pr.Pr, thread.Thread, !thread.Thread.IsResolved), true) : Task.CompletedTask;
     [ObservableProperty] public partial IReadOnlyList<PullRequestViewModel> OpenPullRequests { get; set; } = [];
     [ObservableProperty] public partial bool LoadingPullRequest { get; set; }
     [ObservableProperty] public partial string? GitHubProblem { get; set; }

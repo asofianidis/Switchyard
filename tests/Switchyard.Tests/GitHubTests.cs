@@ -44,6 +44,34 @@ public class GitHubTests
     }
 
     [Fact]
+    public async Task Review_threads_are_read_answered_and_resolved()
+    {
+        const string answer = """
+            {"data":{"node":{"reviewThreads":{"nodes":[
+              {"id":"T1","isResolved":false,"isOutdated":false,"path":"a.cs","line":4,"originalLine":3,"viewerCanReply":true,"viewerCanResolve":true,"viewerCanUnresolve":false,
+               "comments":{"nodes":[{"databaseId":55,"author":{"login":"sam"},"body":"Why?","createdAt":"2026-01-02T03:04:05Z"},{"databaseId":56,"author":null,"body":"Because","createdAt":"2026-01-02T04:04:05Z"}]}},
+              {"id":"T2","isResolved":true,"isOutdated":true,"path":"b.cs","line":null,"originalLine":9,"viewerCanReply":false,"viewerCanResolve":true,"viewerCanUnresolve":false,"comments":{"nodes":[]}}]}}}}
+            """;
+        var service = new GitHubService((_, args, input) =>
+        {
+            _calls.Add((string.Join(' ', args), input));
+            return Task.FromResult(new ProcessResult(0, args[0] == "pr" ? """{"number":7,"id":"PR1","state":"OPEN","url":"https://git.example.com/o/r/pull/7"}""" : answer, ""));
+        });
+        var pr = await service.GetAsync("", 7);
+        Assert.Equal("api graphql --hostname git.example.com --input -", _calls[^1].Args);
+        Assert.Equal("PR1", (string?)JsonNode.Parse(_calls[^1].Input!)!["variables"]!["id"]);
+        Assert.Equal(("a.cs:4", false, true, 55L), (pr.Threads[0].Location, pr.Threads[0].IsResolved, pr.Threads[0].CanSettle, pr.Threads[0].ReplyTo));
+        Assert.Equal(["Why?", "Because"], pr.Threads[0].Comments.Select(c => c.Body));
+        Assert.Equal(("b.cs:9", true, false, null), (pr.Threads[1].Location, pr.Threads[1].IsOutdated, pr.Threads[1].CanSettle, pr.Threads[1].ReplyTo));
+
+        await service.ReplyAsync("", pr with { Url = "https://github.com/o/r/pull/7" }, pr.Threads[0], "Done");
+        Assert.Equal("api --method POST repos/{owner}/{repo}/pulls/7/comments/55/replies --input -", _calls[^1].Args);
+        Assert.Equal("Done", (string?)JsonNode.Parse(_calls[^1].Input!)!["body"]);
+        await service.SettleAsync("", pr, pr.Threads[0], true);
+        Assert.Contains("resolveReviewThread(input: { threadId: $id })", (string?)JsonNode.Parse(_calls[^1].Input!)!["query"]);
+    }
+
+    [Fact]
     public async Task Merged_ones_from_the_forks_of_others_are_left_out()
     {
         static string One(int number, string author, bool fork) => $$"""{"number":{{number}},"author":{"login":"{{author}}"},"isCrossRepository":{{(fork ? "true" : "false")}},"mergedAt":"2026-01-02T03:04:05Z"}""";

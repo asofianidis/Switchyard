@@ -422,6 +422,17 @@ public class WindowTests
         await w.PumpAsync();
         w.Shot("review");
         Assert.DoesNotContain(w.All<Button>(), b => b.Content as string == "Ask agent to resolve");
+        ReviewThread open = new("T1", "code.cs:2", false, false, true, 5, [new("sam", "Why two?", null, default)]), done = new("T2", "code.cs:3", true, false, true, 6, [new("sam", "Fine now", null, default)]);
+        panel.PullRequest = new PullRequestViewModel(pr with { Threads = [done, open] }) { CanReview = true };
+        await w.PumpAsync();
+        Assert.Equal(["T1", "T2"], panel.ReviewThreads.Select(t => t.Thread.Id));
+        w.All<TextBox>().First(t => t.PlaceholderText == "Reply").Focus();
+        await w.TypeAsync("Because");
+        w.Shot("review-threads");
+        panel.PullRequest = new PullRequestViewModel(pr with { Threads = [done, open with { Comments = [.. open.Comments, new("ann", "Me too", null, default)] }] }) { CanReview = true };
+        await w.PumpAsync();
+        Assert.Equal(("Because", 2), (panel.ReviewThreads[0].Reply, panel.ReviewThreads[0].Thread.Comments.Count)); // A refresh keeps what is being typed.
+        Assert.NotNull(w.Button("Post reply"));
         panel.PullRequest = new PullRequestViewModel(pr with { Mergeable = "CONFLICTING" }) { CanReview = true };
         await w.PumpAsync();
         w.Shot("conflict");
