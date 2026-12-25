@@ -625,6 +625,34 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     [RelayCommand] Task Checkout(Branch branch) => RunAsync(p => workspace.Git.CheckoutAsync(p, branch), true);
     [RelayCommand] Task CreateBranch() => BranchFilter.Trim() is { Length: > 0 } name ? RunAsync(p => workspace.Git.CreateBranchAsync(p, name), true) : Task.CompletedTask;
 
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(DescribeLabel))] public partial bool Describing { get; set; }
+    public string DescribeLabel => Describing ? "Writing title and description…" : "Generate title and description";
+
+    /// <summary>Writes both from what is committed on the branch. Nothing is pushed or created.</summary>
+    [RelayCommand]
+    Task DescribePullRequest() => RunAsync(async path =>
+    {
+        if (_thread is not { } thread || (NewBase ?? Status?.DefaultBranch) is not { } target) return;
+        var (before, untouched) = ((NewTitle, NewBody), (NewTitle, NewBody) == _suggested);
+        (string Title, string Body) written;
+        Describing = true;
+        try { written = await workspace.WritePullRequestAsync(thread.Controller.Record, path, target, Status?.Remote); }
+        finally { Describing = false; }
+        // A thread that is not shown keeps no draft of a suggestion that was left as it is.
+        var draft = thread.PullRequestDraft;
+        // After a look at another thread the boxes are empty until GitHub has answered, and then hold a new suggestion.
+        var shown = (NewTitle, NewBody);
+        var same = thread == _thread ? shown == before || untouched && (shown == ("", "") || shown == _suggested) : draft is { } kept ? (kept.Title, kept.Body) == before : untouched;
+        if (!same) { report("You changed the title or the description in the meantime, so yours were kept."); return; }
+        if (written.Body.Length == 0)
+        {
+            written.Body = before.NewBody;
+            report("Only a title was written, so the description stays as it was.");
+        }
+        if (thread == _thread) (NewTitle, NewBody) = written;
+        else thread.PullRequestDraft = (written.Title, written.Body, draft?.Draft ?? false);
+    });
+
     [RelayCommand]
     Task CreatePullRequest() => RunAsync(async path =>
     {

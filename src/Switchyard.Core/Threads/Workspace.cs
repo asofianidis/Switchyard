@@ -423,17 +423,49 @@ public sealed class Workspace : IAsyncDisposable
         return directory;
     }
 
-    /// <summary>A message for a commit of these changes, by the thread's agent and model. A part stands for a file that is not committed whole.</summary>
+    /// <summary>The agent and model that the user chose for writing titles, commit messages and pull requests. Null while the choice cannot be used, or when there is none.</summary>
+    public (string Provider, string? Model, string? Effort)? GetTextModel()
+    {
+        string? provider, model, effort;
+        lock (Settings.Gate) (provider, model, effort) = (Settings.TextProviderId, Settings.TextModel, Settings.TextEffort);
+        return provider is not null && AvailableProviders().Any(p => p.Id == provider) ? (provider, model, effort) : null;
+    }
+
+    /// <summary>Without a provider, each thread's own agent writes.</summary>
+    public void SetTextModel(string? provider, string? model, string? effort = null)
+    {
+        lock (Settings.Gate) (Settings.TextProviderId, Settings.TextModel, Settings.TextEffort) = provider is null ? (null, null, null) : (provider, model, effort);
+        SaveSettings();
+    }
+
+    /// <summary>A message for a commit of these changes. A part stands for a file that is not committed whole.</summary>
     public async Task<string> WriteCommitMessageAsync(ThreadRecord thread, string path, IReadOnlyList<(FileChange File, DiffPart? Part)> changes, bool amend = false)
     {
         if (changes.Count == 0) throw new GitException("Select at least one file to commit.");
-        var (provider, model) = (thread.ProviderId, thread.Model);
-        // This needs little thought. Effort stays unset where "low" is not offered.
-        var effort = GetModels(provider).FirstOrDefault(m => m.Id == (model ?? "default"))?.Efforts.Contains("low") == true ? "low" : null;
-        var question = await CommitWriter.DescribeAsync(Git, path, changes, amend);
-        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-        try { return await CommitWriter.AskAsync(Catalog.Get(provider), model, effort, question, limit.Token); }
-        catch (OperationCanceledException) { throw new AgentException("The agent took too long to write a commit message."); }
+        return await WriteAsync(GetTextModel() ?? (thread.ProviderId, thread.Model, null), "a commit message", await AgentWriter.DescribeCommitAsync(Git, path, changes, amend));
+    }
+
+    /// <summary>A title and a description for a pull request with the commits that the base branch does not have.</summary>
+    public async Task<(string Title, string Body)> WritePullRequestAsync(ThreadRecord thread, string path, string baseBranch, string? remote)
+    {
+        var commits = await Git.GetBranchCommitsAsync(path, baseBranch, remote);
+        if (commits.Count == 0 || await Git.GetBranchStartAsync(path, baseBranch, remote) is not { } start) throw new GitException($"This branch has no commits that {baseBranch} does not have, so there is nothing to describe.");
+        return AgentWriter.Split(await WriteAsync(GetTextModel() ?? (thread.ProviderId, thread.Model, null), "a pull request", await AgentWriter.DescribePullRequestAsync(Git, path, start, commits)));
+    }
+
+    /// <summary>A title for a thread that starts with this message, by the model chosen for that. Null without one.</summary>
+    internal async Task<string?> WriteTitleAsync(string message, CancellationToken ct) =>
+        GetTextModel() is { } writer ? AgentWriter.Split(await WriteAsync(writer, "a title", AgentWriter.DescribeTitle(message), ct)).Title : null;
+
+    async Task<string> WriteAsync((string Provider, string? Model, string? Effort) writer, string what, string question, CancellationToken ct = default)
+    {
+        // This needs little thought unless the user wants more. Effort stays unset where the model does not have the level.
+        var levels = GetModels(writer.Provider, writer.Model).FirstOrDefault(m => m.Id == (writer.Model ?? "default"))?.Efforts ?? [];
+        var effort = writer.Effort is { } chosen && levels.Contains(chosen) ? chosen : levels.Contains("low") ? "low" : null;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromMinutes(2));
+        try { return await AgentWriter.AskAsync(Catalog.Get(writer.Provider), writer.Model, effort, what, question, limit.Token); }
+        catch (OperationCanceledException) { throw new AgentException(ct.IsCancellationRequested ? "The thread was closed." : $"The agent took too long to write {what}."); }
         catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception) { throw new AgentException(e.Message); }
     }
 
@@ -589,6 +621,7 @@ public sealed class Workspace : IAsyncDisposable
         Settings.CustomAgents.RemoveAll(a => a.Id == id);
         lock (Settings.Gate) { Settings.Providers.Remove(id); Settings.ModelCache.Remove(id); }
         if (Settings.LastProviderId == id) Settings.LastProviderId = null;
+        if (Settings.TextProviderId == id) SetTextModel(null, null);
         return ApplyCustomAgentsAsync(id);
     }
 

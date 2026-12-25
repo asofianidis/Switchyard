@@ -1,3 +1,4 @@
+using Avalonia.Automation;
 using Avalonia;
 using Avalonia.Headless;
 using Switchyard.App.Controls;
@@ -842,5 +843,30 @@ public class WindowTests
         w.Model.Theme = AppTheme.Dark;
         await w.ClickAsync(w.Button("Done"));
         Assert.Empty(w.All<SettingsView>());
+    });
+
+    [Fact]
+    public Task The_text_generation_model_is_chosen_in_the_settings() => WindowHost.RunAsync(async w =>
+    {
+        w.Model.ToggleSettingsCommand.Execute(null);
+        w.Model.SettingsSection = 1;
+        await w.PumpAsync(500);
+        ComboBox Box(string name) => w.All<ComboBox>().Single(b => AutomationProperties.GetName(b) == name);
+        Assert.DoesNotContain(w.All<ComboBox>(), b => AutomationProperties.GetName(b) == "Text generation model");
+        Box("Text generation agent").SelectedItem = w.Model.TextModel.Agents.Single(a => a.Id == "claude");
+        await w.PumpAsync();
+        Box("Text generation model").SelectedItem = w.Model.TextModel.Models.Single(m => m.Id == "sonnet");
+        await w.PumpAsync();
+        Box("Text generation effort").SelectedItem = w.Model.TextModel.Efforts.Single(e => e.Id == "medium");
+        await w.PumpAsync();
+        Assert.Equal(("claude", "sonnet", "medium"), w.Workspace.GetTextModel());
+        // The agent reports its models again.
+        await w.Workspace.ProbeAsync("claude");
+        await w.PumpAsync();
+        Assert.Equal("sonnet", (Box("Text generation model").SelectedItem as ModelOption)?.Id);
+        Assert.Equal(("claude", "sonnet", "medium"), w.Workspace.GetTextModel());
+        Box("Text generation agent").BringIntoView();
+        await w.PumpAsync();
+        w.Shot("text-model");
     });
 }

@@ -231,6 +231,15 @@ public sealed class AppSettings
     /// <summary>The last known slash commands, by provider and project, because projects can add their own.</summary>
     public Dictionary<string, List<AgentCommand>> CommandCache { get; set; } = [];
     public string? LastProviderId { get; set; }
+
+    /// <summary>The agent that writes thread titles, commit messages and pull requests. Null leaves that to each thread's own.</summary>
+    public string? TextProviderId { get; set; }
+
+    /// <summary>Its model for that. Null is the agent's own default.</summary>
+    public string? TextModel { get; set; }
+
+    /// <summary>How hard it thinks for that. Null is "low" where the model has it, and otherwise up to the agent.</summary>
+    public string? TextEffort { get; set; }
     public PermissionMode LastMode { get; set; } = PermissionMode.Ask;
     public string? LastThreadId { get; set; }
 

@@ -504,6 +504,14 @@ public sealed class GitService
         return Hunks(await RunAsync(root, ["diff", "--no-ext-diff", "-M", from, to, "--", .. paths]));
     }
 
+    /// <summary>At least this many characters of such a diff, if it has them.</summary>
+    public async Task<string> GetDiffStartAsync(string path, FileChange file, string from, string to, int length)
+    {
+        string[] paths = file.OriginalPath is null ? [file.Path] : [file.OriginalPath, file.Path];
+        var result = await TryAsync(await GetRootAsync(path), [.. PlainDiff, "-M", from, to, "--", .. paths], outputLimit: length + 20_000);
+        return result.Ok ? Hunks(result.Output) : throw new GitException(result.Message);
+    }
+
     public Task FetchAsync(string path) => RunAsync(path, ["fetch", "--prune"], TimeSpan.FromMinutes(2));
 
     /// <summary>

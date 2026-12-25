@@ -37,6 +37,8 @@ public sealed class ThreadController : IAsyncDisposable
     CancellationTokenSource? _setup;
     bool _saveScheduled;
     volatile bool _disposed;
+    readonly CancellationTokenSource _closing = new();
+    Task<string?> _titling = Task.FromResult<string?>(null);
 
     public ThreadController(Workspace workspace, ThreadRecord record)
     {
@@ -629,7 +631,29 @@ public sealed class ThreadController : IAsyncDisposable
     async Task SuggestTitleAsync(IAgentSession session, string text)
     {
         _unnamed = false;
-        try { if (await session.SuggestTitleAsync(text.Length > 4000 ? text[..4000] : text) is { Length: > 0 } title) Apply(new TitleSuggested(title)); }
+        if (text.Length > 4000) text = text[..4000];
+        try
+        {
+            Task<string?> titling;
+            lock (_gate)
+            {
+                if (_disposed) return;
+                titling = _titling = Task.Run(() => _workspace.WriteTitleAsync(text, _closing.Token));
+            }
+            if (await titling is { Length: > 0 } written)
+            {
+                lock (_gate)
+                {
+                    if (Record.AutoTitle is not { } auto || Record.Title != auto) return; // The user was faster.
+                    (Record.Title, Record.AutoTitle) = (TitleFrom(written), null); // The thread's own agent does not get to change this one.
+                }
+                Touch();
+                return;
+            }
+        }
+        catch (Exception e) when (e is AgentException or IOException or ObjectDisposedException) { Log.Write($"The chosen model made no title: {e.Message}"); } // The thread's own agent may.
+        if (_disposed) return;
+        try { if (await session.SuggestTitleAsync(text) is { Length: > 0 } title) Apply(new TitleSuggested(title)); }
         catch (Exception e) when (e is AgentException or IOException or OperationCanceledException or ObjectDisposedException) { Log.Write($"No title was made: {e.Message}"); } // The first words do.
     }
 
@@ -916,19 +940,28 @@ public sealed class ThreadController : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
-        _disposed = true;
-        lock (_gate) _setup?.Cancel();
+        lock (_gate) { _disposed = true; _setup?.Cancel(); }
+        _closing.Cancel();
         await CloseSessionAsync();
         lock (_gate) foreach (var request in _requests) KeepPlan(request, false);
         Save();
+        await TitlingEndedAsync();
+    }
+
+    /// <summary>Another agent may be writing the title. It has been told to stop, and must not outlive the app.</summary>
+    async Task TitlingEndedAsync()
+    {
+        try { await _titling; }
+        catch (Exception) { } // Logged where the title was asked for.
     }
 
     /// <summary>Like dispose, but leaves no file behind.</summary>
     internal async Task DiscardAsync()
     {
-        _disposed = true;
-        lock (_gate) _setup?.Cancel();
+        lock (_gate) { _disposed = true; _setup?.Cancel(); }
+        _closing.Cancel();
         await CloseSessionAsync();
         lock (_saveGate) _workspace.TryDelete(Record.Id);
+        await TitlingEndedAsync();
     }
 }

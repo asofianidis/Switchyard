@@ -24,6 +24,20 @@ static class FakeClaude
     /// <summary>Names the files whose diffs it was given, in the code block that models like to add.</summary>
     public static string CommitMessage(string question) => $"```\nChange {string.Join(" and ", question.Split('\n').Where(l => l.StartsWith("=== ")).Select(l => l[4..]))}\n\nWith a body.\n```";
 
+    /// <summary>A title or a pull request, naming what it was given. Null for any other message.</summary>
+    public static string? Written(string question)
+    {
+        if (question.StartsWith("Write a title for a conversation") && question.ReplaceLineEndings("\n").Split('\n').FirstOrDefault(l => l.StartsWith("hang: ")) is { } hang)
+        {
+            File.WriteAllText(hang[6..], Environment.ProcessId.ToString());
+            Thread.Sleep(60_000); // Does not notice that its input was closed.
+        }
+        if (question.StartsWith("Write the title and the description") && question.Contains("=== slow.txt")) Thread.Sleep(1500);
+        return question.StartsWith("Write a title for a conversation") ? question.Contains("no title please") ? "" : "Written title"
+        : question.StartsWith("Write the title and the description of a pull request") ? $"# Change {string.Join(" and ", question.Split('\n').Where(l => l.StartsWith("=== ")).Select(l => l[4..]))}{(question.Contains("=== short.txt") ? "" : "\n\nWith a description.")}"
+        : null;
+    }
+
     static JsonNode? Settings() => Path.Combine(".claude", "settings.json") is var path && File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path)) : null;
 
     static JsonArray Models()
@@ -115,10 +129,12 @@ static class FakeClaude
                         case "which model": Say(Array.IndexOf(args, "--model") is >= 0 and var at ? args[at + 1] : "from the user's settings"); Result(); break;
                         case var q when q.StartsWith("Write a git commit message"):
                             if (q.Contains("=== fail.txt")) { Result(failed: true); break; }
+                            if (q.Contains("=== effort.txt")) { Say("Effort " + args[Array.IndexOf(args, "--effort") + 1]); Result(); break; }
                             if (q.Contains("=== slow.txt")) Thread.Sleep(1500);
                             Say(args.Contains("--no-session-persistence") && args[Array.IndexOf(args, "--tools") + 1] == "" ? CommitMessage(q) : "It has tools");
                             Result();
                             break;
+                        case var q when Written(q) is { } written: Say(written); Result(); break;
                         case var other: Say("echo: " + other); Result(); break;
                     }
                     break;
