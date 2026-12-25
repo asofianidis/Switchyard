@@ -194,6 +194,55 @@
       </Border>
     </Border>
 
+    <Border Grid.ColumnSpan="2" Background="{DynamicResource Scrim}" IsVisible="{Binding Comparison, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <Border x:Name="ComparisonArea" Classes="floating" CornerRadius="16" Padding="18" Margin="24" DataContext="{Binding Comparison}" x:DataType="vm:ComparisonViewModel">
+        <Grid RowDefinitions="Auto,Auto,*" ColumnDefinitions="230,*">
+          <DockPanel Grid.ColumnSpan="2" Margin="0,0,0,12">
+            <Button DockPanel.Dock="Right" Content="Close" Command="{Binding CloseCommand}" />
+            <Button DockPanel.Dock="Right" Classes="quiet" Content="Refresh" Margin="0,0,8,0" Command="{Binding RefreshCommand}" />
+            <TextBlock Text="{Binding Title}" Classes="section" VerticalAlignment="Center" />
+          </DockPanel>
+          <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Problem}" TextWrapping="Wrap" Margin="0,0,0,8" Foreground="{DynamicResource Halt}" IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <ListBox Grid.Row="2" ItemsSource="{Binding Files}" SelectedItem="{Binding SelectedFile}" Background="Transparent" Margin="0,0,12,0" AutomationProperties.Name="Changed files">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:ComparedFile">
+                <StackPanel Spacing="2" ToolTip.Tip="{Binding Path}">
+                  <TextBlock Text="{Binding Path}" Classes="mono" FontSize="12" TextTrimming="PrefixCharacterEllipsis" />
+                  <TextBlock Text="{Binding Touched}" Classes="faint" FontSize="11" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <ItemsControl Grid.Row="2" Grid.Column="1" ItemsSource="{Binding Agents}">
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" ColumnSpacing="10" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:ComparedAgent">
+                <Border Classes="card" Padding="12" ClipToBounds="True">
+                  <Grid RowDefinitions="Auto,*">
+                    <StackPanel Spacing="4" Margin="0,0,0,10">
+                      <TextBlock Text="{Binding Name}" Classes="title" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding Status}" Classes="soft" FontSize="12" />
+                      <TextBlock Text="{Binding Work}" Classes="mono" FontSize="12" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding Checks}" Classes="faint" FontSize="12" TextTrimming="CharacterEllipsis" IsVisible="{Binding Checks, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                      <TextBlock Text="{Binding Usage}" Classes="faint" FontSize="12" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Usage}" IsVisible="{Binding Usage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                      <WrapPanel ItemSpacing="6" LineSpacing="6" Margin="0,4,0,0">
+                        <Button Classes="small" Content="Open" Command="{Binding #ComparisonArea.((vm:ComparisonViewModel)DataContext).OpenCommand}" CommandParameter="{Binding}" />
+                        <Button Classes="small" Content="Keep this one…" Command="{Binding #ComparisonArea.((vm:ComparisonViewModel)DataContext).KeepCommand}" CommandParameter="{Binding}" />
+                      </WrapPanel>
+                    </StackPanel>
+                    <TextBlock Grid.Row="1" Text="{Binding DiffNote}" Classes="faint" TextWrapping="Wrap" />
+                    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" IsVisible="{Binding Diff, Converter={x:Static ObjectConverters.IsNotNull}}">
+                      <c:DiffView FilePath="{Binding #ComparisonArea.((vm:ComparisonViewModel)DataContext).SelectedFile.Path, FallbackValue={x:Null}}" Text="{Binding Diff}" FontFamily="{StaticResource Mono}" Added="{DynamicResource AddedWash}" Removed="{DynamicResource RemovedWash}" Muted="{DynamicResource InkFaint}" />
+                    </ScrollViewer>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Grid>
+      </Border>
+    </Border>
+
     <Border Grid.ColumnSpan="2" Background="{DynamicResource Scrim}" IsVisible="{Binding ConfirmText, Converter={x:Static ObjectConverters.IsNotNull}}">
       <Border Classes="floating" CornerRadius="16" Width="430" Padding="22" VerticalAlignment="Center" HorizontalAlignment="Center">
         <StackPanel Spacing="18">

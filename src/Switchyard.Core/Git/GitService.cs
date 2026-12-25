@@ -430,6 +430,13 @@ public sealed class GitService
         return null;
     }
 
+    /// <summary>The commit that worktrees of the same repository have in common, which is where they began.</summary>
+    public async Task<string> GetCommonStartAsync(IReadOnlyList<string> worktrees)
+    {
+        var heads = await Task.WhenAll(worktrees.Select(async w => (await RunAsync(w, ["rev-parse", "HEAD"])).Trim()));
+        return await TryAsync(worktrees[0], ["merge-base", "--octopus", .. heads]) is { Ok: true } found ? found.Output.Trim() : throw new GitException("The agents' branches have no history in common.");
+    }
+
     /// <summary>What a commit is compared with: its first parent, or an empty tree for the first commit.</summary>
     public async Task<string> GetParentAsync(string path, string commit) =>
         await TryAsync(path, ["rev-parse", "--verify", "--quiet", $"{commit}^"]) is { Ok: true } parent ? parent.Output.Trim() : (await RunAsync(path, ["hash-object", "-t", "tree", "--stdin"], input: "")).Trim();

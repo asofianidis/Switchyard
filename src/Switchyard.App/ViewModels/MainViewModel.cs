@@ -796,6 +796,18 @@ public sealed partial class MainViewModel : ObservableObject
         Select(thread);
     }
 
+    /// <summary>Set while results are compared, over the window.</summary>
+    [ObservableProperty] public partial ComparisonViewModel? Comparison { get; set; }
+
+    [RelayCommand]
+    async Task CompareThreads(ThreadViewModel thread)
+    {
+        if (thread.Controller.Record.GroupId is not { } group) return;
+        // As they were started, and never more than fit.
+        var threads = AllThreads.Where(t => t.Controller.Record.GroupId == group).OrderBy(t => t.Controller.Record.CreatedAt).Take(MostPanes).ToList();
+        await (Comparison = new ComparisonViewModel(Workspace, threads, () => Comparison = null, Select, KeepThread)).Refresh();
+    }
+
     /// <summary>Ends a comparison: one thread stays, and the others go to the archive or away for good.</summary>
     [RelayCommand]
     void KeepThread(ThreadViewModel thread)
