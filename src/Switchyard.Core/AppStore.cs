@@ -15,8 +15,9 @@ public sealed class AppStore : IDisposable
 
     public AppStore(string? home = null)
     {
-        Home = home ?? Environment.GetEnvironmentVariable("SWITCHYARD_HOME")
-            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Switchyard");
+        // In full and in the system's own spelling, because paths inside it are saved and compared.
+        Home = Path.TrimEndingDirectorySeparator(Path.GetFullPath(home ?? (Environment.GetEnvironmentVariable("SWITCHYARD_HOME") is { Length: > 0 } chosen ? chosen
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Switchyard"))));
         Directory.CreateDirectory(Path.Combine(Home, "threads"));
     }
 

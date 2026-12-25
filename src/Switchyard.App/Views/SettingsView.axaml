@@ -226,8 +226,7 @@
         <ScrollViewer>
         <StackPanel Classes="page">
           <TextBlock Text="Scheduled tasks" Classes="heading" />
-          <TextBlock Text="Add a project first. Tasks run in one." Classes="soft" IsVisible="{Binding !HasProjects}" />
-          <StackPanel Spacing="10" IsVisible="{Binding Projects.Count}" DataContext="{Binding Schedule}" x:DataType="vm:ScheduleViewModel" x:Name="ScheduleArea">
+          <StackPanel Spacing="10" DataContext="{Binding Schedule}" x:DataType="vm:ScheduleViewModel" x:Name="ScheduleArea">
           <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="20" Text="Start a thread with the same message at a set time. This works while Switchyard is open. What was missed on the same day is started when it opens." />
         <ItemsControl ItemsSource="{Binding Tasks}">
           <ItemsControl.ItemTemplate>

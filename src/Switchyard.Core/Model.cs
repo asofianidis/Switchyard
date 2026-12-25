@@ -101,6 +101,9 @@ public sealed class ThreadRecord
     public bool UseWorktree { get; set; }
     public string? WorktreePath { get; set; }
 
+    /// <summary>The name of the folder that a thread without a project works in, so that it is still found when the data folder moves. Its forks work there too.</summary>
+    public string? Folder { get; set; }
+
     /// <summary>The ref a new worktree starts from; null means the commit that is checked out.</summary>
     public string? WorktreeBase { get; set; }
 

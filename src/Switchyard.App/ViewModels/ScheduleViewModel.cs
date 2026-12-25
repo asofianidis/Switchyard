@@ -16,7 +16,7 @@ public sealed record EffortChoice(string? Id, string Name);
 public sealed record ScheduledTaskViewModel(ScheduledTask Task, string Title, string Detail, string PauseLabel);
 
 /// <summary>Messages that start threads at set times.</summary>
-public sealed partial class ScheduleViewModel(Workspace workspace, ObservableCollection<ProjectViewModel> projects, Action<string> report, Action<ThreadController> started) : ObservableObject
+public sealed partial class ScheduleViewModel(Workspace workspace, ObservableCollection<ProjectViewModel> projects, ProjectViewModel loose, Action<string> report, Action<ThreadController> started) : ObservableObject
 {
     public static IReadOnlyList<DaysChoice> AllDays { get; } =
     [
@@ -24,7 +24,21 @@ public sealed partial class ScheduleViewModel(Workspace workspace, ObservableCol
         .. Enum.GetValues<ScheduleDays>().Where(d => d >= ScheduleDays.Monday).Select(d => new DaysChoice(d, $"Every {d}")),
     ];
 
-    public ObservableCollection<ProjectViewModel> Projects => projects;
+    /// <summary>Where a task can run: the projects, and last none of them.</summary>
+    public ObservableCollection<ProjectViewModel> Projects { get; } = [loose];
+
+    /// <summary>Changes only what differs, so that the choice in an open form stays.</summary>
+    void SyncProjects()
+    {
+        foreach (var gone in Projects.Where(p => p != loose && !projects.Contains(p)).ToList()) Projects.Remove(gone);
+        for (var i = 0; i < projects.Count; i++)
+        {
+            var at = Projects.IndexOf(projects[i]);
+            if (at < 0) Projects.Insert(i, projects[i]);
+            else if (at != i) Projects.Move(at, i);
+        }
+    }
+
     [ObservableProperty] public partial IReadOnlyList<ScheduledTaskViewModel> Tasks { get; set; } = [];
     [ObservableProperty] public partial IReadOnlyList<DriverInfo> Agents { get; set; } = [];
     [ObservableProperty] public partial bool IsAdding { get; set; }
@@ -74,10 +88,11 @@ public sealed partial class ScheduleViewModel(Workspace workspace, ObservableCol
 
     public void Sync()
     {
+        SyncProjects();
         var now = DateTime.Now;
         List<ScheduledTaskViewModel> tasks = [.. workspace.Settings.Schedule.Select(t => new ScheduledTaskViewModel(t, ThreadController.TitleFrom(t.Text), string.Join("  ", new[]
         {
-            workspace.Projects.FirstOrDefault(p => p.Id == t.ProjectId)?.Name ?? "",
+            workspace.FindProject(t.ProjectId)?.Name ?? "",
             workspace.Catalog.Drivers.FirstOrDefault(d => d.Info.Id == t.ProviderId)?.Info.Name ?? "The agent is gone",
             ModelName(t),
             t.Effort is { } effort ? ThreadViewModel.EffortPhrase(effort) : null,
@@ -90,23 +105,25 @@ public sealed partial class ScheduleViewModel(Workspace workspace, ObservableCol
     [RelayCommand]
     void Add()
     {
+        SyncProjects();
         Editing = null;
         Text = "";
         Agents = workspace.AvailableProviders();
         Agent = Agents.FirstOrDefault(a => a.Id == workspace.Settings.LastProviderId) ?? Agents.FirstOrDefault();
-        Project ??= projects.FirstOrDefault();
+        Project ??= Projects[0];
         IsAdding = true;
     }
 
     [RelayCommand]
     void Edit(ScheduledTaskViewModel item)
     {
+        SyncProjects();
         var task = item.Task;
         Agents = workspace.AvailableProviders();
         if (Agents.All(a => a.Id != task.ProviderId) && workspace.Catalog.Drivers.FirstOrDefault(d => d.Info.Id == task.ProviderId) is { } absent) Agents = [.. Agents, absent.Info];
         Agent = Agents.FirstOrDefault(a => a.Id == task.ProviderId);
         Choose(task.Model, task.Effort);
-        Project = projects.FirstOrDefault(p => p.Project.Id == task.ProjectId);
+        Project = Projects.FirstOrDefault(p => p.Project.Id == task.ProjectId);
         (Text, Time, UseWorktree) = (task.Text, task.Time.ToString("t", CultureInfo.CurrentCulture), task.UseWorktree);
         (Mode, Days) = (ThreadViewModel.Modes.First(m => m.Mode == task.Mode), AllDays.First(d => d.Days == task.Days));
         (Editing, IsAdding) = (task, true);
@@ -117,7 +134,7 @@ public sealed partial class ScheduleViewModel(Workspace workspace, ObservableCol
     [RelayCommand]
     void Save()
     {
-        if (Text.Trim() is not { Length: > 0 } text || Project is null || Agent is null) { report("Say what the agent should do, and in which project."); return; }
+        if (Text.Trim() is not { Length: > 0 } text || Project is null || Agent is null) { report("Say what the agent should do, and where."); return; }
         if (!TimeOnly.TryParse(Time, CultureInfo.CurrentCulture, out var time) && !TimeOnly.TryParse(Time, CultureInfo.InvariantCulture, out time)) { report($"“{Time}” is not a time. Write it like 09:00."); return; }
         lock (workspace.Settings.Gate)
         {

@@ -12,7 +12,23 @@ public static class ShellEnvironment
     const string Marker = "__SWITCHYARD_ENV__";
     static volatile Lazy<Task<IReadOnlyDictionary<string, string>>> _cached = new(LoadAsync);
 
-    public static Task<IReadOnlyDictionary<string, string>> GetAsync() => _cached.Value;
+    static readonly object Gate = new();
+    static volatile string[] _ceilings = [];
+
+    /// <summary>Keeps git, in everything that is started from here, from looking for a repository in this folder or above it. Folders inside can have their own.</summary>
+    public static void HideRepositoriesAbove(string folder) { lock (Gate) if (!_ceilings.Contains(folder)) _ceilings = [.. _ceilings, folder]; }
+    internal static bool IsCeiling(string folder) => _ceilings.Contains(folder);
+
+    public static async Task<IReadOnlyDictionary<string, string>> GetAsync()
+    {
+        const string name = "GIT_CEILING_DIRECTORIES";
+        var (env, ceilings) = (await _cached.Value, _ceilings);
+        if (ceilings.Length == 0) return env;
+        var copy = Copy(env);
+        // Ours first, because an empty entry in the user's own list changes how git reads those after it.
+        copy[name] = string.Join(Path.PathSeparator, env.GetValueOrDefault(name) is { Length: > 0 } own ? [.. ceilings, own] : ceilings);
+        return copy;
+    }
 
     /// <summary>Reads the shell again, for a PATH that changed since the app started.</summary>
     public static void Refresh() => _cached = new(LoadAsync);

@@ -75,7 +75,7 @@ public sealed class ThreadController : IAsyncDisposable
     /// <summary>The agent stopped to ask for something.</summary>
     public event Action<ThreadController, InputRequest>? InputNeeded;
 
-    public string WorkingDirectory => Record.WorktreePath ?? _workspace.GetProject(Record.ProjectId).Path;
+    public string WorkingDirectory => Record.WorktreePath ?? _workspace.FolderOf(Record) ?? _workspace.GetProject(Record.ProjectId).Path;
     public bool IsBusy { get { lock (_gate) return _busy; } }
 
     public (IReadOnlyList<ThreadEntry> Entries, IReadOnlyList<InputRequest> Requests, IReadOnlyList<Prompt> Queued) Snapshot()
@@ -457,6 +457,20 @@ public sealed class ThreadController : IAsyncDisposable
             if (retry) await CloseSessionAsync();
             Touch();
 
+            if (_workspace.FolderOf(Record) is { } own && !Directory.Exists(own))
+            {
+                await CloseSessionAsync(); // It would go on in the folder that is gone.
+                Directory.CreateDirectory(own);
+                lock (_gate)
+                {
+                    if (Record.Entries.Count(e => e.Kind == EntryKind.User) > 1) // Before the first message there was nothing in it.
+                    {
+                        Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Notice, Text = $"The folder of this thread was gone, so it goes on in a new, empty one: {own}" });
+                        _setupNote = "(Note from Switchyard: the folder you worked in was deleted or moved. This is a new, empty one, so files from earlier in this conversation are not here.)";
+                    }
+                }
+                Touch();
+            }
             if (Record is { UseWorktree: true, WorktreePath: null })
             {
                 var path = await _workspace.CreateWorktreeAsync(Record);
