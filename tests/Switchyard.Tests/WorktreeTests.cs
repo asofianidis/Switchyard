@@ -166,7 +166,11 @@ public class WorktreeTests
         await WaitAsync(() => !thread.IsBusy);
         var moved = Path.Combine(host.Root, "moved");
         await host.Workspace.DisposeAsync(); // Windows does not move a folder that something still works in.
-        Directory.Move(host.Project.Path, moved);
+        for (var i = 0; ; i++) // It can hold the folder for a moment after the program has ended.
+        {
+            try { Directory.Move(host.Project.Path, moved); break; }
+            catch (IOException) when (OperatingSystem.IsWindows() && i < 50) { await Task.Delay(100); }
+        }
         await host.ReopenAsync();
         model = new MainViewModel(host.Workspace);
         project = Assert.Single(model.Projects);

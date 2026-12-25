@@ -62,14 +62,23 @@ public sealed class AppStore : IDisposable
             _calls = new FileSystemWatcher(Home, "show");
             _calls.Created += (_, _) =>
             {
-                if (!File.Exists(CallPath)) return; // Word of an earlier call.
                 string? thread = null;
-                try
+                for (var i = 0; ; i++)
                 {
-                    if (File.Exists(CallThreadPath)) { thread = File.ReadAllText(CallThreadPath); File.Delete(CallThreadPath); }
-                    File.Delete(CallPath);
+                    if (!File.Exists(CallPath)) return; // Word of an earlier call, or the caller gave up.
+                    try
+                    {
+                        if (File.Exists(CallThreadPath)) { thread = File.ReadAllText(CallThreadPath); File.Delete(CallThreadPath); }
+                        File.Delete(CallPath);
+                        break;
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        // Windows does not delete a file that the caller, or a virus scanner, still has open.
+                        if (i == 40) { Log.Write("Could not answer a second start", e); return; }
+                        Thread.Sleep(25);
+                    }
                 }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
                 show(thread);
             };
             _calls.EnableRaisingEvents = true;
