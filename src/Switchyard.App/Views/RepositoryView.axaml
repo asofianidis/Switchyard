@@ -354,6 +354,48 @@
           <c:WebPreview Grid.Row="2" x:Name="Web" Margin="0,0,0,12" Preview="{Binding}" />
         </Grid>
       </TabItem>
+
+      <TabItem Header="Files">
+        <Panel DataContext="{Binding Browser}" x:DataType="vm:FilesViewModel" x:Name="FilesArea">
+          <Grid RowDefinitions="Auto,Auto,*" IsVisible="{Binding IsBrowsing}">
+            <TextBox x:Name="FileFilter" Text="{Binding Filter}" PlaceholderText="Find a file" Margin="12,2,12,8" AutomationProperties.Name="Find a file" />
+            <TextBlock Grid.Row="1" Text="{Binding Problem}" Classes="faint" Margin="20,4" TextWrapping="Wrap" IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <ScrollViewer Grid.Row="2">
+              <ItemsControl ItemsSource="{Binding Rows}" Margin="10,0,10,12">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:FileRowViewModel">
+                    <Button Classes="row" Padding="8,3" MinHeight="26" Command="{Binding #FilesArea.((vm:FilesViewModel)DataContext).OpenCommand}" CommandParameter="{Binding}" AutomationProperties.Name="{Binding Name}" ToolTip.Tip="{Binding Row.Path}">
+                      <Grid ColumnDefinitions="Auto,*,Auto" Margin="{Binding Indent}">
+                        <c:Icon Kind="{Binding Icon}" Size="13" Classes="faint" Margin="0,0,8,0" />
+                        <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="PrefixCharacterEllipsis" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2" Text="Not saved" Classes="faint" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center" IsVisible="{Binding Unsaved}" />
+                      </Grid>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Grid>
+          <Grid RowDefinitions="Auto,Auto,*" IsVisible="{Binding !IsBrowsing}">
+            <DockPanel Margin="12,2,12,6">
+              <Button Classes="icon" Command="{Binding CloseCommand}" ToolTip.Tip="Back to the files" AutomationProperties.Name="Back to the files"><c:Icon Kind="ArrowLeft" /></Button>
+              <Button DockPanel.Dock="Right" Classes="icon" Command="{Binding OpenInEditorCommand}" ToolTip.Tip="Open in your editor" AutomationProperties.Name="Open this file in your editor"><c:Icon Kind="Code" /></Button>
+              <Button DockPanel.Dock="Right" Classes="icon" Command="{Binding MentionCommand}" ToolTip.Tip="Mention in the message" AutomationProperties.Name="Mention in the message"><c:Icon Kind="Attach" /></Button>
+              <TextBlock Text="{Binding Current.Name, FallbackValue=''}" Classes="mono" TextTrimming="PrefixCharacterEllipsis" VerticalAlignment="Center" Margin="6,0" ToolTip.Tip="{Binding Current.Path, FallbackValue={x:Null}}" />
+            </DockPanel>
+            <StackPanel Grid.Row="1" Margin="14,0,14,8" Spacing="8" IsVisible="{Binding Current.Unsaved, FallbackValue=False}">
+              <TextBlock Text="This file has changed on disk since you opened it." Classes="soft" TextWrapping="Wrap" IsVisible="{Binding Current.Conflicts, FallbackValue=False}" />
+              <WrapPanel ItemSpacing="8" LineSpacing="8">
+                <Button Classes="small primary" Content="Save" Command="{Binding SaveCommand}" />
+                <Button Classes="small" Content="Discard changes…" Command="{Binding DiscardCommand}" />
+              </WrapPanel>
+            </StackPanel>
+            <c:CodeEditor Grid.Row="2" x:Name="Editor" Document="{Binding Current.Document, FallbackValue={x:Null}}" FilePath="{Binding Current.Name, FallbackValue={x:Null}}" Margin="6,0,2,10"
+                          FontFamily="{StaticResource Mono}" FontSize="12" Background="Transparent" Foreground="{DynamicResource Ink}" LineNumbersForeground="{DynamicResource InkFaint}" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="File" />
+          </Grid>
+        </Panel>
+      </TabItem>
     </TabControl>
   </Border>
 </UserControl>

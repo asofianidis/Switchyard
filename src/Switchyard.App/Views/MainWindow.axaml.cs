@@ -115,8 +115,10 @@ public sealed partial class MainWindow : Window
         }
         if (e.KeyModifiers != command) return;
         if (!OperatingSystem.IsMacOS() && Shell.IsFocused) return; // The shell uses the same keys, such as Ctrl+D and Ctrl+W.
+        if (Panel.IsEditing && e.Key == Key.F) return; // Finds in the file instead.
         switch (e.Key)
         {
+            case Key.S when Panel.IsEditing: model.Repository.Browser.SaveCommand.Execute(null); break;
             case Key.N: model.NewThread(null); break;
             case Key.K: SearchBox.Focus(); SearchBox.SelectAll(); break;
             case Key.L when !model.ShowSettings: model.ActivePane.ChooseModel(); break;

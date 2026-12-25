@@ -63,6 +63,7 @@ dotnet run --project src/Switchyard.App
 ### Around the conversation
 
 - **Terminal.** Your own shells in the thread's folder, in tabs. Programs in them can use the mouse, and input methods work.
+- **Files.** Browse the files of the thread's folder in the side panel, and edit them there. The open file follows what an agent writes to it. If you both changed it, Switchyard asks before it saves yours over the agent's. Files that git ignores are not listed.
 - **Preview.** Your web app next to the conversation, in the system's web view. Servers that a terminal or the agent mentions are offered.
 - **Scheduled tasks.** Start a thread with the same message every day, on weekdays or once a week, with the agent, model and permissions you pick. This works while Switchyard is open, and it can stay in the menu bar or system tray when you close the window.
 - **Awake while agents work.** The computer does not go to sleep by itself until every agent is done or waits for you. Closing the lid still puts it to sleep. Turn this off in Settings, General.
@@ -129,6 +130,7 @@ With Command on macOS, and Ctrl on Windows and Linux:
 | `L` | Choose a model |
 | `.` | Stop the agent |
 | `J` | Show or hide the side panel |
+| `S` | Save the file in the side panel |
 | `E` | Open in editor |
 | `,` | Settings |
 | `+`, `-`, `0` | Text size |
