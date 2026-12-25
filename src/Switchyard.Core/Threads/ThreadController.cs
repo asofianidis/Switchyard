@@ -266,7 +266,7 @@ public sealed class ThreadController : IAsyncDisposable
         {
             Record.SettledAt = null;
             if (_busy) Record.Queue.Add(prompt);
-            else { _busy = true; Status = ThreadStatus.Starting; _ = RunAsync(prompt); }
+            else { _busy = true; _stopping = false; Status = ThreadStatus.Starting; _ = RunAsync(prompt); } // Reset here, so that a stop from now on counts.
         }
         Touch();
     }
@@ -359,7 +359,6 @@ public sealed class ThreadController : IAsyncDisposable
             {
                 _prompt = prompt;
                 _modeNotice = null;
-                if (!retry) _stopping = false;
                 if (retry || Record.NativeProviderId != Record.ProviderId)
                 {
                     Record.NativeSessionId = null;
@@ -405,6 +404,12 @@ public sealed class ThreadController : IAsyncDisposable
             Touch();
             await _before;
             await _began;
+            lock (_gate)
+            {
+                if (Superseded() || !_busy) return;
+                stopped = _stopping;
+            }
+            if (stopped) { Finish(new TurnCompleted(TurnOutcome.Interrupted)); return; } // Stopped before the agent was told anything.
             var message = prompt.ForAgent();
             // A command has to stay as it was typed, so the note waits for the next message.
             if (_setupNote is { } note && !message.Text.StartsWith('/')) { message = message with { Text = $"{message.Text}\n\n{note}".Trim() }; _setupNote = null; }
@@ -819,6 +824,7 @@ public sealed class ThreadController : IAsyncDisposable
             next = Record.Queue.FirstOrDefault();
             if (next is not null) Record.Queue.RemoveAt(0);
             _busy = next is not null;
+            _stopping = false;
             if (_turn is { } turn) _ = RecordChangesAsync(turn, _before, _shared);
             _turn = null;
             Status = next is not null ? ThreadStatus.Starting : result.Outcome == TurnOutcome.Failed ? ThreadStatus.Failed : ThreadStatus.Idle;
