@@ -16,6 +16,11 @@ namespace Switchyard.App.ViewModels;
 public sealed partial class ProjectViewModel(Project project, Workspace workspace) : ObservableObject
 {
     public string SetupCommand { get => Project.SetupCommand ?? ""; set { workspace.SetSetupCommand(Project, value); OnPropertyChanged(); } }
+    public string Name { get => Project.Name; set { workspace.RenameProject(Project, value); OnPropertyChanged(); } }
+    public string Path => Project.Path;
+    public bool IsLost => !Directory.Exists(Project.Path);
+
+    public void Moved() { OnPropertyChanged(nameof(Path)); OnPropertyChanged(nameof(IsLost)); }
 
     public Project Project { get; } = project;
     public ObservableCollection<ThreadViewModel> Threads { get; } = [];
@@ -30,6 +35,28 @@ public sealed partial class ProjectViewModel(Project project, Workspace workspac
     }
 }
 
+/// <summary>One of the lists that the sidebar shows as an inbox.</summary>
+public sealed partial class InboxGroup(string name, string empty) : ObservableObject
+{
+    public string Name { get; } = name;
+    public string Empty { get; } = empty;
+    public ObservableCollection<ThreadViewModel> Threads { get; } = [];
+    [ObservableProperty] public partial bool Expanded { get; set; } = true;
+    [RelayCommand] void Toggle() => Expanded = !Expanded;
+
+    /// <summary>Changes only what differs, so that the rest of the list holds still.</summary>
+    public void Show(IReadOnlyList<ThreadViewModel> wanted)
+    {
+        foreach (var gone in Threads.Except(wanted).ToList()) Threads.Remove(gone);
+        for (var i = 0; i < wanted.Count; i++)
+        {
+            var at = Threads.IndexOf(wanted[i]);
+            if (at < 0) Threads.Insert(i, wanted[i]);
+            else if (at != i) Threads.Move(at, i);
+        }
+    }
+}
+
 public enum ThreadFilter { All, NeedsYou, Working, Unread }
 public sealed record FilterChoice(ThreadFilter Filter, string Name);
 
@@ -39,11 +66,6 @@ public sealed record SearchHit(ThreadController Thread, string Title, string? Sn
 }
 
 public sealed record EditorChoice(string Name, string? Command);
-
-public sealed record WorktreeViewModel(Project Project, string Path)
-{
-    public string Name => $"{Project.Name}: {System.IO.Path.GetFileName(Path)}";
-}
 
 public sealed partial class ProviderViewModel(Workspace workspace, IAgentDriver driver, Action changed) : ObservableObject
 {
@@ -198,6 +220,7 @@ public sealed partial class MainViewModel : ObservableObject
         new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_, _) => Flush()).Start();
         new DispatcherTimer(TimeSpan.FromSeconds(4), DispatcherPriority.Background, (_, _) => Tick()).Start();
         _ = workspace.ProbeAllAsync();
+        SettleMerged();
     }
 
     public Workspace Workspace { get; }
@@ -236,6 +259,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (DateTimeOffset.Now - _scannedAt < TimeSpan.FromSeconds(15)) return;
         _scannedAt = DateTimeOffset.Now;
         _ = Workspace.RescanAsync();
+        SettleMerged();
     }
 
     /// <summary>The thread in the active pane. The side panel and the shortcuts follow it.</summary>
@@ -310,19 +334,62 @@ public sealed partial class MainViewModel : ObservableObject
     void Arrange()
     {
         foreach (var project in Projects) project.Sort();
+        SortInbox();
+        var filter = InboxSidebar ? ThreadFilter.All : Filter.Filter; // The inbox has groups instead.
         foreach (var t in AllThreads)
-            t.IsListed = t.IsSelected && Filter.Filter != ThreadFilter.All ? t.IsListed || Matches(t) : Matches(t); // What was just opened stays until the user moves on.
+            t.IsListed = t.IsSelected && filter != ThreadFilter.All ? t.IsListed || Matches(t) : Matches(t); // What was just opened stays until the user moves on.
         foreach (var t in AllThreads)
             t.GroupLabel = t.Controller.Record.GroupId is { } group && AllThreads.Count(o => o.Controller.Record.GroupId == group) is > 1 and var count ? $"One of {count} agents on this task" : null;
-        NothingListed = Filter.Filter != ThreadFilter.All && !AllThreads.Any(t => t.IsListed);
+        NothingListed = filter != ThreadFilter.All && !AllThreads.Any(t => t.IsListed);
 
-        bool Matches(ThreadViewModel t) => Filter.Filter switch
+        bool Matches(ThreadViewModel t) => filter switch
         {
             ThreadFilter.NeedsYou => t.Status is ThreadStatus.NeedsInput or ThreadStatus.Failed,
             ThreadFilter.Working => t.IsBusy,
             ThreadFilter.Unread => t.Unread,
             _ => true,
         };
+    }
+
+    // The sidebar as an inbox: by what threads wait for, across projects.
+    public InboxGroup Waiting { get; } = new("Waiting for you", "Nothing waits for you");
+    public InboxGroup Working { get; } = new("Working", "No agent is working");
+    public InboxGroup Settled { get; } = new("Settled", "Threads you settle, or whose pull request is merged, go here");
+    public IReadOnlyList<InboxGroup> Inbox => [Waiting, Working, Settled];
+
+    public bool InboxSidebar
+    {
+        get => Workspace.Settings.InboxSidebar;
+        set
+        {
+            if (value == InboxSidebar) return;
+            Workspace.Settings.InboxSidebar = value;
+            Save(nameof(InboxSidebar));
+            Arrange();
+            SettleMerged();
+        }
+    }
+
+    void SettleMerged() { if (InboxSidebar) _ = Workspace.SettleMergedAsync(); }
+
+    void SortInbox()
+    {
+        if (!InboxSidebar) return;
+        static bool Blocked(ThreadViewModel t) => t.Status is ThreadStatus.NeedsInput or ThreadStatus.Failed;
+        var groups = AllThreads.ToLookup(t => t.Status == ThreadStatus.NeedsInput ? Waiting : t.IsBusy ? Working : t.IsSettled ? Settled : Waiting);
+        Waiting.Show([.. groups[Waiting].OrderByDescending(t => t.Pinned).ThenByDescending(Blocked).ThenByDescending(t => t.ActiveAt)]);
+        Working.Show([.. groups[Working].OrderByDescending(t => t.Pinned).ThenByDescending(t => t.ActiveAt)]);
+        Settled.Show([.. groups[Settled].OrderByDescending(t => t.Pinned).ThenByDescending(t => t.Controller.Record.SettledAt)]);
+    }
+
+    /// <summary>The inbox has no projects to start a thread from, so this asks for one.</summary>
+    [RelayCommand]
+    void NewThreadSomewhere()
+    {
+        if (!InboxSidebar || Projects.Count < 2) { NewThread(null); return; }
+        var picker = OpenPicker("New thread", null, "");
+        picker.Add(Projects.OrderByDescending(p => p == CurrentProject).Select(p => new PickerItem(p.Project.Name, p.Project.Path, null, () => { NewThread(p); return Task.CompletedTask; })));
+        picker.Done();
     }
 
     [RelayCommand] void TogglePin(ThreadViewModel thread) => thread.Controller.SetPinned(!thread.Pinned);
@@ -348,7 +415,11 @@ public sealed partial class MainViewModel : ObservableObject
 
     void Tick()
     {
-        if (++_ticks % 15 == 0) foreach (var thread in AllThreads) thread.Sync(false);
+        if (++_ticks % 15 == 0)
+        {
+            foreach (var thread in AllThreads) thread.Sync(false);
+            if (WindowActive) SettleMerged();
+        }
         if (WindowActive && ShowPanel) _ = Repository.RefreshAsync();
     }
 
@@ -474,6 +545,7 @@ public sealed partial class MainViewModel : ObservableObject
         project.Expanded = true;
         project.Threads.Insert(0, view);
         project.Sort();
+        SortInbox(); // Not the filter, which would hide it before it is selected.
         return view;
     }
 
@@ -614,30 +686,30 @@ public sealed partial class MainViewModel : ObservableObject
             Remove(thread);
             Archived.Remove(thread);
             await Workspace.DeleteThreadAsync(thread.Controller); // Ends the agent, which may still hold files open.
-            if (worktree is not null) await RemoveWorktreeAsync(Workspace.GetProject(record.ProjectId), worktree);
+            if (worktree is not null) await RemoveWorktreeAsync(Workspace.GetProject(record.ProjectId).Path, worktree);
         });
         if (removable) ConfirmOption = "Also remove its worktree folder, including ignored files such as .env. It stays if it has uncommitted changes.";
     }
 
-    async Task<bool> RemoveWorktreeAsync(Project project, string path)
+    async Task<bool> RemoveWorktreeAsync(string repository, string path)
     {
         if (AllThreads.All(t => t.Controller.WorkingDirectory != path)) await CloseTerminalAsync(path);
-        try { await Workspace.Git.RemoveWorktreeAsync(project.Path, path); return true; }
+        try { await Workspace.Git.RemoveWorktreeAsync(repository, path); return true; }
         catch (GitException e) { Report($"The worktree at {path} was kept. {e.Message}"); return false; }
     }
 
-    public ObservableCollection<WorktreeViewModel> UnusedWorktrees { get; } = [];
+    public ObservableCollection<UnusedWorktree> UnusedWorktrees { get; } = [];
 
     void LoadWorktrees()
     {
         UnusedWorktrees.Clear();
-        foreach (var (project, path) in Workspace.GetUnusedWorktrees()) UnusedWorktrees.Add(new WorktreeViewModel(project, path));
+        foreach (var worktree in Workspace.GetUnusedWorktrees()) UnusedWorktrees.Add(worktree);
     }
 
     [RelayCommand]
-    void RemoveUnusedWorktree(WorktreeViewModel worktree) => Ask($"Remove {worktree.Path}, including ignored files such as .env? It stays if it has uncommitted changes.", "Remove", async () =>
+    void RemoveUnusedWorktree(UnusedWorktree worktree) => Ask($"Remove {worktree.Path}, including ignored files such as .env? It stays if it has uncommitted changes.", "Remove", async () =>
     {
-        if (await RemoveWorktreeAsync(worktree.Project, worktree.Path)) UnusedWorktrees.Remove(worktree);
+        if (await RemoveWorktreeAsync(worktree.Repository, worktree.Path)) UnusedWorktrees.Remove(worktree);
     });
 
     [RelayCommand]
@@ -652,6 +724,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         var project = Projects.FirstOrDefault(p => p.Threads.Contains(thread));
         project?.Threads.Remove(thread);
+        Arrange();
         if (Panes.FirstOrDefault(p => p.Selected == thread) is not { } pane) return;
         if (Panes.Count > 1) { ClosePane(pane); return; }
         pane.Selected = null;
@@ -659,8 +732,31 @@ public sealed partial class MainViewModel : ObservableObject
         else Activate(pane);
     }
 
+    [ObservableProperty] public partial int SettingsSection { get; set; }
+    public const int ProjectsSection = 2;
+
     [RelayCommand]
-    void RemoveProject(ProjectViewModel project) => Ask($"Remove {project.Project.Name} and its threads from Switchyard? The folder itself is not touched.", "Remove", async () =>
+    void ShowProjectSettings()
+    {
+        SettingsSection = ProjectsSection;
+        if (!ShowSettings) ToggleSettings();
+    }
+
+    public async Task MoveProjectToAsync(ProjectViewModel project, string path)
+    {
+        var old = project.Project.Path;
+        string? note;
+        try { note = await Workspace.MoveProjectToAsync(project.Project, path); }
+        catch (ArgumentException e) { Report(e.Message); return; }
+        project.Moved();
+        if (project.Project.Path != old) await CloseTerminalAsync(old);
+        if (note is not null) Report(note);
+        LoadWorktrees();
+        await Repository.ShowAsync(Selected);
+    }
+
+    [RelayCommand]
+    void RemoveProject(ProjectViewModel project) => Ask($"Remove {project.Project.Name} and its threads from Switchyard? The folder itself is not touched.{(Workspace.CountWorktrees(project.Project) switch { 0 => "", 1 => " Its worktree stays on disk. You can remove it in the settings, under Projects.", var n => $" Its {n} worktrees stay on disk. You can remove them in the settings, under Projects." })}", "Remove", async () =>
     {
         var folders = project.Threads.Select(t => t.Controller.WorkingDirectory).Append(project.Project.Path).Distinct().ToList();
         foreach (var thread in project.Threads.ToList()) Remove(thread);
@@ -669,6 +765,7 @@ public sealed partial class MainViewModel : ObservableObject
         foreach (var folder in folders) await CloseTerminalAsync(folder);
         await Workspace.RemoveProjectAsync(project.Project.Id);
         Schedule.Sync();
+        if (ShowSettings) LoadWorktrees();
     });
 
     [RelayCommand]
@@ -687,7 +784,7 @@ public sealed partial class MainViewModel : ObservableObject
     void ToggleSettings()
     {
         ShowSettings = !ShowSettings;
-        if (ShowSettings) { LoadWorktrees(); _ = LoadEditorsAsync(); }
+        if (ShowSettings) { LoadWorktrees(); foreach (var project in Projects) project.Moved(); _ = LoadEditorsAsync(); }
         Archived.Clear();
         foreach (var thread in Workspace.Threads.Where(t => t.Record.Archived).OrderByDescending(t => t.Record.UpdatedAt)) Archived.Add(new ThreadViewModel(Workspace, thread));
     }

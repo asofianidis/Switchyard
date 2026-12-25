@@ -1,5 +1,5 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:c="using:Switchyard.App.Controls"
-             xmlns:vm="using:Switchyard.App.ViewModels" x:Class="Switchyard.App.Views.SettingsView" x:DataType="vm:MainViewModel" x:Name="Root">
+             xmlns:vm="using:Switchyard.App.ViewModels" xmlns:core="using:Switchyard.Core" xmlns:threads="using:Switchyard.Core.Threads" x:Class="Switchyard.App.Views.SettingsView" x:DataType="vm:MainViewModel" x:Name="Root">
   <UserControl.Styles>
     <Style Selector="TextBlock.heading"><Setter Property="FontSize" Value="22" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="LetterSpacing" Value="-0.3" /></Style>
     <Style Selector="StackPanel.page"><Setter Property="MaxWidth" Value="700" /><Setter Property="Margin" Value="32,36,32,40" /><Setter Property="Spacing" Value="12" /></Style>
@@ -10,7 +10,7 @@
   </UserControl.Styles>
   <Border Classes="sheet">
   <Panel>
-    <TabControl x:Name="Sections" TabStripPlacement="Left">
+    <TabControl x:Name="Sections" TabStripPlacement="Left" SelectedIndex="{Binding SettingsSection}">
       <TabItem Header="Agents">
         <ScrollViewer>
         <StackPanel Classes="page">
@@ -107,6 +107,11 @@
                 <Button Classes="icon" Command="{Binding ZoomInCommand}" AutomationProperties.Name="Larger"><c:Icon Kind="Plus" Size="14" /></Button>
               </StackPanel>
             </Grid>
+            <Border Classes="divider" />
+            <Grid ColumnDefinitions="*,Auto" Classes="setting">
+              <StackPanel Spacing="2" VerticalAlignment="Center"><TextBlock Text="Show the sidebar as an inbox" TextWrapping="Wrap" /><TextBlock Text="Groups threads into waiting for you, working and settled, instead of by project" Classes="faint" TextWrapping="Wrap" /></StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding InboxSidebar}" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="Inbox sidebar" />
+            </Grid>
           </StackPanel></Border>
           <TextBlock Text="Threads" Classes="section" Margin="0,14,0,0" />
           <Border Classes="card"><StackPanel>
@@ -148,14 +153,30 @@
         <StackPanel Classes="page">
           <TextBlock Text="Projects" Classes="heading" />
           <StackPanel IsVisible="{Binding HasProjects}" Spacing="8">
-          <TextBlock Text="Preparing worktrees" Classes="section" Margin="0,4,0,0" />
+          <Border Classes="card" Padding="16,10">
+        <ItemsControl ItemsSource="{Binding Projects}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ProjectViewModel">
+              <Grid ColumnDefinitions="180,*,Auto" ColumnSpacing="12" Margin="0,3">
+                <TextBox Text="{Binding Name, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="Project name" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Path}" Classes="mono faint" TextTrimming="PrefixCharacterEllipsis" ToolTip.Tip="{Binding Path}" />
+                  <TextBlock Text="This folder is gone. If you moved it, choose its new place." Foreground="{DynamicResource Halt}" FontSize="12" TextWrapping="Wrap" IsVisible="{Binding IsLost}" />
+                </StackPanel>
+                <Button Grid.Column="2" Classes="small" Content="Change folder…" Click="MoveProject_Click" VerticalAlignment="Center" ToolTip.Tip="For a project that you moved. Its threads stay" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+          </Border>
+          <TextBlock Text="Preparing worktrees" Classes="section" Margin="0,14,0,0" />
           <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="20" Text="A command to run in every new worktree before the agent starts, such as: npm install. It does not run for pull requests, whose code may not be yours." />
           <Border Classes="card" Padding="16,10">
         <ItemsControl ItemsSource="{Binding Projects}">
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:ProjectViewModel">
               <Grid ColumnDefinitions="180,*" Margin="0,3">
-                <TextBlock Text="{Binding Project.Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding Project.Path}" />
+                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding Path}" />
                 <TextBox Grid.Column="1" Classes="mono" Text="{Binding SetupCommand, UpdateSourceTrigger=LostFocus}" PlaceholderText="No command" />
               </Grid>
             </DataTemplate>
@@ -166,11 +187,11 @@
           <TextBlock Text="Add a project first. Its settings appear here." Classes="soft" IsVisible="{Binding !HasProjects}" />
           <StackPanel IsVisible="{Binding UnusedWorktrees.Count}" Spacing="8">
           <TextBlock Text="Unused worktrees" Classes="section" Margin="0,14,0,0" />
-          <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="20" Text="Folders left behind by threads you deleted." />
+          <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="20" Text="Folders left behind by threads you deleted and projects you removed." />
           <Border Classes="card" Padding="16,10">
         <ItemsControl ItemsSource="{Binding UnusedWorktrees}">
           <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="vm:WorktreeViewModel">
+            <DataTemplate x:DataType="threads:UnusedWorktree">
               <Grid ColumnDefinitions="*,Auto" Margin="0,2">
                 <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding Path}" />
                 <Button Grid.Column="1" Classes="small" Content="Remove…" Command="{Binding #Root.((vm:MainViewModel)DataContext).RemoveUnusedWorktreeCommand}" CommandParameter="{Binding}" />
@@ -218,6 +239,7 @@
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                   <Button Classes="small" Content="Run now" Command="{Binding #ScheduleArea.((vm:ScheduleViewModel)DataContext).RunNowCommand}" CommandParameter="{Binding}" />
+                  <Button Classes="small" Content="Edit" Command="{Binding #ScheduleArea.((vm:ScheduleViewModel)DataContext).EditCommand}" CommandParameter="{Binding}" />
                   <Button Classes="small" Content="{Binding PauseLabel}" Command="{Binding #ScheduleArea.((vm:ScheduleViewModel)DataContext).TogglePauseCommand}" CommandParameter="{Binding}" />
                   <Button Classes="small" Content="Remove" Command="{Binding #ScheduleArea.((vm:ScheduleViewModel)DataContext).RemoveCommand}" CommandParameter="{Binding}" />
                 </StackPanel>
@@ -230,8 +252,10 @@
           <StackPanel Spacing="10">
             <TextBox x:Name="TaskText" Text="{Binding Text}" PlaceholderText="What should the agent do?" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="200" />
             <WrapPanel ItemSpacing="8" LineSpacing="8">
-              <ComboBox ItemsSource="{Binding Projects}" SelectedItem="{Binding Project}" AutomationProperties.Name="Project"><ComboBox.ItemTemplate><DataTemplate x:DataType="vm:ProjectViewModel"><TextBlock Text="{Binding Project.Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
+              <ComboBox ItemsSource="{Binding Projects}" SelectedItem="{Binding Project}" AutomationProperties.Name="Project"><ComboBox.ItemTemplate><DataTemplate x:DataType="vm:ProjectViewModel"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
               <ComboBox ItemsSource="{Binding Agents}" SelectedItem="{Binding Agent}" DisplayMemberBinding="{ReflectionBinding Name}" AutomationProperties.Name="Agent" />
+              <ComboBox ItemsSource="{Binding Models}" SelectedItem="{Binding Model}" AutomationProperties.Name="Model"><ComboBox.ItemTemplate><DataTemplate x:DataType="core:ModelOption"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
+              <ComboBox ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}" IsVisible="{Binding Efforts.Count}" AutomationProperties.Name="Effort"><ComboBox.ItemTemplate><DataTemplate x:DataType="vm:EffortChoice"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
               <ComboBox ItemsSource="{x:Static vm:ThreadViewModel.Modes}" SelectedItem="{Binding Mode}" AutomationProperties.Name="Permissions"><ComboBox.ItemTemplate><DataTemplate x:DataType="vm:ModeChoice"><TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Description}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
               <ComboBox ItemsSource="{x:Static vm:ScheduleViewModel.AllDays}" SelectedItem="{Binding Days}" AutomationProperties.Name="Days"><ComboBox.ItemTemplate><DataTemplate x:DataType="vm:DaysChoice"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
               <TextBox Text="{Binding Time}" Width="80" AutomationProperties.Name="Time" />
@@ -239,7 +263,7 @@
             <CheckBox Content="In a worktree of its own, in projects that use git" IsChecked="{Binding UseWorktree}" />
             <TextBlock Classes="faint" FontSize="12" TextWrapping="Wrap" Text="When the agent has to ask you something, the thread waits for you." />
             <StackPanel Orientation="Horizontal" Spacing="8">
-              <Button Classes="primary" Content="Add" Command="{Binding SaveCommand}" />
+              <Button Classes="primary" Content="{Binding SaveLabel}" Command="{Binding SaveCommand}" />
               <Button Content="Cancel" Command="{Binding CancelCommand}" />
             </StackPanel>
           </StackPanel>

@@ -101,6 +101,13 @@ static class FakeClaude
                         case "link": Elicit(new JsonObject { ["mode"] = "url", ["url"] = "https://example.com/x", ["elicitation_id"] = "e" }); break;
                         case "bad link": Elicit(new JsonObject { ["mode"] = "url", ["url"] = "file:///etc/hosts", ["elicitation_id"] = "e" }); break;
                         case "slow": Say("working"); break;
+                        case "wake later": // Background work starts a turn that nobody asked for.
+                            Result();
+                            Thread.Sleep(1500);
+                            Out(new JsonObject { ["type"] = "stream_event", ["event"] = new JsonObject { ["type"] = "message_start", ["message"] = new JsonObject { ["id"] = "woken" } } });
+                            Say("woken");
+                            Result();
+                            break;
                         case "fail later": Say("working"); Thread.Sleep(500); Result(failed: true); break;
                         case "which mode": Say(mode); Result(); break;
                         case var q when q.StartsWith("Write a git commit message"):

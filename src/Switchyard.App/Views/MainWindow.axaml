@@ -2,12 +2,58 @@
         xmlns:vm="using:Switchyard.App.ViewModels" xmlns:v="using:Switchyard.App.Views" xmlns:core="using:Switchyard.Core" xmlns:c="using:Switchyard.App.Controls"
         x:Class="Switchyard.App.Views.MainWindow" x:DataType="vm:MainViewModel" x:Name="Root"
         Title="Switchyard" Icon="/Assets/icon.png" Width="1360" Height="860" MinWidth="820" MinHeight="520" WindowStartupLocation="CenterScreen">
+  <Window.Styles>
+    <Style Selector="Button.settle"><Setter Property="Opacity" Value="0" /></Style>
+    <Style Selector="Button.row:pointerover Button.settle"><Setter Property="Opacity" Value="1" /></Style>
+    <Style Selector="Button.row.settles:pointerover TextBlock.age"><Setter Property="Opacity" Value="0" /></Style>
+  </Window.Styles>
+  <Window.Resources>
+    <DataTemplate x:Key="ThreadRow" x:DataType="vm:ThreadViewModel">
+      <Button Classes="row" Padding="8,7" Classes.selected="{Binding IsSelected}" Classes.shown="{Binding IsShown}" Margin="0,1" IsVisible="{Binding IsListed}"
+              Command="{Binding #Root.((vm:MainViewModel)DataContext).SelectCommand}" CommandParameter="{Binding}">
+        <Classes.settles><MultiBinding Converter="{x:Static BoolConverters.And}"><Binding Path="CanSettle" /><Binding Path="#Root.((vm:MainViewModel)DataContext).InboxSidebar" /></MultiBinding></Classes.settles>
+        <Button.ContextMenu>
+          <ContextMenu>
+            <MenuItem Header="Open beside" Command="{Binding #Root.((vm:MainViewModel)DataContext).OpenBesideCommand}" CommandParameter="{Binding}" />
+            <MenuItem Header="{Binding PinLabel}" Command="{Binding #Root.((vm:MainViewModel)DataContext).TogglePinCommand}" CommandParameter="{Binding}" />
+            <MenuItem Header="{Binding SettleLabel}" Command="{Binding ToggleSettledCommand}" IsEnabled="{Binding CanSettle}" IsVisible="{Binding #Root.((vm:MainViewModel)DataContext).InboxSidebar}" />
+            <MenuItem Header="Rename" Command="{Binding #Root.((vm:MainViewModel)DataContext).RenameThreadCommand}" CommandParameter="{Binding}" />
+            <MenuItem Header="Export…" Click="Export_Click" />
+            <MenuItem Header="Archive" Command="{Binding #Root.((vm:MainViewModel)DataContext).ArchiveThreadCommand}" CommandParameter="{Binding}" />
+            <MenuItem Header="Delete…" Command="{Binding #Root.((vm:MainViewModel)DataContext).DeleteThreadCommand}" CommandParameter="{Binding}" />
+          </ContextMenu>
+        </Button.ContextMenu>
+        <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto">
+          <Ellipse Classes="lamp" Classes.go="{Binding Status, Converter={x:Static v:Is.Working}}" Classes.caution="{Binding Status, Converter={x:Static v:Is.NeedsInput}}"
+                   Classes.halt="{Binding Status, Converter={x:Static v:Is.Failed}}" Classes.unread="{Binding Unread}" Margin="2,0,13,0" />
+          <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+          <Panel Grid.Column="2" Margin="8,0,0,0">
+            <TextBlock Text="{Binding Age}" Classes="faint age" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center" />
+            <Panel IsVisible="{Binding #Root.((vm:MainViewModel)DataContext).InboxSidebar}">
+              <Button Classes="icon small settle" Margin="0,-4" HorizontalAlignment="Right" Focusable="False" IsVisible="{Binding CanSettle}" Command="{Binding ToggleSettledCommand}" ToolTip.Tip="{Binding SettleTip}" AutomationProperties.Name="{Binding SettleLabel}">
+                <Panel><c:Icon Kind="Check" Size="15" IsVisible="{Binding !IsSettled}" /><c:Icon Kind="Undo" Size="15" IsVisible="{Binding IsSettled}" /></Panel>
+              </Button>
+            </Panel>
+          </Panel>
+          <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="7" Margin="0,2,0,0">
+            <TextBlock Text="Pinned" Classes="faint" FontSize="11" IsVisible="{Binding Pinned}" />
+            <TextBlock Text="{Binding ProjectName}" Classes="faint" FontSize="11" MaxWidth="110" TextTrimming="CharacterEllipsis" IsVisible="{Binding #Root.((vm:MainViewModel)DataContext).InboxSidebar}" />
+            <TextBlock Text="{Binding Provider.Name}" Classes="faint" FontSize="11" />
+            <TextBlock Text="{Binding PullRequestLabel}" Classes="faint" FontSize="11" IsVisible="{Binding PullRequestLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <TextBlock Text="{Binding StatusLabel}" FontSize="11" Classes="faint status" Classes.attention="{Binding Status, Converter={x:Static v:Is.NeedsInput}}" IsVisible="{Binding StatusLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+              <TextBlock.Styles><Style Selector="TextBlock.attention"><Setter Property="Foreground" Value="{DynamicResource Caution}" /></Style></TextBlock.Styles>
+            </TextBlock>
+          </StackPanel>
+        </Grid>
+      </Button>
+    </DataTemplate>
+  </Window.Resources>
   <LayoutTransformControl LayoutTransform="{Binding Scale}">
   <Grid ColumnDefinitions="260,*">
     <Border Background="{DynamicResource Rail}">
       <Grid x:Name="Sidebar" RowDefinitions="Auto,Auto,*,Auto">
         <DockPanel Margin="18,14,8,10">
-          <Button DockPanel.Dock="Right" Classes="icon" Command="{Binding NewThreadCommand}" CommandParameter="{x:Null}" IsVisible="{Binding HasProjects}" ToolTip.Tip="Start a thread in the current project" AutomationProperties.Name="New thread"><c:Icon Kind="Edit" /></Button>
+          <Button DockPanel.Dock="Right" Classes="icon" Command="{Binding NewThreadSomewhereCommand}" IsVisible="{Binding HasProjects}" ToolTip.Tip="Start a thread" AutomationProperties.Name="New thread"><c:Icon Kind="Edit" /></Button>
           <TextBlock Text="Switchyard" Classes="section" VerticalAlignment="Center" />
         </DockPanel>
         <Panel Grid.Row="1" Margin="10,0,8,8">
@@ -34,7 +80,30 @@
             </ItemsControl>
           </StackPanel>
         </ScrollViewer>
-        <ScrollViewer Grid.Row="2" IsVisible="{Binding !IsSearching}">
+        <ScrollViewer Grid.Row="2">
+          <ScrollViewer.IsVisible><MultiBinding Converter="{x:Static BoolConverters.And}"><Binding Path="!IsSearching" /><Binding Path="InboxSidebar" /></MultiBinding></ScrollViewer.IsVisible>
+          <ItemsControl x:Name="InboxList" ItemsSource="{Binding Inbox}" Margin="10,0,8,12">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:InboxGroup">
+                <StackPanel Margin="0,0,0,12">
+                  <Button Classes="row" MinHeight="30" Padding="8,4" Command="{Binding ToggleCommand}" AutomationProperties.Name="{Binding Name}">
+                    <Grid ColumnDefinitions="22,*,Auto">
+                      <c:Icon Kind="ChevronRight" Size="13" Classes="faint" HorizontalAlignment="Left" RenderTransformOrigin="50%,50%"><c:Icon.RenderTransform><RotateTransform Angle="{Binding Expanded, Converter={x:Static v:Labels.Turned}}" /></c:Icon.RenderTransform></c:Icon>
+                      <TextBlock Grid.Column="1" Text="{Binding Name}" Classes="soft" FontWeight="Medium" />
+                      <TextBlock Grid.Column="2" Text="{Binding Threads.Count}" Classes="faint" FontSize="11" VerticalAlignment="Center" />
+                    </Grid>
+                  </Button>
+                  <StackPanel IsVisible="{Binding Expanded}">
+                    <TextBlock Text="{Binding Empty}" Classes="faint" FontSize="11" TextWrapping="Wrap" Margin="30,2,8,4" IsVisible="{Binding !Threads.Count}" />
+                    <ItemsControl ItemsSource="{Binding Threads}" ItemTemplate="{StaticResource ThreadRow}" />
+                  </StackPanel>
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+        <ScrollViewer Grid.Row="2">
+         <ScrollViewer.IsVisible><MultiBinding Converter="{x:Static BoolConverters.And}"><Binding Path="!IsSearching" /><Binding Path="!InboxSidebar" /></MultiBinding></ScrollViewer.IsVisible>
          <StackPanel>
           <ComboBox x:Name="FilterBox" Classes="pick" ItemsSource="{x:Static vm:MainViewModel.Filters}" SelectedItem="{Binding Filter}" DisplayMemberBinding="{Binding Name, DataType=vm:FilterChoice}" Margin="10,0,8,4" IsVisible="{Binding HasProjects}" AutomationProperties.Name="Threads to list" />
           <TextBlock Text="No threads here right now" Classes="faint" Margin="18,0,8,10" IsVisible="{Binding NothingListed}" />
@@ -45,49 +114,17 @@
                   <DockPanel>
                     <Button DockPanel.Dock="Right" Classes="icon small" Margin="2,0" ToolTip.Tip="New thread in this project" AutomationProperties.Name="New thread in this project"
                             Command="{Binding #Root.((vm:MainViewModel)DataContext).NewThreadCommand}" CommandParameter="{Binding}"><c:Icon Kind="Plus" Size="15" /></Button>
-                    <Button Classes="row" MinHeight="30" Padding="8,4" Command="{Binding ToggleCommand}" ToolTip.Tip="{Binding Project.Path}">
+                    <Button Classes="row" MinHeight="30" Padding="8,4" Command="{Binding ToggleCommand}" ToolTip.Tip="{Binding Path}">
                       <Button.ContextMenu>
-                        <ContextMenu><MenuItem Header="Continue a conversation…" Command="{Binding #Root.((vm:MainViewModel)DataContext).ContinueEarlierCommand}" CommandParameter="{Binding}" /><MenuItem Header="Start from an issue…" Command="{Binding #Root.((vm:MainViewModel)DataContext).StartFromIssueCommand}" CommandParameter="{Binding}" /><MenuItem Header="Instructions and rules…" Command="{Binding #Root.((vm:MainViewModel)DataContext).ShowInstructionsCommand}" CommandParameter="{Binding}" /><MenuItem Header="MCP servers…" Command="{Binding #Root.((vm:MainViewModel)DataContext).ShowServersCommand}" CommandParameter="{Binding}" /><MenuItem Header="Move up" Command="{Binding #Root.((vm:MainViewModel)DataContext).MoveProjectUpCommand}" CommandParameter="{Binding}" /><MenuItem Header="Move down" Command="{Binding #Root.((vm:MainViewModel)DataContext).MoveProjectDownCommand}" CommandParameter="{Binding}" /><MenuItem Header="Remove project…" Command="{Binding #Root.((vm:MainViewModel)DataContext).RemoveProjectCommand}" CommandParameter="{Binding}" /></ContextMenu>
+                        <ContextMenu><MenuItem Header="Continue a conversation…" Command="{Binding #Root.((vm:MainViewModel)DataContext).ContinueEarlierCommand}" CommandParameter="{Binding}" /><MenuItem Header="Start from an issue…" Command="{Binding #Root.((vm:MainViewModel)DataContext).StartFromIssueCommand}" CommandParameter="{Binding}" /><MenuItem Header="Instructions and rules…" Command="{Binding #Root.((vm:MainViewModel)DataContext).ShowInstructionsCommand}" CommandParameter="{Binding}" /><MenuItem Header="MCP servers…" Command="{Binding #Root.((vm:MainViewModel)DataContext).ShowServersCommand}" CommandParameter="{Binding}" /><MenuItem Header="Move up" Command="{Binding #Root.((vm:MainViewModel)DataContext).MoveProjectUpCommand}" CommandParameter="{Binding}" /><MenuItem Header="Move down" Command="{Binding #Root.((vm:MainViewModel)DataContext).MoveProjectDownCommand}" CommandParameter="{Binding}" /><MenuItem Header="Rename or change folder…" Command="{Binding #Root.((vm:MainViewModel)DataContext).ShowProjectSettingsCommand}" /><MenuItem Header="Remove project…" Command="{Binding #Root.((vm:MainViewModel)DataContext).RemoveProjectCommand}" CommandParameter="{Binding}" /></ContextMenu>
                       </Button.ContextMenu>
                       <Grid ColumnDefinitions="22,*">
                         <c:Icon Kind="Folder" Size="15" Classes="faint" HorizontalAlignment="Left" />
-                        <TextBlock Grid.Column="1" Text="{Binding Project.Name}" Classes="soft" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="1" Text="{Binding Name}" Classes="soft" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
                       </Grid>
                     </Button>
                   </DockPanel>
-                  <ItemsControl ItemsSource="{Binding Threads}" IsVisible="{Binding Expanded}">
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate x:DataType="vm:ThreadViewModel">
-                        <Button Classes="row" Padding="8,7" Classes.selected="{Binding IsSelected}" Classes.shown="{Binding IsShown}" Margin="0,1" IsVisible="{Binding IsListed}"
-                                Command="{Binding #Root.((vm:MainViewModel)DataContext).SelectCommand}" CommandParameter="{Binding}">
-                          <Button.ContextMenu>
-                            <ContextMenu>
-                              <MenuItem Header="Open beside" Command="{Binding #Root.((vm:MainViewModel)DataContext).OpenBesideCommand}" CommandParameter="{Binding}" />
-                              <MenuItem Header="{Binding PinLabel}" Command="{Binding #Root.((vm:MainViewModel)DataContext).TogglePinCommand}" CommandParameter="{Binding}" />
-                              <MenuItem Header="Rename" Command="{Binding #Root.((vm:MainViewModel)DataContext).RenameThreadCommand}" CommandParameter="{Binding}" />
-                              <MenuItem Header="Export…" Click="Export_Click" />
-                              <MenuItem Header="Archive" Command="{Binding #Root.((vm:MainViewModel)DataContext).ArchiveThreadCommand}" CommandParameter="{Binding}" />
-                              <MenuItem Header="Delete…" Command="{Binding #Root.((vm:MainViewModel)DataContext).DeleteThreadCommand}" CommandParameter="{Binding}" />
-                            </ContextMenu>
-                          </Button.ContextMenu>
-                          <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto">
-                            <Ellipse Classes="lamp" Classes.go="{Binding Status, Converter={x:Static v:Is.Working}}" Classes.caution="{Binding Status, Converter={x:Static v:Is.NeedsInput}}"
-                                     Classes.halt="{Binding Status, Converter={x:Static v:Is.Failed}}" Classes.unread="{Binding Unread}" Margin="2,0,13,0" />
-                            <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Grid.Column="2" Text="{Binding Age}" Classes="faint" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center" />
-                            <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="7" Margin="0,2,0,0">
-                              <TextBlock Text="Pinned" Classes="faint" FontSize="11" IsVisible="{Binding Pinned}" />
-                              <TextBlock Text="{Binding Provider.Name}" Classes="faint" FontSize="11" />
-                              <TextBlock Text="{Binding PullRequestLabel}" Classes="faint" FontSize="11" IsVisible="{Binding PullRequestLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                              <TextBlock Text="{Binding StatusLabel}" FontSize="11" Classes="faint status" Classes.attention="{Binding Status, Converter={x:Static v:Is.NeedsInput}}" IsVisible="{Binding StatusLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                                <TextBlock.Styles><Style Selector="TextBlock.attention"><Setter Property="Foreground" Value="{DynamicResource Caution}" /></Style></TextBlock.Styles>
-                              </TextBlock>
-                            </StackPanel>
-                          </Grid>
-                        </Button>
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
+                  <ItemsControl ItemsSource="{Binding Threads}" IsVisible="{Binding Expanded}" ItemTemplate="{StaticResource ThreadRow}" />
                 </StackPanel>
               </DataTemplate>
             </ItemsControl.ItemTemplate>

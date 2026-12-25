@@ -4,6 +4,12 @@ using Switchyard.Core.Providers;
 
 namespace Switchyard.Core.Threads;
 
+/// <summary>A folder that no thread works in any more, and the repository it belongs to.</summary>
+public sealed record UnusedWorktree(string ProjectName, string Repository, string Path)
+{
+    public string Name => $"{ProjectName}: {System.IO.Path.GetFileName(Path)}";
+}
+
 /// <summary>The application without its interface: projects, threads, providers, git and GitHub.</summary>
 public sealed class Workspace : IAsyncDisposable
 {
@@ -29,7 +35,7 @@ public sealed class Workspace : IAsyncDisposable
     public AppSettings Settings { get; }
     public ProviderCatalog Catalog { get; private set; }
     public GitService Git { get; } = new();
-    public GitHubService GitHub { get; } = new();
+    public GitHubService GitHub { get; internal set; } = new();
     public IReadOnlyList<Project> Projects => _projects;
     public IEnumerable<ThreadController> Threads => _threads.Values;
 
@@ -52,6 +58,36 @@ public sealed class Workspace : IAsyncDisposable
     {
         project.SetupCommand = string.IsNullOrWhiteSpace(command) ? null : command.Trim();
         SaveProjects();
+    }
+
+    public void RenameProject(Project project, string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return;
+        project.Name = name.Trim();
+        SaveProjects();
+    }
+
+    /// <summary>
+    /// Points a project at the folder it was moved to. Its threads stay, and worktrees that lost their repository because
+    /// it moved find it again. Returns what the user should know, if anything.
+    /// </summary>
+    /// <exception cref="ArgumentException">The folder cannot be used. The message says why.</exception>
+    public async Task<string?> MoveProjectToAsync(Project project, string path)
+    {
+        path = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+        if (path == project.Path) return null;
+        if (!Directory.Exists(path)) throw new ArgumentException($"The folder {path} does not exist.");
+        if (_projects.Find(p => p != project && p.Path == path) is { } other) throw new ArgumentException($"That folder already belongs to the project {other.Name}.");
+        var threads = Threads.Where(t => t.Record.ProjectId == project.Id).ToList();
+        if (threads.Any(t => t.IsBusy)) throw new ArgumentException("An agent is still working in this project. Wait until it has finished, or stop it first.");
+        project.Path = path;
+        SaveProjects();
+        await Task.WhenAll(threads.Select(t => t.CloseSessionAsync())); // They run in the old folder. The next message opens a new one.
+        var lost = threads.Select(t => t.Record.WorktreePath).OfType<string>().Distinct().Where(w => File.Exists(Path.Combine(w, ".git")) && GitService.FindRepository(w) is null).ToList();
+        if (lost.Count == 0) return null;
+        try { await Git.RepairWorktreesAsync(path, lost); }
+        catch (GitException e) { return $"The project was moved, but its worktrees could not be connected to the new folder. {e.Message}"; }
+        return lost.Any(w => GitService.FindRepository(w) is null) ? "The project was moved, but some of its worktrees belong to another repository and could not be connected to the new folder." : null;
     }
 
     /// <summary>Forgets a project and its threads. Files, branches and worktrees stay on disk.</summary>
@@ -100,8 +136,7 @@ public sealed class Workspace : IAsyncDisposable
 
     public ThreadController Start(ScheduledTask task, DateTime now)
     {
-        var defaults = Settings.For(task.ProviderId);
-        var thread = CreateThread(task.ProjectId, task.ProviderId, defaults.LastModel, defaults.LastEffort, task.Mode, task.UseWorktree && GitService.LooksLikeRepository(GetProject(task.ProjectId).Path),
+        var thread = CreateThread(task.ProjectId, task.ProviderId, task.Model, task.Effort, task.Mode, task.UseWorktree && GitService.LooksLikeRepository(GetProject(task.ProjectId).Path),
             title: $"{ThreadController.TitleFrom(task.Text)}, {now:MMM d}");
         (task.Since, task.LastThreadId) = (now, thread.Record.Id);
         SaveSettings();
@@ -206,6 +241,42 @@ public sealed class Workspace : IAsyncDisposable
         return $"{(start > 0 ? "…" : "")}{text[start..end].ReplaceLineEndings(" ")}{(end < text.Length ? "…" : "")}";
     }
 
+    /// <summary>Whether a branch can be a thread's own, which the default one never is. No while that cannot be found out.</summary>
+    public async Task<bool> IsWorkBranchAsync(Project project, string path, string branch)
+    {
+        var (name, certain) = await Git.GetDefaultBranchAsync(path, branch);
+        if (branch == name) return false;
+        if (certain) return true;
+        try { return branch != await GitHub.GetDefaultBranchAsync(project.Path); }
+        catch (GitHubException) { return false; }
+    }
+
+    int _settling;
+
+    /// <summary>Asks GitHub which pull requests were merged, and settles the threads that they came from.</summary>
+    public async Task SettleMergedAsync()
+    {
+        if (Interlocked.Exchange(ref _settling, 1) == 1) return;
+        try
+        {
+            foreach (var project in _projects.ToList())
+            {
+                var open = Threads.Where(t => t.Record is { Archived: false, SettledAt: null } r && r.ProjectId == project.Id && !t.IsBusy).ToList();
+                // A worktree belongs to its thread, so whatever is checked out there now counts.
+                foreach (var thread in open.Where(t => t.Record.WorktreePath is { } path && Directory.Exists(path))) await thread.FindBranchAsync();
+                if (open.All(t => t.Record.Branch is null) || !Directory.Exists(project.Path)) continue;
+                try
+                {
+                    var main = await GitHub.GetDefaultBranchAsync(project.Path); // A branch may have been saved before there was a remote.
+                    foreach (var pr in (await GitHub.ListMergedAsync(project.Path)).Where(p => p.HeadBranch != main))
+                        foreach (var thread in open) thread.SettleIfMerged(pr);
+                }
+                catch (GitHubException) { } // No GitHub, or no connection. The side panel tells the user.
+            }
+        }
+        finally { Volatile.Write(ref _settling, 0); }
+    }
+
     public async Task DeleteThreadAsync(ThreadController thread)
     {
         _threads.TryRemove(thread.Record.Id, out _);
@@ -227,18 +298,28 @@ public sealed class Workspace : IAsyncDisposable
     string WorktreeHome => Path.Combine(Store.Home, "worktrees");
     bool IsOurs(string path) => path.StartsWith(WorktreeHome + Path.DirectorySeparatorChar, StringComparison.Ordinal);
 
-    /// <summary>Worktrees left behind by deleted threads.</summary>
-    public IReadOnlyList<(Project Project, string Path)> GetUnusedWorktrees()
+    /// <summary>Worktrees left behind by deleted threads and removed projects.</summary>
+    public IReadOnlyList<UnusedWorktree> GetUnusedWorktrees()
     {
         if (!Directory.Exists(WorktreeHome)) return [];
         var used = Threads.Select(t => t.Record.WorktreePath).ToHashSet();
-        // Goes by our own folder names, because git may spell the same path differently.
-        return [.. from project in _projects.ToList()
-                   from home in Directory.GetDirectories(WorktreeHome, $"*-{project.Id[..6]}")
-                   from path in Directory.GetDirectories(home)
-                   where !used.Contains(path) && File.Exists(Path.Combine(path, ".git"))
-                   select (project, path)];
+        var found = new List<UnusedWorktree>();
+        foreach (var home in Directory.GetDirectories(WorktreeHome))
+        {
+            // Goes by our own folder names, because git may spell the same path differently.
+            var project = _projects.ToList().Find(p => home.EndsWith($"-{p.Id[..6]}", StringComparison.Ordinal));
+            // When a file could not be read, its project or threads may only seem to be gone.
+            if (project is null && Store.Unreadable.Count > 0) continue;
+            foreach (var path in Directory.GetDirectories(home).Where(p => !used.Contains(p) && File.Exists(Path.Combine(p, ".git"))))
+                if ((project?.Path ?? GitService.FindRepository(path)) is { } repository)
+                    found.Add(new UnusedWorktree(project?.Name ?? Path.GetFileName(repository), repository, path));
+        }
+        return found;
     }
+
+    /// <summary>How many worktrees stay behind when a project is removed.</summary>
+    public int CountWorktrees(Project project) => !Directory.Exists(WorktreeHome) ? 0
+        : Directory.GetDirectories(WorktreeHome, $"*-{project.Id[..6]}").Sum(home => Directory.GetDirectories(home).Count(path => File.Exists(Path.Combine(path, ".git"))));
 
     /// <summary>Checks a pull request out into its own worktree, leaving the open folder alone.</summary>
     public async Task<string> CheckoutPullRequestAsync(Project project, PullRequest pr)

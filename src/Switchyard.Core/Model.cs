@@ -95,6 +95,15 @@ public sealed class ThreadRecord
     public bool Archived { get; set; }
     public bool Pinned { get; set; }
 
+    /// <summary>When the user, or a merged pull request, marked it as done. Null while it is open.</summary>
+    public DateTimeOffset? SettledAt { get; set; }
+
+    /// <summary>When the user last took that back. Pull requests merged before then do not settle it again.</summary>
+    public DateTimeOffset? ReopenedAt { get; set; }
+
+    /// <summary>The last branch it worked on, other than the default one. Its pull request is this thread's.</summary>
+    public string? Branch { get; set; }
+
     /// <summary>Shared by the threads that were given the same task to compare.</summary>
     public string? GroupId { get; set; }
     public TokenUsage? Usage { get; set; }
@@ -149,6 +158,10 @@ public sealed class ScheduledTask
     public required string ProjectId { get; set; }
     public required string Text { get; set; }
     public required string ProviderId { get; set; }
+
+    /// <summary>Null is the agent's own default. Never what the user happened to pick last in some thread.</summary>
+    public string? Model { get; set; }
+    public string? Effort { get; set; }
     public PermissionMode Mode { get; set; }
     public bool UseWorktree { get; set; }
     public ScheduleDays Days { get; set; }
@@ -212,6 +225,9 @@ public sealed class AppSettings
     public bool KeepRunning { get; set; }
 
     public AppTheme Theme { get; set; }
+
+    /// <summary>The sidebar groups threads by what they wait for instead of by project.</summary>
+    public bool InboxSidebar { get; set; }
     public double Zoom { get; set; } = 1;
 
     /// <summary>Enter adds a line, and Ctrl or Command with Enter sends.</summary>

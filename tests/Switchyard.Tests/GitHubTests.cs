@@ -44,6 +44,16 @@ public class GitHubTests
     }
 
     [Fact]
+    public async Task Merged_ones_from_the_forks_of_others_are_left_out()
+    {
+        static string One(int number, string author, bool fork) => $$"""{"number":{{number}},"author":{"login":"{{author}}"},"isCrossRepository":{{(fork ? "true" : "false")}},"mergedAt":"2026-01-02T03:04:05Z"}""";
+        var service = new GitHubService((_, args, _) => Task.FromResult(new ProcessResult(0, args[0] == "api" ? "me\n" : $"[{One(1, "sam", false)},{One(2, "sam", true)},{One(3, "me", true)}]", "")));
+        var merged = await service.ListMergedAsync("");
+        Assert.Equal([1, 3], merged.Select(p => p.Number));
+        Assert.Equal(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero), merged[0].MergedAt);
+    }
+
+    [Fact]
     public async Task Issues_are_read()
     {
         var issues = await Service("""[{"number":3,"title":"Broken","author":{"login":"sam"},"updatedAt":"2026-01-02T03:04:05Z"}]""").ListIssuesAsync("");

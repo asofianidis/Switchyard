@@ -79,6 +79,22 @@ public sealed class GitService
 
     public async Task<string> GetRootAsync(string path) => (await RunAsync(path, ["rev-parse", "--show-toplevel"])).TrimEnd('\n', '\r');
 
+    /// <summary>The branch and the commit that are checked out; null for what there is none of.</summary>
+    public async Task<(string? Branch, string? Commit)> GetHeadAsync(string path)
+    {
+        var branch = await TryAsync(path, ["symbolic-ref", "--short", "--quiet", "HEAD"]);
+        var commit = await TryAsync(path, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+        return (branch.Ok ? branch.Output.Trim() : null, commit.Ok ? commit.Output.Trim() : null);
+    }
+
+    /// <summary>The default branch, and whether that is certain. It is a guess when git was never told which one the remote uses.</summary>
+    public async Task<(string? Name, bool Certain)> GetDefaultBranchAsync(string path, string branch)
+    {
+        var remote = await RemoteAsync(path, branch);
+        var recorded = await RecordedDefaultAsync(path, remote);
+        return (recorded ?? await DefaultBranchAsync(path, null), recorded is not null || remote is null);
+    }
+
     public Task InitializeAsync(string path) => RunAsync(path, ["init"]);
 
     public async Task<RepoStatus> GetStatusAsync(string path)
@@ -165,9 +181,12 @@ public sealed class GitService
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return 0; }
     }
 
+    static async Task<string?> RecordedDefaultAsync(string path, string? remote) =>
+        remote is not null && await TryAsync(path, ["symbolic-ref", $"refs/remotes/{remote}/HEAD"]) is { Ok: true } head ? head.Output.Trim()[$"refs/remotes/{remote}/".Length..] : null;
+
     static async Task<string?> DefaultBranchAsync(string path, string? remote)
     {
-        if (remote is not null && await TryAsync(path, ["symbolic-ref", $"refs/remotes/{remote}/HEAD"]) is { Ok: true } head) return head.Output.Trim()[$"refs/remotes/{remote}/".Length..];
+        if (await RecordedDefaultAsync(path, remote) is { } recorded) return recorded;
         foreach (var candidate in (string[])["main", "master"])
             if ((await TryAsync(path, ["rev-parse", "--verify", "--quiet", $"refs/heads/{candidate}"])).Ok) return candidate;
         return null;
@@ -526,6 +545,26 @@ public sealed class GitService
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new GitException($"Could not copy {file} into the worktree: {e.Message}"); }
         }
+    }
+
+    /// <summary>Connects worktrees with a repository that was moved.</summary>
+    public Task RepairWorktreesAsync(string repository, IReadOnlyList<string> worktrees) => LockedAsync(repository, () => RunAsync(repository, ["worktree", "repair", .. worktrees]));
+
+    /// <summary>
+    /// The folder of the repository that a worktree belongs to, as the worktree's own files say. Null when it is gone.
+    /// </summary>
+    public static string? FindRepository(string worktree)
+    {
+        try
+        {
+            // ".git" is a file that names <repository>/.git/worktrees/<name>, which in turn names the shared folder.
+            if (File.ReadAllText(Path.Combine(worktree, ".git")).Trim() is not ['g', 'i', 't', 'd', 'i', 'r', ':', .. var named]) return null;
+            var own = Path.GetFullPath(named.Trim(), worktree);
+            var shared = Path.GetFullPath(File.ReadAllText(Path.Combine(own, "commondir")).Trim(), own).TrimEnd(Path.DirectorySeparatorChar);
+            if (!Directory.Exists(shared)) return null;
+            return Path.GetFileName(shared) == ".git" ? Path.GetDirectoryName(shared) : shared;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
     }
 
     /// <summary>

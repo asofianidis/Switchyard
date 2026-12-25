@@ -137,4 +137,56 @@ public class WorktreeTests
         var outside = host.Workspace.CreateThread(host.Project.Id, "codex", null, null, PermissionMode.Ask, true, Path.Combine(host.Root, "mine"));
         Assert.False(host.Workspace.CanRemoveWorktree(outside.Record)); // Not made by Switchyard.
     }
+
+    [Fact]
+    public async Task A_project_that_was_moved_keeps_its_threads_and_worktrees()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var model = new MainViewModel(host.Workspace);
+        var project = Assert.Single(model.Projects);
+        project.Name = " Mine ";
+        project.Name = "";
+        Assert.Equal("Mine", project.Name);
+
+        var thread = await StartAsync(host);
+        await WaitAsync(() => !thread.IsBusy);
+        var moved = Path.Combine(host.Root, "moved");
+        await host.Workspace.DisposeAsync(); // Windows does not move a folder that something still works in.
+        Directory.Move(host.Project.Path, moved);
+        await host.ReopenAsync();
+        model = new MainViewModel(host.Workspace);
+        project = Assert.Single(model.Projects);
+        Assert.True(project.IsLost);
+        thread = Assert.Single(host.Workspace.Threads, t => t.Record.WorktreePath is not null);
+        await Assert.ThrowsAsync<GitException>(() => host.Workspace.Git.GetStatusAsync(thread.WorkingDirectory));
+
+        await model.MoveProjectToAsync(project, Path.Combine(host.Root, "nowhere"));
+        Assert.Contains("does not exist", model.Message);
+        await model.MoveProjectToAsync(project, moved);
+        Assert.False(project.IsLost);
+        Assert.Equal((moved, "Mine"), (host.Workspace.Store.LoadProjects()[0].Path, host.Workspace.Store.LoadProjects()[0].Name));
+        Assert.StartsWith("switchyard/", (await host.Workspace.Git.GetStatusAsync(thread.WorkingDirectory)).Branch);
+    }
+
+    [Fact]
+    public async Task Worktrees_of_removed_projects_can_still_be_removed()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var folder = (await StartAsync(host)).WorkingDirectory;
+        Assert.Equal(1, host.Workspace.CountWorktrees(host.Project));
+        await host.Workspace.RemoveProjectAsync(host.Project.Id);
+
+        var left = Assert.Single(host.Workspace.GetUnusedWorktrees());
+        Assert.Equal("repo", left.ProjectName);
+        host.Workspace.Store.Unreadable.Add("projects.json"); // Then nobody knows whether it is really unused.
+        Assert.Empty(host.Workspace.GetUnusedWorktrees());
+        host.Workspace.Store.Unreadable.Clear();
+
+        await host.Workspace.Git.RemoveWorktreeAsync(left.Repository, left.Path);
+        Assert.False(Directory.Exists(folder));
+        Assert.Empty(host.Workspace.GetUnusedWorktrees());
+        Assert.Single((await GitAsync(host.Project.Path, "worktree", "list")).Trim().Split('\n')); // Only the repository itself.
+    }
 }
