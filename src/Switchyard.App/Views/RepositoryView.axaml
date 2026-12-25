@@ -81,7 +81,7 @@
             </Border>
             <StackPanel Grid.Row="3" Margin="12" Spacing="10" IsVisible="{Binding ShowsUncommitted}">
               <TextBox Text="{Binding CommitMessage}" PlaceholderText="Commit message" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="120" IsVisible="{Binding HasChanges}" />
-              <Button Classes="small" HorizontalAlignment="Left" Command="{Binding GenerateMessageCommand}" IsVisible="{Binding HasChanges}" IsEnabled="{Binding !Working}" AutomationProperties.Name="Generate message" ToolTip.Tip="The thread's agent writes a message for the selected files. Nothing is committed yet">
+              <Button Classes="small" HorizontalAlignment="Left" Command="{Binding GenerateMessageCommand}" IsVisible="{Binding HasChanges}" IsEnabled="{Binding !Working}" AutomationProperties.Name="Generate message" ToolTip.Tip="Writes a message for the selected files. Nothing is committed yet. The settings, under General, say which model does it">
                 <StackPanel Orientation="Horizontal" Spacing="6"><c:Icon Kind="Agent" Size="13" /><TextBlock Text="{Binding GenerateLabel}" /></StackPanel>
               </Button>
               <CheckBox Content="Add to the last commit (amend)" FontSize="12" IsChecked="{Binding Amend}" IsVisible="{Binding HasChanges}" ToolTip.Tip="Only while that commit is on this branch alone. An empty message keeps the old one." />
@@ -265,6 +265,9 @@
               <TextBlock Text="Open a pull request" Classes="title" />
               <TextBox Text="{Binding NewTitle}" PlaceholderText="Title" />
               <TextBox Text="{Binding NewBody}" PlaceholderText="Description" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="90" MaxHeight="240" />
+              <Button Classes="small" HorizontalAlignment="Left" Command="{Binding DescribePullRequestCommand}" AutomationProperties.Name="Generate title and description" ToolTip.Tip="Writes both from the commits on this branch. Nothing is created yet. The settings, under General, say which model does it">
+                <StackPanel Orientation="Horizontal" Spacing="6"><c:Icon Kind="Agent" Size="13" /><TextBlock Text="{Binding DescribeLabel}" /></StackPanel>
+              </Button>
               <StackPanel Orientation="Horizontal" Spacing="8">
                 <TextBlock Text="Merge into" Classes="soft" VerticalAlignment="Center" />
                 <ComboBox ItemsSource="{Binding Bases}" SelectedItem="{Binding NewBase}" MaxWidth="240" AutomationProperties.Name="Base branch" />

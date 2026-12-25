@@ -184,6 +184,7 @@ public sealed partial class MainViewModel : ObservableObject
         Schedule = new ScheduleViewModel(workspace, Projects, Report, ShowStarted);
         Usage = new UsageViewModel(workspace);
         Prompts = new PromptsViewModel(workspace, Report);
+        TextModel = new TextModelViewModel(workspace);
         Repository.StartOnPullRequest += StartOnPullRequestAsync;
         workspace.SavingChanged += problem => Dispatcher.UIThread.Post(() => Report(problem is null ? "Everything is saved again." : $"Your threads and settings cannot be saved right now. {problem}\nSwitchyard keeps trying. Quitting before it works loses the latest messages."));
         if (workspace.Store.Unreadable is { Count: > 0 } left) Report($"{(left.Count == 1 ? "A file" : $"{left.Count} files")} could not be read and {(left.Count == 1 ? "was" : "were")} left out. Nothing was deleted:\n{string.Join('\n', left.Take(5))}");
@@ -286,7 +287,7 @@ public sealed partial class MainViewModel : ObservableObject
         Providers.Clear();
         foreach (var driver in Workspace.Catalog.Drivers)
         {
-            var view = new ProviderViewModel(Workspace, driver, () => { foreach (var t in AllThreads) t.LoadChoices(); });
+            var view = new ProviderViewModel(Workspace, driver, () => { TextModel.Sync(); foreach (var t in AllThreads) t.LoadChoices(); });
             view.Sync();
             Providers.Add(view);
         }
@@ -412,6 +413,7 @@ public sealed partial class MainViewModel : ObservableObject
             Providers.FirstOrDefault(p => p.Info.Id == id)?.Sync();
         }
         SortProviders();
+        if (ShowSettings) TextModel.Sync();
         foreach (var thread in AllThreads) thread.LoadChoices();
     }
 
@@ -802,7 +804,7 @@ public sealed partial class MainViewModel : ObservableObject
     void ToggleSettings()
     {
         ShowSettings = !ShowSettings;
-        if (ShowSettings) { LoadWorktrees(); Usage.Sync(); Prompts.Sync(); foreach (var project in Projects) project.Moved(); _ = LoadEditorsAsync(); }
+        if (ShowSettings) { LoadWorktrees(); Usage.Sync(); Prompts.Sync(); TextModel.Sync(); foreach (var project in Projects) project.Moved(); _ = LoadEditorsAsync(); }
         Archived.Clear();
         foreach (var thread in Workspace.Threads.Where(t => t.Record.Archived).OrderByDescending(t => t.Record.UpdatedAt)) Archived.Add(new ThreadViewModel(Workspace, thread));
     }
@@ -972,6 +974,7 @@ public sealed partial class MainViewModel : ObservableObject
     public ScheduleViewModel Schedule { get; }
     public UsageViewModel Usage { get; }
     public PromptsViewModel Prompts { get; }
+    public TextModelViewModel TextModel { get; }
 
     public void WatchSchedule()
     {
@@ -1317,6 +1320,7 @@ public sealed partial class MainViewModel : ObservableObject
     void ReloadProviders()
     {
         LoadProviders();
+        TextModel.Sync();
         foreach (var thread in AllThreads) thread.LoadChoices();
         _ = Workspace.ProbeAllAsync();
     }

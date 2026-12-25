@@ -133,6 +133,17 @@
             </Grid>
             <TextBox Classes="mono" Margin="16,0,16,14" Text="{Binding EditorCommand}" PlaceholderText="Such as: emacsclient -n, or: vim +{line} {file}" IsVisible="{Binding IsCustomEditor}" />
           </StackPanel></Border>
+          <TextBlock Text="Text generation" Classes="section" Margin="0,14,0,0" />
+          <Border Classes="card">
+            <Grid ColumnDefinitions="*,Auto" Classes="setting" DataContext="{Binding TextModel}" x:DataType="vm:TextModelViewModel">
+              <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock Text="Text generation model" TextWrapping="Wrap" /><TextBlock Text="Writes thread titles, commit messages, and the titles and descriptions of pull requests. It gets the messages and changes they are about" Classes="faint" TextWrapping="Wrap" /></StackPanel>
+              <StackPanel Grid.Column="1" Spacing="6">
+                <ComboBox Width="200" ItemsSource="{Binding Agents}" SelectedItem="{Binding Agent}" AutomationProperties.Name="Text generation agent"><ComboBox.ItemTemplate><DataTemplate x:DataType="vm:WriterChoice"><TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
+                <ComboBox Width="200" ItemsSource="{Binding Models}" SelectedItem="{Binding Model}" IsVisible="{Binding HasModels}" AutomationProperties.Name="Text generation model"><ComboBox.ItemTemplate><DataTemplate x:DataType="core:ModelOption"><TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
+                <ComboBox Width="200" ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}" IsVisible="{Binding Efforts.Count}" AutomationProperties.Name="Text generation effort"><ComboBox.ItemTemplate><DataTemplate x:DataType="vm:EffortChoice"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
+              </StackPanel>
+            </Grid>
+          </Border>
           <TextBlock Text="Window and notifications" Classes="section" Margin="0,14,0,0" />
           <Border Classes="card"><StackPanel>
             <Grid ColumnDefinitions="*,Auto" Classes="setting">

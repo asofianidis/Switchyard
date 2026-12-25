@@ -114,6 +114,7 @@ async Task<string> Turn(string text)
         Say(FakeClaude.CommitMessage(text));
         return "end_turn";
     }
+    if (FakeClaude.Written(text) is { } written) { Say(written); return "end_turn"; }
     if (text.StartsWith("$tidy")) { Say(string.Join(" ", skills)); return "end_turn"; }
     if (text.EndsWith("which model")) { Say(string.Join(",", chosen)); return "end_turn"; }
     if (text.EndsWith("which mode")) { Say(Mode()); return "end_turn"; }

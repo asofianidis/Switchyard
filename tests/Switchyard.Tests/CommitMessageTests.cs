@@ -176,7 +176,7 @@ public class CommitMessageTests
         var files = (await git.GetStatusAsync(path)).Files;
         var diff = await git.GetDiffAsync(path, files[0]);
         var added = Array.IndexOf(DiffPart.Split(diff), "+three");
-        var question = await CommitWriter.DescribeAsync(git, path, [(files[0], new DiffPart(diff, new HashSet<int> { added })), (files[1], null)], amend: true);
+        var question = await AgentWriter.DescribeCommitAsync(git, path, [(files[0], new DiffPart(diff, new HashSet<int> { added })), (files[1], null)], amend: true);
         Assert.Contains("+three", question);
         Assert.DoesNotContain("ONE", question);
         Assert.Contains("- first", question);
@@ -185,5 +185,5 @@ public class CommitMessageTests
     }
 
     [Theory, InlineData("Add x", "Add x"), InlineData("```text\r\nAdd x\r\n\r\nBody\r\n```\r\n", "Add x\n\nBody"), InlineData("```", "```"), InlineData("```\n```", "```\n```")]
-    public void Code_blocks_are_taken_off(string text, string expected) => Assert.Equal(expected, CommitWriter.Clean(text));
+    public void Code_blocks_are_taken_off(string text, string expected) => Assert.Equal(expected, AgentWriter.Clean(text));
 }
