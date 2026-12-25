@@ -89,6 +89,19 @@ public class WorktreeTests
     }
 
     [Fact]
+    public async Task A_folder_that_Windows_still_holds_does_not_stop_the_removal()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Other systems remove folders that are in use.");
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var folder = (await StartAsync(host)).WorkingDirectory;
+        using var holder = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ping", ["-n", "2", "127.0.0.1"]) { WorkingDirectory = folder, RedirectStandardOutput = true })!;
+        await host.Workspace.Git.RemoveWorktreeAsync(host.Project.Path, folder);
+        Assert.False(Directory.Exists(folder));
+        Assert.Empty(await GitAsync(host.Project.Path, "branch", "--list", "switchyard/*"));
+    }
+
+    [Fact]
     public async Task Removing_a_worktree_never_loses_work()
     {
         await using var host = new TestHost();

@@ -53,7 +53,7 @@ public sealed partial class ComparisonViewModel(Workspace workspace, IReadOnlyLi
             var folders = Agents.Select(a => a.Thread.Controller.Record.WorktreePath).ToList();
             foreach (var agent in Agents)
             {
-                agent.Status = agent.Thread.Status switch { ThreadStatus.NeedsInput => "Needs you", ThreadStatus.Failed => "Failed", _ => agent.Thread.IsBusy ? "Still working" : "Finished" };
+                agent.Status = agent.Thread.Controller.Status switch { ThreadStatus.NeedsInput => "Needs you", ThreadStatus.Failed => "Failed", _ => agent.Thread.Controller.IsBusy ? "Still working" : "Finished" };
                 agent.Usage = string.Join("  ", new[] { agent.Thread.UsageLabel, agent.Thread.CostLabel }.OfType<string>()) is { Length: > 0 } usage ? usage : null;
             }
             var made = folders.OfType<string>().Where(Directory.Exists).ToList();
