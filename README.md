@@ -19,7 +19,7 @@ It needs `git`, [`gh`](https://cli.github.com) for pull requests, and at least o
 - **Threads side by side.** Up to four conversations next to each other, each with its own agent, model and permission mode. Pin, filter and search them in the sidebar, or turn it into an inbox (Settings, General) that groups them into waiting for you, working and settled.
 - **One task, several agents.** Send the same message to several, each in its own worktree, then keep the one you like.
 - **Pick up where you left off.** Continue a conversation that began in the agent's own command line, and send a message to an agent while it works.
-- **Review.** See uncommitted work, any commit, or what one turn changed, and take a turn back. Select lines to comment on them for the agent, or to commit only those.
+- **Review.** See uncommitted work, any commit, or what one turn changed, and take a turn back. Select lines to comment on them for the agent, or to commit only those. The agent can write the commit message, and commit and push in one step.
 - **Pull requests.** Open, check, review and merge them, comment on single lines, run failed checks again, or start a thread on a pull request or an issue.
 - **Terminal.** Your own shells in the thread's folder, with Ctrl+`. Programs in them can use the mouse, and input methods work.
 - **Preview.** Your web app next to the conversation. Uses the system's web view: WebView2 on Windows, and WebKitGTK on Linux.

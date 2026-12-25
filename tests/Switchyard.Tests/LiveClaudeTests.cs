@@ -57,6 +57,25 @@ public class LiveClaudeTests
     }
 
     [Fact]
+    public async Task A_commit_message_is_written()
+    {
+        var executable = Environment.GetEnvironmentVariable("SWITCHYARD_LIVE_CLAUDE");
+        Assert.SkipWhen(string.IsNullOrEmpty(executable), "SWITCHYARD_LIVE_CLAUDE is not set.");
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        await File.WriteAllTextAsync(Path.Combine(host.Project.Path, "a.txt"), "one\ntwo\nthree\n");
+        var settings = new AppSettings();
+        settings.For("claude").ExecutablePath = executable;
+        await using var workspace = new Workspace(new AppStore(Path.Combine(host.Root, "live")), new ProviderCatalog([new ClaudeDriver(settings)]));
+        var thread = workspace.CreateThread(workspace.AddProject(host.Project.Path).Id, "claude", "haiku", null, PermissionMode.Ask, false);
+        var files = (await workspace.Git.GetStatusAsync(host.Project.Path)).Files;
+        var message = await workspace.WriteCommitMessageAsync(thread.Record, host.Project.Path, [.. files.Select(f => (f, (Switchyard.Core.Git.DiffPart?)null))]);
+        TestContext.Current.TestOutputHelper?.WriteLine(message);
+        Assert.InRange(message.Split('\n')[0].Length, 5, 100);
+        Assert.DoesNotContain("```", message);
+    }
+
+    [Fact]
     public async Task Commands_are_listed_without_a_message()
     {
         var executable = Environment.GetEnvironmentVariable("SWITCHYARD_LIVE_CLAUDE");
