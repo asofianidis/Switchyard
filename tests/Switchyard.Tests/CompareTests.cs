@@ -50,6 +50,34 @@ public class CompareTests
     }
 
     [Fact]
+    public async Task Results_are_shown_side_by_side()
+    {
+        await using var host = new TestHost();
+        var (model, threads) = await SeveralAsync(host, "edit files");
+        var quiet = threads.Single(t => t.Controller.Record.ProviderId == "codex");
+        var folder = quiet.Controller.WorkingDirectory;
+        File.WriteAllText(Path.Combine(folder, "a.txt"), "one\nthree\n"); // One agent committed its work, and the project moved on.
+        await host.Workspace.Git.CommitAsync(folder, (await host.Workspace.Git.GetStatusAsync(folder)).Files, "work");
+        File.WriteAllText(Path.Combine(host.Project.Path, "later.txt"), "x");
+        await host.CommitAllAsync("later");
+
+        await model.CompareThreadsCommand.ExecuteAsync(threads[0]);
+        var comparison = model.Comparison!;
+        Assert.Null(comparison.Problem);
+        Assert.Equal(3, comparison.Agents.Count);
+        Assert.DoesNotContain(comparison.Files, f => f.Path == "later.txt");
+        comparison.SelectedFile = comparison.Files.Single(f => f.Path == "a.txt");
+        var agent = comparison.Agents.Single(a => a.Thread == quiet);
+        await WaitAsync(() => agent.Diff?.Contains("+three") == true);
+        Assert.All(comparison.Agents, a => Assert.True(a.Diff is null != a.DiffNote is null));
+        Assert.Equal("Finished", agent.Status);
+
+        comparison.KeepCommand.Execute(agent);
+        Assert.Null(model.Comparison);
+        Assert.StartsWith($"Keep “{quiet.Title}”", model.ConfirmText);
+    }
+
+    [Fact]
     public async Task A_worktree_is_copied_to_the_project_completely_or_not_at_all()
     {
         await using var host = new TestHost();

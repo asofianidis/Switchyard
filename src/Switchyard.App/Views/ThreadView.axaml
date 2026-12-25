@@ -348,6 +348,7 @@
 
           <DockPanel IsVisible="{Binding Selected.GroupLabel, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" Margin="4,0">
             <Button DockPanel.Dock="Right" Classes="small" Content="Keep this one…" Command="{Binding Main.KeepThreadCommand}" CommandParameter="{Binding Selected}" ToolTip.Tip="Go on with this thread and put the others away" />
+            <Button DockPanel.Dock="Right" Classes="small" Margin="0,0,6,0" Content="Compare…" Command="{Binding Main.CompareThreadsCommand}" CommandParameter="{Binding Selected}" ToolTip.Tip="See what each agent changed, side by side" />
             <TextBlock Text="{Binding Selected.GroupLabel, FallbackValue=''}" Classes="faint" VerticalAlignment="Center" />
           </DockPanel>
 

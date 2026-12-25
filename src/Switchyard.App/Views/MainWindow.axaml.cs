@@ -56,7 +56,7 @@ public sealed partial class MainWindow : Window
         ShowTerminal(model);
         model.PropertyChanged += (_, change) => { if (change.PropertyName == nameof(MainViewModel.Terminal)) ShowTerminal(model); };
         model.PropertyChanged += (_, change) => { if (change.PropertyName == nameof(MainViewModel.Picker)) Dispatcher.UIThread.Post(() => { if (model.Picker is null) model.ActivePane.Focus(); else PickerFilter.Focus(); }, DispatcherPriority.Background); };
-        model.PropertyChanged += (_, change) => { if (change.PropertyName is nameof(MainViewModel.Picker) or nameof(MainViewModel.ConfirmText)) Panel.Web.IsVisible = model is { Picker: null, ConfirmText: null }; };
+        model.PropertyChanged += (_, change) => { if (change.PropertyName is nameof(MainViewModel.Picker) or nameof(MainViewModel.ConfirmText) or nameof(MainViewModel.Comparison)) Panel.Web.IsVisible = model is { Picker: null, ConfirmText: null, Comparison: null }; };
         model.ShowWindowRequested += () => { Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); };
         model.Panes.CollectionChanged += (_, _) => FitPanel();
     }
@@ -103,7 +103,8 @@ public sealed partial class MainWindow : Window
     void OnKey(object? sender, KeyEventArgs e)
     {
         var command = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
-        if (Model is not { Picker: null } model) return;
+        if (Model is { Comparison: not null, ConfirmText: null } comparing && e.Key == Key.Escape) { comparing.Comparison = null; e.Handled = true; }
+        if (Model is not { Picker: null, Comparison: null } model) return;
         if (e is { KeyModifiers: KeyModifiers.Control, Key: Key.OemTilde } && !model.ShowSettings)
         {
             model.ToggleTerminalCommand.Execute(null);

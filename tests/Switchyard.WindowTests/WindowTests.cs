@@ -210,6 +210,12 @@ public class WindowTests
         await w.UntilAsync(() => w.Model.Panes.Count == 2 && w.Model.Panes.All(p => p.Selected is { IsBusy: false, Entries.Count: >= 2 }), "two answers");
         w.Shot("several");
         var kept = w.Thread;
+        foreach (var (pane, text) in w.Model.Panes.Zip((string[])["one\nthree\n", "one\ntwo\nmore\n"])) File.WriteAllText(Path.Combine(pane.Selected!.Controller.WorkingDirectory, "a.txt"), text);
+        await w.ClickAsync(w.All<Button>().First(b => b.Content as string == "Compare…"));
+        await w.UntilAsync(() => w.Model.Comparison is { Busy: false } c && c.Agents.All(a => a.Diff is not null), "both diffs");
+        w.Shot("comparison");
+        await w.PressAsync(PhysicalKey.Escape);
+        Assert.Null(w.Model.Comparison);
         await w.ClickAsync(w.All<Button>().First(b => b.Content as string == "Keep this one…"));
         await w.ClickAsync(w.Button("Keep this one"));
         await w.UntilAsync(() => w.Model.Panes.Count == 1 && w.Model.Projects[0].Threads.Count == 1, "one thread");
