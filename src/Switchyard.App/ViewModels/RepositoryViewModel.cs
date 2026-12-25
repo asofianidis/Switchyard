@@ -231,6 +231,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
             previous.CommitDraft = CommitMessage;
             previous.CommentDraft = NewComment;
             // A suggestion the user did not touch is made again from the latest commits.
+            previous.PullRequestExtras = Extras;
             previous.PullRequestDraft = (NewTitle, NewBody) == _suggested ? null : (NewTitle, NewBody, NewDraft);
         }
         _thread = thread;
@@ -253,6 +254,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         CommitMessage = thread?.CommitDraft ?? "";
         _suggested = ("", "");
         (NewTitle, NewBody, NewDraft) = thread?.PullRequestDraft ?? ("", "", false);
+        Extras = thread?.PullRequestExtras ?? PullRequestExtras.None;
         Files.Clear();
         await RefreshAsync();
     }
@@ -653,17 +655,55 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         else thread.PullRequestDraft = (written.Title, written.Body, draft?.Draft ?? false);
     });
 
+    public PickListViewModel Reviewers { get; } = new("Reviewers", "Name, or org/team");
+    public PickListViewModel Assignees { get; } = new("Assignees", "Name");
+    public PickListViewModel Labels { get; } = new("Labels", "Label");
+    public IReadOnlyList<PickListViewModel> PickLists => [Reviewers, Assignees, Labels];
+    (string? Path, DateTimeOffset At) _choicesFor;
+
+    PullRequestExtras Extras
+    {
+        get => new(Reviewers.Chosen, Assignees.Chosen, Labels.Chosen);
+        set { Reviewers.Choose(value.Reviewers); Assignees.Choose(value.Assignees); Labels.Choose(value.Labels); }
+    }
+
+    /// <summary>Asks GitHub who and what there is to choose from, once one of the lists opens.</summary>
+    [RelayCommand]
+    async Task LoadChoices()
+    {
+        if (_path is not { } path || _choicesFor.Path == path && DateTimeOffset.Now - _choicesFor.At < TimeSpan.FromMinutes(5)) return;
+        if (_choicesFor.Path != path) foreach (var list in PickLists) list.Offer([]); // Those of another repository.
+        _choicesFor = (path, DateTimeOffset.Now);
+        foreach (var list in PickLists) list.Problem = "Asking GitHub…";
+        string? problem = null;
+        try
+        {
+            var choices = await workspace.GitHub.GetChoicesAsync(path);
+            if (path != _choicesFor.Path) return;
+            Reviewers.Offer(choices.People.Where(p => p.Name != choices.Me));
+            Assignees.Offer(choices.People.OrderByDescending(p => p.Name == choices.Me));
+            Labels.Offer(choices.Labels);
+        }
+        catch (GitHubException e)
+        {
+            if (path != _choicesFor.Path) return;
+            _choicesFor = default;
+            problem = e.Message;
+        }
+        foreach (var list in PickLists) list.Problem = problem;
+    }
+
     [RelayCommand]
     Task CreatePullRequest() => RunAsync(async path =>
     {
         if (string.IsNullOrWhiteSpace(NewTitle)) throw new GitHubException("Give the pull request a title.");
-        var (thread, title, body, target, draft) = (_thread, NewTitle.Trim(), NewBody, NewBase ?? Status?.DefaultBranch, NewDraft);
+        var (thread, title, body, target, draft, extras) = (_thread, NewTitle.Trim(), NewBody, NewBase ?? Status?.DefaultBranch, NewDraft, Extras);
         if (CanPush) await workspace.Git.PushAsync(path);
         var branch = Status?.Branch;
-        await workspace.GitHub.CreateAsync(path, title, body, target, draft);
+        await workspace.GitHub.CreateAsync(path, title, body, target, draft, extras);
         await ClaimBranchAsync(thread, path, branch);
-        if (thread == _thread) NewTitle = NewBody = "";
-        else if (thread is not null) thread.PullRequestDraft = null;
+        if (thread == _thread) (NewTitle, NewBody, Extras) = ("", "", PullRequestExtras.None);
+        else if (thread is not null) (thread.PullRequestDraft, thread.PullRequestExtras) = (null, PullRequestExtras.None);
     }, true);
 
     [RelayCommand] void OpenPullRequest(PullRequestViewModel? pr) => Platform.OpenLink((pr ?? PullRequest)?.Pr.Url);

@@ -272,6 +272,41 @@
                 <TextBlock Text="Merge into" Classes="soft" VerticalAlignment="Center" />
                 <ComboBox ItemsSource="{Binding Bases}" SelectedItem="{Binding NewBase}" MaxWidth="240" AutomationProperties.Name="Base branch" />
               </StackPanel>
+              <ItemsControl ItemsSource="{Binding PickLists}">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel ItemSpacing="8" LineSpacing="8" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:PickListViewModel">
+                    <Button Classes="small" AutomationProperties.Name="{Binding Name}" ToolTip.Tip="{Binding Label}">
+                      <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" MaxWidth="280" />
+                      <Button.Flyout>
+                        <Flyout Opened="PickList_Opened">
+                          <StackPanel Width="280" Spacing="6">
+                            <TextBox Text="{Binding Filter}" PlaceholderText="{Binding Hint}" AutomationProperties.Name="{Binding Hint}">
+                              <TextBox.KeyBindings><KeyBinding Gesture="Enter" Command="{Binding AcceptCommand}" /></TextBox.KeyBindings>
+                            </TextBox>
+                            <TextBlock Text="{Binding Problem}" Classes="faint" FontSize="12" TextWrapping="Wrap" IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                            <Button Classes="row" Command="{Binding AddCommand}" IsVisible="{Binding AddLabel, Converter={x:Static ObjectConverters.IsNotNull}}"><TextBlock Text="{Binding AddLabel}" TextTrimming="CharacterEllipsis" /></Button>
+                            <ScrollViewer MaxHeight="280">
+                              <ItemsControl ItemsSource="{Binding Shown}">
+                                <ItemsControl.ItemTemplate>
+                                  <DataTemplate x:DataType="vm:PickViewModel">
+                                    <CheckBox IsChecked="{Binding Chosen}" HorizontalAlignment="Stretch" AutomationProperties.Name="{Binding Name}">
+                                      <StackPanel>
+                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding Detail}" Classes="faint" FontSize="11" TextTrimming="CharacterEllipsis" IsVisible="{Binding Detail, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                      </StackPanel>
+                                    </CheckBox>
+                                  </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                              </ItemsControl>
+                            </ScrollViewer>
+                          </StackPanel>
+                        </Flyout>
+                      </Button.Flyout>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
               <CheckBox Content="Draft" IsChecked="{Binding NewDraft}" />
               <Button Classes="primary" Content="Push and create" Command="{Binding CreatePullRequestCommand}" />
             </StackPanel>
