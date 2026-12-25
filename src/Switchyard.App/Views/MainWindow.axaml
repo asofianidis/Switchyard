@@ -153,7 +153,7 @@
           <TextBlock Text="{Binding AwayText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
         </DockPanel>
       </Border>
-      <Border Classes="card" IsVisible="{Binding Message, Converter={x:Static ObjectConverters.IsNotNull}}" VerticalAlignment="Top" HorizontalAlignment="Center" MaxWidth="620" Margin="20,58" Padding="14,10"
+      <Border x:Name="Alert" Classes="card" IsVisible="{Binding Message, Converter={x:Static ObjectConverters.IsNotNull}}" VerticalAlignment="Top" HorizontalAlignment="Center" MaxWidth="620" Margin="20,58" Padding="14,10"
               BorderBrush="{DynamicResource Halt}" BoxShadow="0 6 24 0 #40000000">
         <DockPanel>
           <Button DockPanel.Dock="Right" Classes="quiet small" Content="Dismiss" Command="{Binding DismissMessageCommand}" VerticalAlignment="Top" Margin="12,0,0,0" />

@@ -295,6 +295,26 @@ public class WindowTests
     });
 
     [Fact]
+    public Task A_page_can_be_previewed() => WindowHost.RunAsync(async w =>
+    {
+        w.Model.OpenPreviewCommand.Execute(null);
+        await w.PumpAsync();
+        w.Named<TextBox>("PreviewAddress").Focus();
+        await w.TypeAsync("3999");
+        Assert.Null(w.Named<WebPreview>("Web").Child);
+        await w.PressAsync(PhysicalKey.Enter);
+        Assert.Equal("http://localhost:3999/", w.Model.Repository.Preview.Page?.ToString());
+        Assert.IsType<NativeWebView>(w.Named<WebPreview>("Web").Child);
+        w.Shot("preview");
+        w.Model.ShowInstructionsCommand.Execute(null);
+        await w.PumpAsync();
+        Assert.DoesNotContain(w.All<WebPreview>(), p => p.IsEffectivelyVisible); // It would cover the list.
+        w.Model.Picker!.CancelCommand.Execute(null);
+        await w.PumpAsync();
+        Assert.Single(w.All<WebPreview>());
+    });
+
+    [Fact]
     public Task Closing_can_leave_the_app_running() => WindowHost.RunAsync(async w =>
     {
         w.Model.ShowSettings = true;

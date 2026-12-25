@@ -48,7 +48,7 @@ Maintainer: Switchyard <https://github.com/asofianidis/Switchyard>
 Homepage: https://github.com/asofianidis/Switchyard
 Section: devel
 Depends: libc6, libgcc-s1, libstdc++6, libx11-6, libice6, libsm6, libfontconfig1, ca-certificates
-Recommends: git, gh, libnotify-bin
+Recommends: git, gh, libnotify-bin, libwebkit2gtk-4.1-0
 Description: Run coding agents side by side
 CONTROL
   dpkg-deb --root-owner-group --build "$root" "artifacts/$name.deb" > /dev/null
