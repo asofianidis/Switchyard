@@ -75,7 +75,9 @@ Set `SWITCHYARD_LIVE_CLAUDE` to a signed-in `claude` executable to include the l
 
 To sign for macOS, set `SIGN_IDENTITY` to a Developer ID certificate in your keychain. To notarise as well, set `NOTARY_PROFILE` to a profile saved with `xcrun notarytool store-credentials`.
 
-On GitHub, tags and manual runs do both, using these repository secrets:
+To sign for Windows, set `SIGN_COMMAND` to a program or `.cmd` file that signs the file it is given, for example with `signtool`. No release does this yet, because it needs a certificate from a paid service.
+
+On GitHub, tags and manual runs do both of the macOS steps, using these repository secrets:
 
 - `MACOS_CERTIFICATE`: the Developer ID Application certificate and its key, as a base64 `.p12`
 - `MACOS_CERTIFICATE_PASSWORD`: the password of that `.p12`
@@ -84,6 +86,6 @@ On GitHub, tags and manual runs do both, using these repository secrets:
 
 ## Data and network
 
-Switchyard itself only contacts GitHub: once a day, to ask for the latest version, which you can turn off in the settings, and through `gh` for pull requests. The agents talk to their own providers.
+Switchyard itself only contacts GitHub: once a day, to ask for the latest version, which you can turn off in the settings, to download that version when you ask for it, and through `gh` for pull requests. The agents talk to their own providers.
 
 Data is kept in the user's application data folder under `Switchyard`; set `SWITCHYARD_HOME` to move it.

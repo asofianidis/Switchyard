@@ -16,6 +16,10 @@ UninstallDisplayIcon={app}\Switchyard.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+#ifdef Signed
+SignTool=sign
+SignedUninstaller=yes
+#endif
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}"

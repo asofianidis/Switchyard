@@ -39,8 +39,14 @@ osx-*)
   fi
   ;;
 win-*)
+  # SIGN_COMMAND is a program that signs the file it is given. Inno Setup calls it again for the installer and the uninstaller.
+  signing=()
+  if [ -n "${SIGN_COMMAND:-}" ]; then
+    "$SIGN_COMMAND" "$(cygpath -w "$PWD/$work/app/Switchyard.exe")"
+    signing=("/Ssign=\$q$(cygpath -w "$SIGN_COMMAND")\$q \$f" /DSigned)
+  fi
   iscc=$(command -v iscc || echo "/c/Program Files (x86)/Inno Setup 6/ISCC.exe")
-  MSYS2_ARG_CONV_EXCL='*' "$iscc" /Q "/DVersion=$version" "/DName=$name-setup" "/DSource=$(cygpath -w "$PWD/$work/app")" "/DOutput=$(cygpath -w "$PWD/artifacts")" packaging/windows.iss
+  MSYS2_ARG_CONV_EXCL='*' "$iscc" /Q ${signing[@]+"${signing[@]}"} "/DVersion=$version" "/DName=$name-setup" "/DSource=$(cygpath -w "$PWD/$work/app")" "/DOutput=$(cygpath -w "$PWD/artifacts")" packaging/windows.iss
   rm -f "artifacts/$name.zip"
   (cd "$work" && mv app Switchyard && 7z a -bso0 "../../$name.zip" Switchyard)
   ;;
