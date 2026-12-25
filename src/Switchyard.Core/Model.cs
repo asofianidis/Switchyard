@@ -28,7 +28,20 @@ public sealed record PlanStep(string Text, StepStatus Status);
 
 /// <param name="Version">The exact model behind a name that moves with new releases, such as "Opus 5.6" for the default.</param>
 /// <param name="Older">Replaced by a newer model, but still offered.</param>
-public sealed record ModelOption(string Id, string Name, IReadOnlyList<string> Efforts, string? Description = null, string? Version = null, bool Older = false);
+public sealed record ModelOption(string Id, string Name, IReadOnlyList<string> Efforts, string? Description = null, string? Version = null, bool Older = false)
+{
+    /// <summary>The level that the model uses unless told otherwise. Null when the agent does not say.</summary>
+    public string? DefaultEffort { get; init; }
+
+    static readonly string[] Ranks = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+    /// <summary>From least to most, as agents list them either way. Levels with other names stay as they came.</summary>
+    public static List<string> InOrder(IEnumerable<string> efforts)
+    {
+        List<string> all = [.. efforts.Distinct()];
+        return all.All(e => Ranks.Contains(e)) ? [.. all.OrderBy(e => Array.IndexOf(Ranks, e))] : all;
+    }
+}
 
 public sealed record UsageWindow(string Name, double UsedFraction, DateTimeOffset? ResetsAt);
 

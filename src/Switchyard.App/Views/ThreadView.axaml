@@ -439,21 +439,18 @@
                           <StackPanel Grid.Row="4">
                             <Border Classes="divider" />
                             <StackPanel Margin="12,10,12,12" Spacing="7" IsVisible="{Binding !IsComparing}">
-                              <StackPanel Spacing="7" IsVisible="{Binding Pane.Selected.Efforts.Count, FallbackValue=False}">
-                                <TextBlock Text="{Binding Pane.Selected.ModelLabel, StringFormat='Effort for {0}', FallbackValue=Effort}" Classes="faint" TextTrimming="CharacterEllipsis" />
-                                <Border Background="{DynamicResource Sunken}" CornerRadius="8" Padding="2">
-                                  <ItemsControl ItemsSource="{Binding Pane.Selected.Efforts}">
-                                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                      <DataTemplate x:DataType="x:String">
-                                        <Button Classes="segment" Padding="2,3" Content="{Binding Converter={x:Static v:Labels.Effort}}" Command="{Binding #Root.((vm:PaneViewModel)DataContext).Selected.PickEffortCommand}" CommandParameter="{Binding}">
-                                          <Classes.on><MultiBinding Converter="{x:Static v:Is.Same}"><Binding /><Binding Path="#Root.((vm:PaneViewModel)DataContext).Selected.Effort" /></MultiBinding></Classes.on>
-                                        </Button>
-                                      </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                  </ItemsControl>
-                                </Border>
-                              </StackPanel>
+                              <TextBlock Text="{Binding EffortTitle}" Classes="faint" TextTrimming="CharacterEllipsis" />
+                              <!-- Keeps its place without levels too, so that nothing moves. -->
+                              <Border Background="{DynamicResource Sunken}" CornerRadius="8" Padding="2" Height="30" Opacity="{Binding Efforts.Count, Converter={x:Static v:Labels.Shown}}">
+                                <ItemsControl x:Name="EffortList" ItemsSource="{Binding Efforts}">
+                                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                  <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:EffortLevel">
+                                      <Button Classes="segment" Classes.on="{Binding IsOn}" Padding="2,3" Content="{Binding Name}" ToolTip.Tip="{Binding Tip}" Command="{Binding #Root.((vm:PaneViewModel)DataContext).ModelPicker.PickEffortCommand}" CommandParameter="{Binding}" />
+                                    </DataTemplate>
+                                  </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                              </Border>
                               <Button Classes="option" Margin="-6,0,-6,-6" IsVisible="{Binding Pane.Selected.IsEmpty, FallbackValue=False}" Command="{Binding ToggleComparingCommand}" AutomationProperties.Name="Compare several">
                                 <Grid ColumnDefinitions="26,*,Auto">
                                   <c:Icon Kind="Compare" Classes="faint" HorizontalAlignment="Left" />

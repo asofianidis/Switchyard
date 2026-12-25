@@ -51,7 +51,10 @@ public sealed partial class ScheduleViewModel(Workspace workspace, ObservableCol
 
     partial void OnModelChanged(ModelOption? value)
     {
-        Efforts = value is { Efforts.Count: > 0 } ? [new(null, "Default effort"), .. value.Efforts.Select(e => new EffortChoice(e, $"{ThreadViewModel.EffortName(e)} effort"))] : [];
+        // A task can run long after this, so "Default" stays a choice of its own.
+        var (levels, standard) = ThreadViewModel.EffortsOf(value);
+        Efforts = levels.Count == 0 ? [] : [new(null, standard is null or ThreadViewModel.AgentDecides ? "Default effort" : $"Default ({ThreadViewModel.EffortName(standard).ToLowerInvariant()})"),
+            .. value!.Efforts.Select(e => new EffortChoice(e, ThreadViewModel.EffortPhrase(e)))];
         Effort = Efforts.FirstOrDefault();
     }
 
@@ -77,7 +80,7 @@ public sealed partial class ScheduleViewModel(Workspace workspace, ObservableCol
             workspace.Projects.FirstOrDefault(p => p.Id == t.ProjectId)?.Name ?? "",
             workspace.Catalog.Drivers.FirstOrDefault(d => d.Info.Id == t.ProviderId)?.Info.Name ?? "The agent is gone",
             ModelName(t),
-            t.Effort is { } effort ? $"{ThreadViewModel.EffortName(effort)} effort" : null,
+            t.Effort is { } effort ? ThreadViewModel.EffortPhrase(effort) : null,
             $"{AllDays.First(d => d.Days == t.Days).Name} at {t.Time.ToString("t", CultureInfo.CurrentCulture)}",
             t.Paused ? "Paused" : t.IsDue(now) ? "Waits for its last thread" : $"Next on {t.Next(now):dddd}",
         }.OfType<string>()), t.Paused ? "Resume" : "Pause"))];

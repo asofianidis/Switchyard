@@ -15,10 +15,10 @@ public class ModelListTests
         return new Workspace(new AppStore(Path.Combine(host.Root, "vendors")), new ProviderCatalog(settings));
     }
 
-    static string[] Models(Workspace workspace, string agent) => [.. workspace.GetModels(agent).Select(m => $"{m.Id}|{m.Name}|{string.Join(",", m.Efforts)}")];
+    static string[] Models(Workspace workspace, string agent) => [.. workspace.GetModels(agent).Select(m => $"{m.Id}|{m.Name}|{string.Join(",", m.Efforts)}|{m.DefaultEffort}")];
 
-    static readonly string[] Cursor = ["default|Auto|", "haiku|Haiku|", "opus|Opus|low,high,max"];
-    static readonly string[] Grok = ["default|Default|high,low", "grok-4.6|Grok 4.6|xhigh,high,low", "grok-4.5|Grok 4.5|high,low"];
+    static readonly string[] Cursor = ["default|Auto||", "haiku|Haiku|false,true|true", "opus|Opus|low,high,max|high"];
+    static readonly string[] Grok = ["default|Default|low,high|high", "grok-4.6|Grok 4.6|low,high,xhigh|high", "grok-4.5|Grok 4.5|low,high|high"];
 
     [Fact]
     public async Task Models_are_known_before_a_conversation()
@@ -34,6 +34,7 @@ public class ModelListTests
     [InlineData("cursor", "opus", "max", "model=opus,effort=max")]
     [InlineData("cursor", null, null, "model=default")] // Cursor would go on with the last model.
     [InlineData("cursor", "haiku", null, "")]
+    [InlineData("cursor", "haiku", "false", "thinking=false")]
     [InlineData("grok", "grok-4.6", "xhigh", "grok-4.6,grok-4.6/xhigh")]
     [InlineData("grok", null, "low", "grok-4.5/low")]
     [InlineData("grok", "grok-4.5", "xhigh", "")] // Not a level of this model.

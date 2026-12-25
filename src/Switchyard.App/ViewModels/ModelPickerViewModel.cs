@@ -10,6 +10,9 @@ public sealed record ModelGroup(ProviderChoice Provider, IReadOnlyList<AgentOpti
 /// <summary>Stands for one agent above the list. Chosen counts its models that get the task, when several do.</summary>
 public sealed record ProviderTab(ProviderChoice Provider, bool IsOpen, int Chosen);
 
+/// <summary>One of the effort levels that the highlighted model has.</summary>
+public sealed record EffortLevel(string Id, string Name, bool IsOn, string? Tip);
+
 /// <summary>
 /// The one place to choose who does the work: a tab for every agent with its models, how hard it thinks,
 /// and, before the first message, whether several of them get the same task.
@@ -31,6 +34,10 @@ public sealed partial class ModelPickerViewModel(PaneViewModel pane) : Observabl
     [ObservableProperty] public partial bool IsComparing { get; set; }
     [ObservableProperty] public partial string CompareLabel { get; set; } = "";
     [ObservableProperty] public partial AgentOption? Highlighted { get; set; }
+
+    // For the highlighted model, which can be one that is only looked at.
+    [ObservableProperty] public partial string EffortTitle { get; set; } = "";
+    [ObservableProperty] public partial IReadOnlyList<EffortLevel> Efforts { get; set; } = [];
 
     public void Open()
     {
@@ -64,10 +71,32 @@ public sealed partial class ModelPickerViewModel(PaneViewModel pane) : Observabl
 
     void OnThreadChanged(object? sender, PropertyChangedEventArgs change)
     {
-        if (change.PropertyName is nameof(ThreadViewModel.Provider) or nameof(ThreadViewModel.Model)) MarkCurrent();
+        if (change.PropertyName is nameof(ThreadViewModel.Provider) or nameof(ThreadViewModel.Model)) { MarkCurrent(); ShowEfforts(); }
+        else if (change.PropertyName is nameof(ThreadViewModel.Effort) or nameof(ThreadViewModel.EffortLabel)) ShowEfforts();
         // An agent can report its models while the list is open. Most reports change nothing.
         else if (change.PropertyName is nameof(ThreadViewModel.Providers) or nameof(ThreadViewModel.Models) && _thread is { } thread
-            && !Pane.Main.OptionsFor(thread).Select(o => (o.Key, o.Name, o.Detail)).SequenceEqual(Pane.Main.AgentOptions.Select(o => (o.Key, o.Name, o.Detail)))) { Load(); Show(); }
+            && !Pane.Main.OptionsFor(thread).Select(Looks).SequenceEqual(Pane.Main.AgentOptions.Select(Looks))) { Load(); Show(); }
+
+        static object Looks(AgentOption o) => (o.Key, o.Name, o.Detail, string.Join(' ', o.Model.Efforts), o.Model.DefaultEffort);
+    }
+
+    void ShowEfforts()
+    {
+        var option = Highlighted ?? Pane.Main.AgentOptions.FirstOrDefault(o => o.IsCurrent);
+        var (levels, standard) = ThreadViewModel.EffortsOf(option?.Model);
+        var on = option is { IsCurrent: true } ? _thread?.Effort : standard;
+        Efforts = [.. levels.Select(e => new EffortLevel(e, ThreadViewModel.EffortName(e), e == on,
+            e == ThreadViewModel.AgentDecides ? "The agent decides" : e == standard ? "What this model uses unless you choose" : null))];
+        var name = option is null ? "" : option.Model.Version ?? (option.Model.Name == "Default" ? option.Provider.Name : option.Model.Name);
+        EffortTitle = option is null ? "Effort" : levels.Count > 0 ? $"Effort for {name}" : $"No effort levels for {name}";
+    }
+
+    /// <summary>A level of a model that is only looked at chooses that model too.</summary>
+    [RelayCommand]
+    void PickEffort(EffortLevel level)
+    {
+        if (Highlighted is { IsCurrent: false } option) Pick(option);
+        _thread?.PickEffortCommand.Execute(level.Id);
     }
 
     void MarkCurrent()
@@ -100,6 +129,7 @@ public sealed partial class ModelPickerViewModel(PaneViewModel pane) : Observabl
     {
         if (oldValue is not null) oldValue.IsHighlighted = false;
         if (newValue is not null) newValue.IsHighlighted = true;
+        ShowEfforts();
     }
 
     public void Move(int step)

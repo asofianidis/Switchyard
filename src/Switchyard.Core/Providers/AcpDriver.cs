@@ -157,23 +157,32 @@ sealed partial class AcpSession : IAgentSession
 
     async Task<List<ModelOption>> AskForModelsAsync(CancellationToken ct) =>
         [.. (await _peer.RequestAsync(_launch.ModelMethod!, [], TimeSpan.FromSeconds(15), ct)).Items("models").Where(m => m.Str("value") is { Length: > 0 })
-            .Select(m => new ModelOption(m.Str("value")!, m.Str("name") ?? m.Str("value")!, Levels(EffortOption(m)), m.Str("description")))];
+            .Select(m => new ModelOption(m.Str("value")!, m.Str("name") ?? m.Str("value")!, Levels(EffortOption(m)), m.Str("description")) { DefaultEffort = EffortOption(m).Str("currentValue") })];
 
     /// <summary>Some agents give each model its own effort levels. For the others, those of the session count.</summary>
-    static List<ModelOption> ReadModels(JsonObject? state, List<string> efforts) =>
+    static List<ModelOption> ReadModels(JsonObject? state, List<string> efforts, string? effort = null) =>
         [.. state.Items("availableModels").Where(m => m.Str("modelId") is { Length: > 0 }).Select(m => new ModelOption(m.Str("modelId")!, m.Str("name") ?? m.Str("modelId")!,
-            m.Obj("_meta")?["reasoningEfforts"] is JsonArray ? [.. m.Obj("_meta").Items("reasoningEfforts").Select(e => e.Str("value") ?? e.Str("id")).OfType<string>()] : efforts, m.Str("description")))];
+            m.Obj("_meta")?["reasoningEfforts"] is JsonArray ? ModelOption.InOrder(m.Obj("_meta").Items("reasoningEfforts").Select(LevelOf).OfType<string>()) : efforts, m.Str("description"))
+        {
+            // The first is what the user set up, the second what the vendor recommends.
+            DefaultEffort = m.Obj("_meta").Str("reasoningEffort") ?? LevelOf(m.Obj("_meta").Items("reasoningEfforts").FirstOrDefault(e => e.Flag("default"))) ?? effort,
+        })];
+
+    static string? LevelOf(JsonObject? effort) => effort.Str("value") ?? effort.Str("id");
 
     /// <summary>"Default" is whatever the agent would use, so it takes the effort levels of that model.</summary>
     static List<ModelOption> WithDefault(List<ModelOption> models, string? current) =>
-        models.All(m => m.Id != "default") && models.Find(m => m.Id == current) is { } used ? [new ModelOption("default", "Default", used.Efforts), .. models] : models;
+        models.All(m => m.Id != "default") && models.Find(m => m.Id == current) is { } used ? [new ModelOption("default", "Default", used.Efforts, used.Name) { DefaultEffort = used.DefaultEffort }, .. models] : models;
 
     static IEnumerable<JsonObject> Values(JsonObject? option) => option.Items("options").SelectMany(o => o.ContainsKey("options") ? o.Items("options") : [o]);
-    static List<string> Levels(JsonObject? option) => [.. Values(option).Select(v => v.Str("value")).OfType<string>()];
+    static List<string> Levels(JsonObject? option) => ModelOption.InOrder(Values(option).Select(v => v.Str("value")).OfType<string>());
 
-    /// <summary>A switch that only turns thinking on or off can be in the same category, and is no effort level.</summary>
-    static JsonObject? EffortOption(JsonNode? holder) =>
-        holder.Items("configOptions").FirstOrDefault(o => o.Str("category") == "thought_level" && Levels(o).Any(v => v is not ("true" or "false")));
+    /// <summary>Next to the levels there can be a switch that turns thinking on or off. It counts for models that have only that.</summary>
+    static JsonObject? EffortOption(JsonNode? holder)
+    {
+        var options = holder.Items("configOptions").Where(o => o.Str("category") == "thought_level" && Levels(o).Count > 0).ToList();
+        return options.Find(o => Levels(o).Any(v => v is not ("true" or "false"))) ?? options.FirstOrDefault();
+    }
 
     public async Task StartAsync(CancellationToken ct)
     {
@@ -248,11 +257,11 @@ sealed partial class AcpSession : IAgentSession
         if (_launch.ModelMethod is not null)
             try { models = await AskForModelsAsync(ct); }
             catch (AgentException e) { Log.Write($"{_info.Name} did not list its models: {e.Message}"); } // Older versions cannot.
-        if (models.Count == 0) models = [.. Values(model).Where(v => v.Str("value") is { Length: > 0 }).Select(v => new ModelOption(v.Str("value")!, v.Str("name") ?? v.Str("value")!, Levels(effort), v.Str("description")))];
+        if (models.Count == 0) models = [.. Values(model).Where(v => v.Str("value") is { Length: > 0 }).Select(v => new ModelOption(v.Str("value")!, v.Str("name") ?? v.Str("value")!, Levels(effort), v.Str("description")) { DefaultEffort = effort.Str("currentValue") })];
         // Both forms can be there, and only this one can tell the effort levels of each model.
-        var detailed = ReadModels(state, Levels(effort));
+        var detailed = ReadModels(state, Levels(effort), effort.Str("currentValue"));
         if (models.Count == 0) models = detailed;
-        else if (_launch.ModelMethod is null) models = [.. models.Select(m => detailed.Find(d => d.Id == m.Id) is { } d ? m with { Efforts = d.Efforts } : m)];
+        else if (_launch.ModelMethod is null) models = [.. models.Select(m => detailed.Find(d => d.Id == m.Id) is { } d ? m with { Efforts = d.Efforts, DefaultEffort = d.DefaultEffort } : m)];
         if (models.Count > 0) _emit(new ModelsUpdated(WithDefault(models, current)));
 
         // An agent that lists a "default" itself has to be told: it may have kept the model of an earlier conversation.

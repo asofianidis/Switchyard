@@ -42,10 +42,23 @@ public sealed class CodexDriver(AppSettings settings) : CliDriver(settings)
     internal static async Task<IReadOnlyList<ModelOption>> ListModelsAsync(JsonRpcPeer peer, CancellationToken ct)
     {
         var result = await peer.RequestAsync("model/list", [], TimeSpan.FromSeconds(20), ct);
-        return result.Items("data").Where(m => !m.Flag("hidden")).Select(m => new ModelOption(
-            m.Str("model") ?? m.Str("id") ?? "", m.Str("displayName") ?? m.Str("id") ?? "",
-            m.Items("supportedReasoningEfforts").Select(e => e.Str("reasoningEffort")).OfType<string>().ToList(),
-            m.Str("description"))).Where(m => m.Id.Length > 0).ToList();
+        JsonObject? config = null;
+        try { config = (await peer.RequestAsync("config/read", new JsonObject { ["includeLayers"] = false }, TimeSpan.FromSeconds(20), ct)).Obj("config"); }
+        catch (AgentException) { } // Older versions cannot tell.
+        var preferred = config.Str("model_reasoning_effort");
+        var listed = result.Items("data").Where(m => !m.Flag("hidden") && (m.Str("model") ?? m.Str("id")) is { Length: > 0 }).ToList();
+        List<ModelOption> models = [.. listed.Select(m =>
+        {
+            var efforts = ModelOption.InOrder(m.Items("supportedReasoningEfforts").Select(e => e.Str("reasoningEffort")).OfType<string>());
+            return new ModelOption((m.Str("model") ?? m.Str("id"))!, m.Str("displayName") ?? m.Str("id") ?? "", efforts, m.Str("description"))
+            {
+                // The user's own settings for Codex come before the model's.
+                DefaultEffort = preferred is not null && efforts.Contains(preferred) ? preferred : m.Str("defaultReasoningEffort"),
+            };
+        })];
+        // "Default" runs the model from those settings, or else the one that Codex recommends.
+        var used = config.Str("model") is { Length: > 0 } model ? models.Find(m => m.Id == model) : models.ElementAtOrDefault(listed.FindIndex(m => m.Flag("isDefault")));
+        return used is null ? models : [new ModelOption("default", "Default", used.Efforts, used.Name) { DefaultEffort = used.DefaultEffort }, .. models];
     }
 
     /// <summary>Codex has skills instead of commands of its own. Two of its actions are offered next to them.</summary>

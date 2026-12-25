@@ -362,6 +362,47 @@ public class WindowTests
     });
 
     [Fact]
+    public Task Effort_levels_are_those_of_the_model() => WindowHost.RunAsync(async w =>
+    {
+        foreach (var id in (string[])["codex", "cursor", "grok"]) w.Workspace.Settings.For(id).ExecutablePath = w.Workspace.Settings.For("claude").ExecutablePath;
+        await w.Workspace.ProbeAllAsync();
+        await w.ClickAsync(w.Button("Model"));
+        string[] Levels() => [.. w.All<Button>().Select(b => b.DataContext).OfType<EffortLevel>().Select(l => l.IsOn ? $"[{l.Name}]" : l.Name)];
+        string Title() => w.Model.ActivePane.ModelPicker.EffortTitle;
+        Button Row(string provider, string model) => w.All<Button>().First(b => b.DataContext is AgentOption o && o.Key == (provider, model));
+        double Top() => w.Named<ItemsControl>("ModelTabs").TranslatePoint(default, w.Window)!.Value.Y;
+        var top = Top();
+        Assert.Equal(["[Default]", "Low", "Medium", "High", "Extra high", "Max"], Levels()); // Claude does not say what it uses.
+
+        // Looking at another agent shows its levels, and chooses nothing.
+        await w.ClickAsync(w.Button("Grok Build"));
+        Assert.Equal(["Low", "[High]"], Levels());
+        Assert.Equal("claude", w.Thread.Controller.Record.ProviderId);
+        await w.ClickAsync(w.Button("Low"));
+        Assert.Equal(("grok", "low"), (w.Thread.Controller.Record.ProviderId, w.Thread.Controller.Record.Effort));
+        Assert.Equal(["[Low]", "High"], Levels());
+
+        await w.ClickAsync(Row("grok", "grok-4.6"));
+        Assert.Equal(("Effort for Grok 4.6", "Low"), (Title(), w.Thread.EffortLabel));
+        Assert.Equal(["[Low]", "High", "Extra high"], Levels());
+        await w.ClickAsync(w.Button("Extra high"));
+        w.Shot("effort-grok");
+        await w.ClickAsync(Row("grok", "grok-4.5")); // Has no such level, so its own counts.
+        Assert.Equal(["Low", "[High]"], Levels());
+        Assert.Equal((null, null), (w.Thread.Controller.Record.Effort, w.Thread.EffortLabel));
+
+        await w.ClickAsync(w.Button("Cursor"));
+        Assert.Equal(("No effort levels for Auto", 0), (Title(), Levels().Length));
+        Assert.Equal(top, Top());
+        w.Shot("effort-none");
+        await w.ClickAsync(Row("cursor", "haiku"));
+        Assert.Equal(["Thinking off", "[Thinking on]"], Levels());
+        await w.ClickAsync(w.Button("Thinking off"));
+        Assert.Equal(("false", "Thinking off"), (w.Thread.Controller.Record.Effort, w.Thread.EffortLabel));
+        w.Shot("effort-switch");
+    });
+
+    [Fact]
     public Task Another_agents_model_is_one_click_away() => WindowHost.RunAsync(async w =>
     {
         await w.SendAsync("hello");

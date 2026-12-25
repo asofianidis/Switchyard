@@ -16,7 +16,7 @@ JsonArray CursorOptions(string model) => model switch
     _ => [],
 };
 JsonArray CursorSession(string model) { var all = CursorOptions(model); all.Insert(0, Option("model", "model", model, "default", "haiku", "opus")); return all; }
-JsonObject GrokModel(string id, params string[] efforts) => new() { ["modelId"] = id, ["name"] = id.Replace("grok-", "Grok "), ["_meta"] = new JsonObject { ["supportsReasoningEffort"] = true, ["reasoningEfforts"] = new JsonArray([.. efforts.Select(e => new JsonObject { ["id"] = e, ["value"] = e })]) } };
+JsonObject GrokModel(string id, params string[] efforts) => new() { ["modelId"] = id, ["name"] = id.Replace("grok-", "Grok "), ["_meta"] = new JsonObject { ["supportsReasoningEffort"] = true, ["reasoningEffort"] = "high", ["reasoningEfforts"] = new JsonArray([.. efforts.Select(e => new JsonObject { ["id"] = e, ["value"] = e })]) } };
 JsonObject GrokModels() => new() { ["currentModelId"] = "grok-4.5", ["availableModels"] = new JsonArray(GrokModel("grok-4.6", "xhigh", "high", "low"), GrokModel("grok-4.5", "high", "low")) };
 var pending = new Dictionary<long, TaskCompletionSource<JsonNode?>>();
 var cancel = new TaskCompletionSource();
@@ -191,7 +191,9 @@ while (Console.In.ReadLine() is { } line)
             _ = Task.Run(async () => Reply(new JsonObject { ["stopReason"] = await Turn(TextOf(p!["prompt"]!)) }));
             break;
         case "thread/start" or "thread/resume": Reply(new JsonObject { ["thread"] = new JsonObject { ["id"] = "t1" } }); break;
-        case "model/list": Reply(new JsonObject { ["data"] = new JsonArray(new JsonObject { ["id"] = "g", ["model"] = "g", ["displayName"] = "G", ["supportedReasoningEfforts"] = new JsonArray(new JsonObject { ["reasoningEffort"] = "low" }) }) }); break;
+        case "model/list": Reply(new JsonObject { ["data"] = new JsonArray(new JsonObject { ["id"] = "g", ["model"] = "g", ["displayName"] = "G", ["defaultReasoningEffort"] = "low", ["supportedReasoningEfforts"] = new JsonArray(new JsonObject { ["reasoningEffort"] = "low" }) },
+            new JsonObject { ["id"] = "h", ["model"] = "h", ["displayName"] = "H", ["isDefault"] = true, ["defaultReasoningEffort"] = "low", ["supportedReasoningEfforts"] = new JsonArray(new JsonObject { ["reasoningEffort"] = "low" }, new JsonObject { ["reasoningEffort"] = "high" }) }) }); break;
+        case "config/read": Reply(new JsonObject { ["config"] = new JsonObject { ["model"] = null, ["model_reasoning_effort"] = "high" } }); break;
         case "skills/list": Reply(new JsonObject { ["data"] = new JsonArray(new JsonObject { ["cwd"] = p!["cwds"]![0]!.DeepClone(), ["errors"] = new JsonArray(), ["skills"] = new JsonArray(
             new JsonObject { ["name"] = "tidy", ["description"] = "Cleans up", ["path"] = "/skills/tidy/SKILL.md", ["enabled"] = true }, new JsonObject { ["name"] = "off", ["path"] = "/skills/off/SKILL.md", ["enabled"] = false }) }) }); break;
         case "thread/compact/start" or "review/start":

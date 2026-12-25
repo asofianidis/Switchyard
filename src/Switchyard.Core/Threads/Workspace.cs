@@ -404,7 +404,7 @@ public sealed class Workspace : IAsyncDisposable
     internal void ReportModels(string providerId, IReadOnlyList<ModelOption> models)
     {
         // "Default" always stays available, and is never sent to a provider as a model name.
-        List<ModelOption> list = models.Any(m => m.Id == "default") ? [.. models] : [new ModelOption("default", "Default", models[0].Efforts), .. models];
+        List<ModelOption> list = models.Any(m => m.Id == "default") ? [.. models] : [new ModelOption("default", "Default", models[0].Efforts) { DefaultEffort = models[0].DefaultEffort }, .. models];
         lock (Settings.Gate) Settings.ModelCache[providerId] = list;
         ProviderChanged?.Invoke(providerId);
     }

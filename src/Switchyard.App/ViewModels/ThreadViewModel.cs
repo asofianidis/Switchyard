@@ -221,18 +221,35 @@ public sealed partial class ThreadViewModel : ObservableObject
     public string ModelLabel => Model is null or { Id: "default" } ? Model?.Version ?? Provider?.Name ?? "Choose a model" : Model.Name;
 
     /// <summary>Null while the agent decides how hard to think.</summary>
-    public string? EffortLabel => Effort is null || Effort == Efforts.FirstOrDefault() ? null : EffortName(Effort);
-    public string ModelTip => string.Join(", ", new[] { Provider?.Name, Model is { Id: "default", Version: { } version } ? $"Default ({version})" : Model?.Name, EffortLabel is { } e ? $"{e.ToLowerInvariant()} effort" : null }.OfType<string>());
+    public string? EffortLabel => _defaultEffort || Effort is null || Effort == Model?.DefaultEffort ? null : EffortName(Effort);
+    public string ModelTip => string.Join(", ", new[] { Provider?.Name, Model is { Id: "default", Version: { } version } ? $"Default ({version})" : Model?.Name, EffortLabel is null ? null : EffortPhrase(Effort!).ToLowerInvariant() }.OfType<string>());
     public bool IsFullAccess => Mode?.Mode == PermissionMode.FullAccess;
     public string PlaceLabel => !UseWorktree ? "Project folder" : Base?.Reference is null ? "New worktree" : $"New worktree {char.ToLowerInvariant(Base.Name[0])}{Base.Name[1..]}";
 
     public static string EffortName(string effort) => effort switch
     {
-        "Default effort" => "Default",
+        AgentDecides => "Default",
+        "true" => "Thinking on",
+        "false" => "Thinking off",
         "xhigh" => "Extra high",
         { Length: > 0 } => char.ToUpperInvariant(effort[0]) + effort[1..],
         _ => effort,
     };
+
+    /// <summary>Where the name alone would not say what it is about.</summary>
+    public static string EffortPhrase(string effort) => effort is "true" or "false" ? EffortName(effort) : $"{EffortName(effort)} effort";
+
+    /// <summary>Stands for the model's own level when the agent does not say which one that is.</summary>
+    public const string AgentDecides = "Default effort";
+
+    /// <summary>What there is to choose from for a model, and the level it uses when nothing is chosen.</summary>
+    public static (IReadOnlyList<string> Levels, string? Default) EffortsOf(ModelOption? model) =>
+        model is not { Efforts.Count: > 0 } ? ([], null)
+        : model.DefaultEffort is { } level && model.Efforts.Contains(level) ? (model.Efforts, level)
+        : ([AgentDecides, .. model.Efforts], AgentDecides);
+
+    /// <summary>Nothing was chosen, so nothing is sent, and the level shown is only what the model uses anyway.</summary>
+    bool _defaultEffort = true;
 
     /// <summary>Changes the agent and its model in one go.</summary>
     public void Choose(string providerId, string modelId)
@@ -288,8 +305,12 @@ public sealed partial class ThreadViewModel : ObservableObject
 
     void LoadEfforts()
     {
-        Efforts = Model is { Efforts.Count: > 0 } m ? ["Default effort", .. m.Efforts] : [];
-        Effort = Efforts.FirstOrDefault(e => e == Controller.Record.Effort) ?? Efforts.FirstOrDefault();
+        (Efforts, var standard) = EffortsOf(Model);
+        var chosen = Efforts.FirstOrDefault(e => e == Controller.Record.Effort);
+        _defaultEffort = chosen is null;
+        Effort = chosen ?? standard;
+        OnPropertyChanged(nameof(EffortLabel));
+        OnPropertyChanged(nameof(ModelTip));
     }
 
     partial void OnProviderChanged(ProviderChoice? value)
@@ -315,7 +336,13 @@ public sealed partial class ThreadViewModel : ObservableObject
         Apply();
     }
 
-    partial void OnEffortChanged(string? value) { if (!_loading && value is not null) Apply(); }
+    partial void OnEffortChanged(string? value)
+    {
+        if (_loading || value is null) return;
+        _defaultEffort = value == AgentDecides;
+        Apply();
+    }
+
     partial void OnModeChanged(ModeChoice value) { if (!_loading && value is not null) Apply(); }
     partial void OnUseWorktreeChanged(bool value)
     {
@@ -342,7 +369,7 @@ public sealed partial class ThreadViewModel : ObservableObject
     void Apply()
     {
         if (Provider is null) return;
-        Controller.Configure(Provider.Id, Model?.Id, Effort is null || Effort == Efforts.FirstOrDefault() ? null : Effort, Mode.Mode);
+        Controller.Configure(Provider.Id, Model?.Id, _defaultEffort ? null : Effort, Mode.Mode);
         if (!RemembersChoices) return;
         _workspace.Settings.LastProviderId = Provider.Id;
         var last = _workspace.Settings.For(Provider.Id);
