@@ -54,7 +54,7 @@ public class ScheduleTests
         await using var host = new TestHost();
         var model = new MainViewModel(host.Workspace);
         string? problem = null;
-        var schedule = new ScheduleViewModel(host.Workspace, model.Projects, p => problem = p, _ => { });
+        var schedule = new ScheduleViewModel(host.Workspace, model.Projects, model.Loose, p => problem = p, _ => { });
         schedule.AddCommand.Execute(null);
         (schedule.Text, schedule.Time) = ("Look at the dependencies", "late");
         schedule.SaveCommand.Execute(null);
@@ -75,7 +75,7 @@ public class ScheduleTests
     {
         await using var host = new TestHost();
         var model = new MainViewModel(host.Workspace);
-        var schedule = new ScheduleViewModel(host.Workspace, model.Projects, _ => { }, _ => { });
+        var schedule = new ScheduleViewModel(host.Workspace, model.Projects, model.Loose, _ => { }, _ => { });
         schedule.AddCommand.Execute(null);
         schedule.Agent = schedule.Agents.First(a => a.Id == "claude");
         schedule.Model = schedule.Models.First(m => m.Id == "opus");

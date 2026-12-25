@@ -17,6 +17,7 @@ It needs `git`, [`gh`](https://cli.github.com) for pull requests, and at least o
 ## What it does
 
 - **Threads side by side.** Up to four conversations next to each other, each with its own agent, model and permission mode. Pin, filter and search them in the sidebar, or turn it into an inbox (Settings, General) that groups them into waiting for you, working and settled.
+- **Threads without a project.** Ask an agent something that belongs to no project, with the plus next to “No project” in the sidebar. Each of these threads works in a folder of its own, under `scratch` in the application data folder. It stays when you delete the thread, unless it is empty or you choose to delete it too.
 - **One task, several agents.** Send the same message to several, each in its own worktree. Compare their diffs, checks and cost side by side, then keep the one you like.
 - **Pick up where you left off.** Continue a conversation that began in the agent's own command line, and send a message to an agent while it works.
 - **Review.** See uncommitted work, any commit, or what one turn changed, and take a turn back. Select lines to comment on them for the agent, or to commit only those. The agent can write the commit message, and commit and push in one step.

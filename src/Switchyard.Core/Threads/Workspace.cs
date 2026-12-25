@@ -27,8 +27,14 @@ public sealed class Workspace : IAsyncDisposable
         Catalog = catalog ?? new ProviderCatalog(Settings);
         _projects = Store.LoadProjects();
         _usage = Store.LoadUsage();
-        foreach (var record in Store.LoadThreads().Where(t => _projects.Any(p => p.Id == t.ProjectId)))
+        Loose = new Project { Id = "no-project", Name = "No project", Path = Path.Combine(Store.Home, "scratch") };
+        ShellEnvironment.HideRepositoriesAbove(Loose.Path); // The data folder can be inside one, such as for dotfiles.
+        foreach (var record in Store.LoadThreads().Where(t => FindProject(t.ProjectId) is not null))
+        {
+            if (record.WorktreePath is { } worktree) record.WorktreePath = Path.GetFullPath(worktree); // Spelled like the data folder.
             _threads[record.Id] = new ThreadController(this, record);
+        }
+        RemoveEmptyFolders();
         _reaper = new Timer(_ => CloseIdleSessions(), null, TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(5));
     }
 
@@ -43,7 +49,11 @@ public sealed class Workspace : IAsyncDisposable
     /// <summary>A provider's status, models or limits changed. Raised from any thread.</summary>
     public event Action<string>? ProviderChanged;
 
-    public Project GetProject(string id) => _projects.First(p => p.Id == id);
+    /// <summary>Stands in for the project of threads that have none. It is not among the projects, and each of its threads has a folder of its own.</summary>
+    public Project Loose { get; }
+
+    public Project? FindProject(string id) => id == Loose.Id ? Loose : _projects.ToList().Find(p => p.Id == id);
+    public Project GetProject(string id) => FindProject(id) ?? throw new InvalidOperationException("The project is gone.");
 
     public Project AddProject(string path)
     {
@@ -105,6 +115,13 @@ public sealed class Workspace : IAsyncDisposable
     public ThreadController CreateThread(string projectId, string providerId, string? model, string? effort, PermissionMode mode, bool useWorktree, string? worktreePath = null, string? title = null)
     {
         var record = new ThreadRecord { ProjectId = projectId, ProviderId = providerId, Model = model, Effort = effort, Mode = mode, UseWorktree = useWorktree, WorktreePath = worktreePath };
+        if (projectId == Loose.Id)
+        {
+            (record.UseWorktree, record.Folder) = (false, record.Id[..12]);
+            // Now, because a terminal or an editor can be opened there before the first message.
+            try { Directory.CreateDirectory(FolderOf(record)!); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write("Could not make a folder for a thread", e); } // The first message tries again, and says so.
+        }
         if (title is not null) record.Title = title;
         return _threads[record.Id] = new ThreadController(this, record);
     }
@@ -141,7 +158,7 @@ public sealed class Workspace : IAsyncDisposable
         var started = new List<ThreadController>();
         foreach (var task in Settings.Schedule.Where(t => t.IsDue(now)).ToList())
         {
-            if (_projects.All(p => p.Id != task.ProjectId) || Catalog.Drivers.All(d => d.Info.Id != task.ProviderId)) continue;
+            if (FindProject(task.ProjectId) is null || Catalog.Drivers.All(d => d.Info.Id != task.ProviderId)) continue;
             if (task.LastThreadId is { } last && _threads.TryGetValue(last, out var busy) && busy.IsBusy) continue;
             started.Add(Start(task, now));
         }
@@ -185,7 +202,7 @@ public sealed class Workspace : IAsyncDisposable
         var record = new ThreadRecord
         {
             ProjectId = from.ProjectId, ProviderId = from.ProviderId, Model = from.Model, Effort = from.Effort, Mode = from.Mode,
-            UseWorktree = from.UseWorktree, WorktreePath = from.WorktreePath, WorktreeBase = from.WorktreeBase, Title = $"{from.Title} (fork)",
+            UseWorktree = from.UseWorktree, WorktreePath = from.WorktreePath, WorktreeBase = from.WorktreeBase, Folder = from.Folder, Title = $"{from.Title} (fork)",
         };
         record.Entries = [.. source.Snapshot().Entries.TakeWhile(e => e != message).Select(e => new ThreadEntry
         {
@@ -198,6 +215,7 @@ public sealed class Workspace : IAsyncDisposable
     /// <summary>Pasted images are deleted with their thread, so another thread needs copies.</summary>
     public IReadOnlyList<string> CopyImages(IEnumerable<string> paths, string threadId) => [.. paths.Select(path =>
     {
+        path = Path.GetFullPath(path);
         if (!path.StartsWith(Store.Home + Path.DirectorySeparatorChar, StringComparison.Ordinal) || !File.Exists(path)) return path;
         var copy = Store.NewImagePath(threadId);
         File.Copy(path, copy);
@@ -261,7 +279,7 @@ public sealed class Workspace : IAsyncDisposable
         var (name, certain) = await Git.GetDefaultBranchAsync(path, branch);
         if (branch == name) return false;
         if (certain) return true;
-        try { return branch != await GitHub.GetDefaultBranchAsync(project.Path); }
+        try { return branch != await GitHub.GetDefaultBranchAsync(project == Loose ? path : project.Path); }
         catch (GitHubException) { return false; }
     }
 
@@ -295,6 +313,44 @@ public sealed class Workspace : IAsyncDisposable
     {
         _threads.TryRemove(thread.Record.Id, out _);
         await thread.DiscardAsync();
+    }
+
+    /// <summary>Where a thread without a project works. Null for the others.</summary>
+    public string? FolderOf(ThreadRecord record) => record.Folder is { } name ? Path.GetFullPath(Path.Combine(Loose.Path, name)) : null;
+
+    /// <summary>Only folders that Switchyard made for a thread without a project, and that no other thread or project uses.</summary>
+    public bool CanDeleteFolder(ThreadRecord record) => FolderOf(record) is { } path && Path.GetDirectoryName(path) == Loose.Path && Directory.Exists(path)
+        && Threads.All(t => t.Record == record || t.WorkingDirectory != path) && !HasProject(path);
+
+    /// <summary>The user made it, or a folder in it, a project. Ignores case, because many disks do.</summary>
+    bool HasProject(string folder) => _projects.ToList().Exists(p => (p.Path + Path.DirectorySeparatorChar).StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+
+    public static bool IsEmptyFolder(string path) => !Directory.EnumerateFileSystemEntries(path).Any();
+
+    /// <summary>Deletes the folder of a thread without a project, with everything in it.</summary>
+    /// <exception cref="IOException">Some of it is in use, or may not be deleted.</exception>
+    public Task DeleteFolderAsync(ThreadRecord record) => CanDeleteFolder(record) ? Task.Run(() => Delete(FolderOf(record)!)) : Task.CompletedTask;
+
+    static void Delete(string folder)
+    {
+        try
+        {
+            // Windows does not delete read-only files, which git makes. Links are left alone, because they can lead anywhere.
+            if (OperatingSystem.IsWindows())
+                foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
+                    file.IsReadOnly = false;
+            Directory.Delete(folder, true);
+        }
+        catch (UnauthorizedAccessException e) { throw new IOException(e.Message, e); }
+    }
+
+    /// <summary>Left by new threads that were not saved, because the app did not get to quit.</summary>
+    void RemoveEmptyFolders()
+    {
+        if (!Directory.Exists(Loose.Path)) return;
+        var used = Threads.Select(t => FolderOf(t.Record)).ToHashSet();
+        try { foreach (var path in Directory.GetDirectories(Loose.Path).Where(p => !used.Contains(p) && !HasProject(p) && IsEmptyFolder(p))) Directory.Delete(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write("Could not clean up empty folders", e); }
     }
 
     string WorktreeDirectory(Project project, string name) => Path.Combine(WorktreeHome, $"{GitService.Slug(project.Name)}-{project.Id[..6]}", name);
@@ -422,7 +478,7 @@ public sealed class Workspace : IAsyncDisposable
 
     internal void AddUsage(ThreadRecord thread, int turns, SessionTotals? used = null)
     {
-        if (_projects.ToList().Find(p => p.Id == thread.ProjectId) is not { } project) return; // Removed just now.
+        if (FindProject(thread.ProjectId) is not { } project) return; // Removed just now.
         var today = DateOnly.FromDateTime(DateTime.Now);
         lock (_usage)
         {

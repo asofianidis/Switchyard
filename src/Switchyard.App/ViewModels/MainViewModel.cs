@@ -180,19 +180,19 @@ public sealed partial class MainViewModel : ObservableObject
     public MainViewModel(Workspace workspace)
     {
         Workspace = workspace;
+        Loose = new ProjectViewModel(workspace.Loose, workspace);
         Repository = new RepositoryViewModel(workspace, Report, Ask, TerminalOutput);
-        Schedule = new ScheduleViewModel(workspace, Projects, Report, ShowStarted);
+        Schedule = new ScheduleViewModel(workspace, Projects, Loose, Report, ShowStarted);
         Usage = new UsageViewModel(workspace);
         Prompts = new PromptsViewModel(workspace, Report);
         Repository.StartOnPullRequest += StartOnPullRequestAsync;
         workspace.SavingChanged += problem => Dispatcher.UIThread.Post(() => Report(problem is null ? "Everything is saved again." : $"Your threads and settings cannot be saved right now. {problem}\nSwitchyard keeps trying. Quitting before it works loses the latest messages."));
         if (workspace.Store.Unreadable is { Count: > 0 } left) Report($"{(left.Count == 1 ? "A file" : $"{left.Count} files")} could not be read and {(left.Count == 1 ? "was" : "were")} left out. Nothing was deleted:\n{string.Join('\n', left.Take(5))}");
         workspace.ProviderChanged += id => _dirtyProviders[id] = true;
-        foreach (var project in workspace.Projects)
+        foreach (var project in workspace.Projects) Projects.Add(new ProjectViewModel(project, Workspace));
+        foreach (var view in Groups)
         {
-            var view = new ProjectViewModel(project, Workspace);
-            Projects.Add(view);
-            foreach (var thread in workspace.Threads.Where(t => t.Record.ProjectId == project.Id && !t.Record.Archived).OrderByDescending(t => t.Record.UpdatedAt))
+            foreach (var thread in workspace.Threads.Where(t => t.Record.ProjectId == view.Project.Id && !t.Record.Archived).OrderByDescending(t => t.Record.UpdatedAt))
                 view.Threads.Add(Track(thread));
             view.Sort();
         }
@@ -200,7 +200,7 @@ public sealed partial class MainViewModel : ObservableObject
         ApplyTheme();
         Scale.ScaleX = Scale.ScaleY = workspace.Settings.Zoom;
         HasProjects = Projects.Count > 0;
-        var last = Projects.SelectMany(p => p.Threads).FirstOrDefault(t => t.Controller.Record.Id == workspace.Settings.LastThreadId) ?? Projects.SelectMany(p => p.Threads).FirstOrDefault();
+        var last = AllThreads.FirstOrDefault(t => t.Controller.Record.Id == workspace.Settings.LastThreadId) ?? AllThreads.FirstOrDefault();
         var open = workspace.Settings.OpenThreadIds.Distinct().Select(id => AllThreads.FirstOrDefault(t => t.Controller.Record.Id == id)).OfType<ThreadViewModel>().Take(MostPanes).ToList();
         Panes.Add(ActivePane = new PaneViewModel(this));
         if (last is not null && open.Contains(last))
@@ -228,6 +228,10 @@ public sealed partial class MainViewModel : ObservableObject
     public Workspace Workspace { get; }
     public RepositoryViewModel Repository { get; }
     public ObservableCollection<ProjectViewModel> Projects { get; } = [];
+
+    /// <summary>The threads without a project, which the sidebar lists below the projects.</summary>
+    public ProjectViewModel Loose { get; }
+    IEnumerable<ProjectViewModel> Groups => Projects.Append(Loose);
     public ObservableCollection<ProviderViewModel> Providers { get; } = [];
     public ObservableCollection<ProviderViewModel> Found { get; } = [];
     public ObservableCollection<ProviderViewModel> Missing { get; } = [];
@@ -293,7 +297,7 @@ public sealed partial class MainViewModel : ObservableObject
         SortProviders();
     }
 
-    IEnumerable<ThreadViewModel> AllThreads => Projects.SelectMany(p => p.Threads);
+    IEnumerable<ThreadViewModel> AllThreads => Groups.SelectMany(p => p.Threads);
 
     readonly HashSet<ThreadController> _tracked = [];
 
@@ -335,7 +339,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     void Arrange()
     {
-        foreach (var project in Projects) project.Sort();
+        foreach (var project in Groups) project.Sort();
         SortInbox();
         var filter = InboxSidebar ? ThreadFilter.All : Filter.Filter; // The inbox has groups instead.
         foreach (var t in AllThreads)
@@ -388,9 +392,9 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     void NewThreadSomewhere()
     {
-        if (!InboxSidebar || Projects.Count < 2) { NewThread(null); return; }
+        if (!InboxSidebar || Projects.Count == 0) { NewThread(null); return; }
         var picker = OpenPicker("New thread", null, "");
-        picker.Add(Projects.OrderByDescending(p => p == CurrentProject).Select(p => new PickerItem(p.Project.Name, p.Project.Path, null, () => { NewThread(p); return Task.CompletedTask; })));
+        picker.Add(Groups.OrderByDescending(p => p == CurrentProject).Select(p => new PickerItem(p.Project.Name, p == Loose ? "In a folder of its own" : p.Project.Path, null, () => { NewThread(p); return Task.CompletedTask; })));
         picker.Done();
     }
 
@@ -488,7 +492,7 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     public void Split()
     {
-        if (Projects.FirstOrDefault(p => Selected is not null && p.Threads.Contains(Selected)) is not { } project) return;
+        if (CurrentProject is not { } project) return;
         if (Panes.Count >= MostPanes) { Report($"Up to {MostPanes} threads fit side by side. Close one first."); return; }
         OpenBeside(project.Threads.FirstOrDefault(t => t is { IsEmpty: true, IsBusy: false, IsShown: false }) ?? Add(project, CreateThread(project)));
     }
@@ -515,8 +519,7 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     public void NewThread(ProjectViewModel? project)
     {
-        project ??= Projects.FirstOrDefault(p => Selected is not null && p.Threads.Contains(Selected)) ?? Projects.FirstOrDefault();
-        if (project is null) return;
+        project ??= CurrentProject ?? Projects.FirstOrDefault() ?? Loose;
         if (project.Threads.FirstOrDefault(t => t.IsEmpty && !t.IsBusy) is { } unused) { Select(unused); return; }
         Open(project, CreateThread(project));
     }
@@ -560,7 +563,9 @@ public sealed partial class MainViewModel : ObservableObject
         return Picker = picker = new PickerViewModel(title, note, empty, () => { if (Picker == picker) Picker = null; });
     }
 
-    ProjectViewModel? CurrentProject => Projects.FirstOrDefault(p => Selected is not null && p.Threads.Contains(Selected));
+    ProjectViewModel? CurrentProject => Selected is null ? null : ProjectOf(Selected);
+    ProjectViewModel? ProjectOf(ThreadViewModel thread) => Groups.FirstOrDefault(p => p.Threads.Contains(thread));
+    ProjectViewModel? ProjectOf(ThreadRecord thread) => Groups.FirstOrDefault(p => p.Project.Id == thread.ProjectId);
 
     [RelayCommand]
     async Task ContinueEarlier(ProjectViewModel? project)
@@ -582,12 +587,15 @@ public sealed partial class MainViewModel : ObservableObject
         picker.Done(problems.OfType<string>().ToList() is { Count: > 0 } found ? string.Join('\n', found) : null);
     }
 
+    /// <summary>Without a project, the folder is the thread's.</summary>
+    string FolderOf(ProjectViewModel project) => project == Loose && Selected is not null ? Selected.Controller.WorkingDirectory : project.Project.Path;
+
     [RelayCommand]
     async Task ShowServers(ProjectViewModel? project)
     {
         if ((project ?? CurrentProject) is not { } from) return;
-        var picker = OpenPicker("MCP servers", "What the agents are set up with in this project. Add servers and sign in to them with the agent's own command, such as claude mcp or codex mcp.", "No MCP servers are set up here, or the agents cannot tell.");
-        await AskAgentsAsync(picker, async provider => (await Workspace.Catalog.Get(provider.Id).ListServersAsync(from.Project.Path) ?? [])
+        var picker = OpenPicker("MCP servers", "What the agents are set up with in this folder. Add servers and sign in to them with the agent's own command, such as claude mcp or codex mcp.", "No MCP servers are set up here, or the agents cannot tell.");
+        await AskAgentsAsync(picker, async provider => (await Workspace.Catalog.Get(provider.Id).ListServersAsync(FolderOf(from)) ?? [])
             .Select(s => new PickerItem(s.Name, string.Join("  ", new[] { provider.Name, s.Problem?.ReplaceLineEndings(" ") }.OfType<string>()), s.State switch
             {
                 ServerState.Connected => s.Tools == 1 ? "1 tool" : $"{s.Tools} tools",
@@ -603,7 +611,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if ((project ?? CurrentProject) is not { } from) return;
         var picker = OpenPicker("Instructions and rules", "Files that tell the agents how to work. They open in your editor, and one that does not exist yet is made first.", "");
-        picker.Add(AgentFiles.For(from.Project.Path).Select(f => new PickerItem(f.Name, f.Purpose, File.Exists(f.Path) ? null : "Not made yet", async () =>
+        picker.Add(AgentFiles.For(FolderOf(from)).Select(f => new PickerItem(f.Name, f.Purpose, File.Exists(f.Path) ? null : "Not made yet", async () =>
         {
             try { AgentFiles.Create(f); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Report($"{f.Path} could not be made. {e.Message}"); return; }
@@ -640,7 +648,8 @@ public sealed partial class MainViewModel : ObservableObject
 
     async Task StartOnPullRequestAsync(PullRequest pr)
     {
-        if (Projects.FirstOrDefault(p => Selected is not null && p.Threads.Contains(Selected)) is not { } project) return;
+        if (CurrentProject is not { } project) return;
+        if (project == Loose) { Report("This needs a project. Add the repository as one first."); return; }
         var directory = await Workspace.CheckoutPullRequestAsync(project.Project, pr);
         Open(project, CreateThread(project, true, directory, $"#{pr.Number} {pr.Title}"));
     }
@@ -682,14 +691,25 @@ public sealed partial class MainViewModel : ObservableObject
     {
         var record = thread.Controller.Record;
         var removable = Workspace.CanRemoveWorktree(record);
-        Ask(record.WorktreePath is { } path ? $"Delete “{thread.Title}”? It worked in {path}." : $"Delete “{thread.Title}”? Its files are not affected.", "Delete", async () =>
+        var own = Workspace.FolderOf(record);
+        var hasFiles = Workspace.CanDeleteFolder(record) && !Workspace.IsEmptyFolder(own!);
+        Ask((record.WorktreePath ?? own) is { } path && (own is null || hasFiles) ? $"Delete “{thread.Title}”? It worked in {path}." : $"Delete “{thread.Title}”? Its files are not affected.", "Delete", async () =>
         {
-            var worktree = removable && ConfirmOptionChosen ? record.WorktreePath : null;
+            var withFiles = ConfirmOptionChosen;
+            var worktree = removable && withFiles ? record.WorktreePath : null;
             Remove(thread);
             Archived.Remove(thread);
             await Workspace.DeleteThreadAsync(thread.Controller); // Ends the agent, which may still hold files open.
             if (worktree is not null) await RemoveWorktreeAsync(Workspace.GetProject(record.ProjectId).Path, worktree);
+            if (own is null) return;
+            // Also when the folder stays, because nothing else would show them.
+            if (Workspace.Threads.All(t => t.WorkingDirectory != own)) await CloseTerminalAsync(own);
+            // Looked at again, because files can have been added while the question was open.
+            if (!Workspace.CanDeleteFolder(record) || !(hasFiles && withFiles || Workspace.IsEmptyFolder(own))) return;
+            try { await Workspace.DeleteFolderAsync(record); }
+            catch (IOException e) { Report($"Some of {own} could not be deleted. {e.Message}"); }
         });
+        if (hasFiles) ConfirmOption = "Also delete its folder, with all files in it. This cannot be undone.";
         if (removable) ConfirmOption = "Also remove its worktree folder, including ignored files such as .env. It stays if it has uncommitted changes.";
     }
 
@@ -724,7 +744,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     void Remove(ThreadViewModel thread)
     {
-        var project = Projects.FirstOrDefault(p => p.Threads.Contains(thread));
+        var project = ProjectOf(thread);
         project?.Threads.Remove(thread);
         Arrange();
         if (Panes.FirstOrDefault(p => p.Selected == thread) is not { } pane) return;
@@ -836,7 +856,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Goes on from an earlier message in a new thread, and leaves this one as it is.</summary>
     public void Fork(ThreadViewModel thread, ThreadEntry message)
     {
-        if (Projects.FirstOrDefault(p => p.Threads.Contains(thread)) is { } project) Open(project, Workspace.Fork(thread.Controller, message));
+        if (ProjectOf(thread) is { } project) Open(project, Workspace.Fork(thread.Controller, message));
     }
 
     // One task for several agents.
@@ -855,10 +875,10 @@ public sealed partial class MainViewModel : ObservableObject
     void SendToSeveral(ThreadViewModel thread)
     {
         var chosen = AgentOptions.Where(o => o.Chosen).ToList();
-        if (Projects.FirstOrDefault(p => p.Threads.Contains(thread)) is not { } project || !thread.IsEmpty) return;
+        if (ProjectOf(thread) is not { } project || !thread.IsEmpty) return;
         if (!thread.SendCommand.CanExecute(null)) { Report("Write the task first."); return; }
         if (chosen.Count is < 2 or > MostPanes) { Report($"Choose two to {MostPanes} agents."); return; }
-        if (!GitService.LooksLikeRepository(project.Project.Path)) { Report("This needs a project that uses git, so that each agent can work in its own copy."); return; }
+        if (project == Loose || !GitService.LooksLikeRepository(project.Project.Path)) { Report("This needs a project that uses git, so that each agent can work in its own copy."); return; }
 
         var (text, images, from) = (thread.Draft, thread.Attachments.Select(a => a.Path).ToList(), thread.Controller.Record);
         var threads = new List<ThreadViewModel> { thread };
@@ -987,7 +1007,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Lists a thread that began on its own, without taking the user there.</summary>
     void ShowStarted(ThreadController thread)
     {
-        if (Projects.FirstOrDefault(p => p.Project.Id == thread.Record.ProjectId) is { } project) Add(project, thread);
+        if (ProjectOf(thread.Record) is { } project) Add(project, thread);
     }
 
     [RelayCommand] void MoveProjectUp(ProjectViewModel project) => MoveProject(project, -1);
@@ -1009,7 +1029,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     void Restore(ThreadController controller)
     {
-        if (Projects.FirstOrDefault(p => p.Project.Id == controller.Record.ProjectId) is not { } project) return;
+        if (ProjectOf(controller.Record) is not { } project) return;
         controller.SetArchived(false);
         Open(project, controller);
     }

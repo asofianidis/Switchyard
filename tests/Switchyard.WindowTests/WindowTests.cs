@@ -30,6 +30,28 @@ public class WindowTests
     });
 
     [Fact]
+    public Task A_thread_can_start_without_a_project() => WindowHost.RunAsync(async w =>
+    {
+        await w.ClickAsync(w.Button("New thread without a project"));
+        Assert.Same(w.Thread, Assert.Single(w.Model.Loose.Threads));
+        Assert.DoesNotContain(w.All<Button>(), b => Avalonia.Automation.AutomationProperties.GetName(b) is "Where to work" or "Start from an issue");
+        w.Shot("loose-new");
+        await w.SendAsync("hello");
+        await w.UntilAsync(() => w.Thread is { IsBusy: false, Entries.Count: 2 }, "an answer");
+        w.Shot("loose-answered");
+        w.Model.RemoveProjectCommand.Execute(w.Model.Projects[0]);
+        await w.Model.ConfirmCommand.ExecuteAsync(null);
+        await w.PumpAsync();
+        Assert.DoesNotContain(w.All<Button>(), b => b.Content as string == "Start without a project"); // The thread is still open.
+        w.Model.DeleteThreadCommand.Execute(w.Thread);
+        await w.Model.ConfirmCommand.ExecuteAsync(null);
+        await w.PumpAsync();
+        w.Shot("loose-welcome");
+        await w.ClickAsync(w.Button("Start without a project"));
+        Assert.Single(w.Model.Loose.Threads);
+    });
+
+    [Fact]
     public Task Files_in_an_answer_open_in_the_editor() => WindowHost.RunAsync(async w =>
     {
         // An editor that does not exist says so, which shows that the click got through.
@@ -117,7 +139,7 @@ public class WindowTests
         Assert.Same(rests, w.Model.Waiting.Threads.Single());
 
         await w.ClickAsync(w.Button("New thread"));
-        Assert.Equal(["repo", "second"], w.Model.Picker!.Items.Select(i => i.Title));
+        Assert.Equal(["repo", "second", "No project"], w.Model.Picker!.Items.Select(i => i.Title));
         w.Model.Picker.CancelCommand.Execute(null);
         w.Model.InboxSidebar = false;
         await w.PumpAsync();
