@@ -1,5 +1,5 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:c="using:Switchyard.App.Controls"
-             xmlns:vm="using:Switchyard.App.ViewModels" x:Class="Switchyard.App.Views.SettingsView" x:DataType="vm:MainViewModel" x:Name="Root">
+             xmlns:vm="using:Switchyard.App.ViewModels" xmlns:core="using:Switchyard.Core" x:Class="Switchyard.App.Views.SettingsView" x:DataType="vm:MainViewModel" x:Name="Root">
   <UserControl.Styles>
     <Style Selector="TextBlock.heading"><Setter Property="FontSize" Value="22" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="LetterSpacing" Value="-0.3" /></Style>
     <Style Selector="StackPanel.page"><Setter Property="MaxWidth" Value="700" /><Setter Property="Margin" Value="32,36,32,40" /><Setter Property="Spacing" Value="12" /></Style>
@@ -218,6 +218,7 @@
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                   <Button Classes="small" Content="Run now" Command="{Binding #ScheduleArea.((vm:ScheduleViewModel)DataContext).RunNowCommand}" CommandParameter="{Binding}" />
+                  <Button Classes="small" Content="Edit" Command="{Binding #ScheduleArea.((vm:ScheduleViewModel)DataContext).EditCommand}" CommandParameter="{Binding}" />
                   <Button Classes="small" Content="{Binding PauseLabel}" Command="{Binding #ScheduleArea.((vm:ScheduleViewModel)DataContext).TogglePauseCommand}" CommandParameter="{Binding}" />
                   <Button Classes="small" Content="Remove" Command="{Binding #ScheduleArea.((vm:ScheduleViewModel)DataContext).RemoveCommand}" CommandParameter="{Binding}" />
                 </StackPanel>
@@ -232,6 +233,8 @@
             <WrapPanel ItemSpacing="8" LineSpacing="8">
               <ComboBox ItemsSource="{Binding Projects}" SelectedItem="{Binding Project}" AutomationProperties.Name="Project"><ComboBox.ItemTemplate><DataTemplate x:DataType="vm:ProjectViewModel"><TextBlock Text="{Binding Project.Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
               <ComboBox ItemsSource="{Binding Agents}" SelectedItem="{Binding Agent}" DisplayMemberBinding="{ReflectionBinding Name}" AutomationProperties.Name="Agent" />
+              <ComboBox ItemsSource="{Binding Models}" SelectedItem="{Binding Model}" AutomationProperties.Name="Model"><ComboBox.ItemTemplate><DataTemplate x:DataType="core:ModelOption"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
+              <ComboBox ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}" IsVisible="{Binding Efforts.Count}" AutomationProperties.Name="Effort"><ComboBox.ItemTemplate><DataTemplate x:DataType="vm:EffortChoice"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
               <ComboBox ItemsSource="{x:Static vm:ThreadViewModel.Modes}" SelectedItem="{Binding Mode}" AutomationProperties.Name="Permissions"><ComboBox.ItemTemplate><DataTemplate x:DataType="vm:ModeChoice"><TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Description}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
               <ComboBox ItemsSource="{x:Static vm:ScheduleViewModel.AllDays}" SelectedItem="{Binding Days}" AutomationProperties.Name="Days"><ComboBox.ItemTemplate><DataTemplate x:DataType="vm:DaysChoice"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
               <TextBox Text="{Binding Time}" Width="80" AutomationProperties.Name="Time" />
@@ -239,7 +242,7 @@
             <CheckBox Content="In a worktree of its own, in projects that use git" IsChecked="{Binding UseWorktree}" />
             <TextBlock Classes="faint" FontSize="12" TextWrapping="Wrap" Text="When the agent has to ask you something, the thread waits for you." />
             <StackPanel Orientation="Horizontal" Spacing="8">
-              <Button Classes="primary" Content="Add" Command="{Binding SaveCommand}" />
+              <Button Classes="primary" Content="{Binding SaveLabel}" Command="{Binding SaveCommand}" />
               <Button Content="Cancel" Command="{Binding CancelCommand}" />
             </StackPanel>
           </StackPanel>

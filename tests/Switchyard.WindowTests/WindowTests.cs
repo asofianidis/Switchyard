@@ -553,6 +553,28 @@ public class WindowTests
     });
 
     [Fact]
+    public Task A_scheduled_task_is_added_and_edited() => WindowHost.RunAsync(async w =>
+    {
+        w.Model.ToggleSettingsCommand.Execute(null);
+        await w.PumpAsync(500);
+        w.Named<TabItem>("ScheduleSection").IsSelected = true;
+        await w.PumpAsync();
+        await w.ClickAsync(w.Button("Add a task"));
+        w.Named<TextBox>("TaskText").Focus();
+        await w.TypeAsync("Look at the dependencies");
+        await w.ClickAsync(w.Button("Add"));
+        var task = Assert.Single(w.Workspace.Settings.Schedule);
+        await w.ClickAsync(w.Button("Edit"));
+        w.Shot("schedule-edit");
+        Assert.Equal("Look at the dependencies", w.Named<TextBox>("TaskText").Text);
+        await w.ClickAsync(w.All<CheckBox>().Single());
+        await w.ClickAsync(w.Button("Save"));
+        Assert.Same(task, Assert.Single(w.Workspace.Settings.Schedule));
+        Assert.False(task.UseWorktree);
+        Assert.DoesNotContain(w.All<TextBox>(), t => t.Name == "TaskText");
+    });
+
+    [Fact]
     public Task Settings_open_and_close() => WindowHost.RunAsync(async w =>
     {
         w.Model.ToggleSettingsCommand.Execute(null);

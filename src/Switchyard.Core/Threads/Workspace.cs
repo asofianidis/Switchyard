@@ -100,8 +100,7 @@ public sealed class Workspace : IAsyncDisposable
 
     public ThreadController Start(ScheduledTask task, DateTime now)
     {
-        var defaults = Settings.For(task.ProviderId);
-        var thread = CreateThread(task.ProjectId, task.ProviderId, defaults.LastModel, defaults.LastEffort, task.Mode, task.UseWorktree && GitService.LooksLikeRepository(GetProject(task.ProjectId).Path),
+        var thread = CreateThread(task.ProjectId, task.ProviderId, task.Model, task.Effort, task.Mode, task.UseWorktree && GitService.LooksLikeRepository(GetProject(task.ProjectId).Path),
             title: $"{ThreadController.TitleFrom(task.Text)}, {now:MMM d}");
         (task.Since, task.LastThreadId) = (now, thread.Record.Id);
         SaveSettings();
