@@ -69,6 +69,23 @@ public sealed class Workspace : IAsyncDisposable
         return _threads[record.Id] = new ThreadController(this, record);
     }
 
+    /// <summary>What an agent remembers of a project, without the conversations that are already threads here.</summary>
+    public async Task<IReadOnlyList<PastSession>> ListSessionsAsync(Project project, string providerId)
+    {
+        var known = Threads.Select(t => t.Record).Where(r => r.NativeProviderId == providerId).Select(r => r.NativeSessionId).ToHashSet();
+        return [.. (await Catalog.Get(providerId).ListSessionsAsync(project.Path)).Where(s => !known.Contains(s.Id))];
+    }
+
+    /// <summary>A new thread that goes on with a conversation from outside of Switchyard.</summary>
+    public async Task<ThreadController> ContinueSessionAsync(Project project, string providerId, PastSession session, PermissionMode mode)
+    {
+        var events = new ConcurrentQueue<AgentEvent>();
+        await Catalog.Get(providerId).ReplayAsync(project.Path, session.Id, events.Enqueue);
+        var thread = CreateThread(project.Id, providerId, null, null, mode, false, title: ThreadController.TitleFrom(session.Title));
+        thread.Load(session.Id, [.. events]);
+        return thread;
+    }
+
     /// <summary>
     /// A new thread with the conversation as it was before one of the user's messages, and that message as its draft.
     /// It works in the same folder, so changes on disk are not taken back.

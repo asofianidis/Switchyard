@@ -66,6 +66,25 @@ public class WindowTests
     });
 
     [Fact]
+    public Task A_list_opens_narrows_down_and_closes() => WindowHost.RunAsync(async w =>
+    {
+        await w.UntilAsync(() => w.All<Button>().Any(b => b.Content as string == "Continue…"), "the button");
+        await w.ClickAsync(w.Button("Continue…"));
+        await w.UntilAsync(() => w.Model.Picker is { Status: not "Looking…" }, "an answer from the agent");
+        Assert.Equal("PickerFilter", w.Focused);
+        var chosen = "";
+        w.Model.Picker!.Add([new("Alpha", "Claude", "2d", () => { chosen = "Alpha"; return Task.CompletedTask; }), new("Beta\nmore", "Codex", null, () => { chosen = "Beta"; return Task.CompletedTask; })]);
+        await w.PumpAsync();
+        w.Shot("picker");
+        await w.TypeAsync("cod");
+        Assert.Single(w.Model.Picker.Items);
+        await w.PressAsync(PhysicalKey.Enter);
+        Assert.Equal("Beta", chosen);
+        Assert.Null(w.Model.Picker);
+        Assert.Equal("Input", w.Focused);
+    });
+
+    [Fact]
     public Task Picking_a_branch_switches_to_it() => WindowHost.RunAsync(async w =>
     {
         await w.UntilAsync(() => w.Model.Repository.BranchName == "main", "the branch");

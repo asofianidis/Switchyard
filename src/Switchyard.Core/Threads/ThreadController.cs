@@ -200,6 +200,56 @@ public sealed class ThreadController : IAsyncDisposable
         Touch();
     }
 
+    /// <summary>
+    /// Gives a queued message to the agent now. One that cannot take messages while it works is stopped, and then gets it.
+    /// </summary>
+    public async Task SendNowAsync(Prompt prompt)
+    {
+        IAgentSession session;
+        var entry = new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.User, Text = prompt.Text, Images = prompt.ImagePaths.Count > 0 ? prompt.ImagePaths : null };
+        lock (_gate)
+        {
+            // While it starts there is nobody to tell yet, and the message stays in line.
+            if (!_busy || _stopping || Status == ThreadStatus.Starting || _session is not { } live) return;
+            var at = Record.Queue.FindIndex(p => ReferenceEquals(p, prompt));
+            if (at < 0) return;
+            Record.Queue.RemoveAt(at);
+            Add(entry); // First, so that the answer comes after it.
+            session = live;
+        }
+        Touch();
+        bool taken;
+        try { taken = await session.SteerAsync(prompt.ForAgent()); }
+        catch (AgentException) { taken = false; }
+        if (taken) return;
+        lock (_gate)
+        {
+            Record.Entries.Remove(entry);
+            _byId.Remove(entry.Id);
+            if (_busy) Record.Queue.Insert(0, prompt);
+        }
+        if (!IsBusy) { Send(prompt); return; } // The turn ended meanwhile.
+        Touch();
+        try { await session.InterruptAsync(); }
+        catch (AgentException) { } // It stays first in line.
+    }
+
+    /// <summary>Fills a new thread with a conversation that the agent remembers, and goes on in that session.</summary>
+    internal void Load(string sessionId, IReadOnlyList<AgentEvent> events)
+    {
+        lock (_gate)
+        {
+            (Record.NativeSessionId, Record.NativeProviderId) = (sessionId, Record.ProviderId);
+            foreach (var e in events) Write(e);
+            foreach (var entry in Record.Entries)
+            {
+                entry.Streaming = false;
+                if (entry.Tool is { Status: ToolStatus.Running } tool) entry.Tool = tool with { Status = ToolStatus.Cancelled };
+            }
+        }
+        Touch();
+    }
+
     /// <summary>Sends the last message again, after a turn that failed.</summary>
     public void Retry()
     {
@@ -549,6 +599,39 @@ public sealed class ThreadController : IAsyncDisposable
         return entry;
     }
 
+    /// <summary>Adds what an event says to the transcript. False when it is about something else. Call under the lock.</summary>
+    bool Write(AgentEvent e)
+    {
+        switch (e)
+        {
+            case UserText u:
+                var key = $"{Record.NativeSessionId}/{u.ItemId}";
+                if (!_byId.TryGetValue(key, out var said)) Add(said = new ThreadEntry { Id = key, Kind = EntryKind.User, At = u.At ?? DateTimeOffset.Now });
+                said.Text += u.Text;
+                break;
+            case TextDelta d: GetOrAdd(d.ItemId, EntryKind.Assistant).Text += d.Text; break;
+            case TextCompleted d when d.Text.Length > 0:
+                var message = GetOrAdd(d.ItemId, EntryKind.Assistant);
+                message.Text = d.Text;
+                message.Streaming = false;
+                break;
+            case ReasoningDelta d: GetOrAdd(d.ItemId, EntryKind.Reasoning).Text += d.Text; break;
+            case ToolUpdated t: Merge(t); break;
+            case ToolOutputDelta t when _byId.TryGetValue($"{Record.NativeSessionId}/{t.ItemId}", out var running) && running.Tool is { } tool:
+                running.Tool = tool with { Output = Clip(tool.Output + t.Text) };
+                break;
+            case PlanUpdated p:
+                var lastUser = Record.Entries.FindLastIndex(x => x.Kind == EntryKind.User);
+                var plan = Record.Entries.Skip(lastUser + 1).FirstOrDefault(x => x.Kind == EntryKind.Plan);
+                if (plan is null) Add(plan = new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Plan });
+                plan.Plan = p.Steps;
+                break;
+            case Notice n: Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Notice, Text = n.Text }); break;
+            default: return false;
+        }
+        return true;
+    }
+
     void Apply(AgentEvent e)
     {
         if (_disposed) return;
@@ -558,29 +641,13 @@ public sealed class ThreadController : IAsyncDisposable
             switch (e)
             {
                 case SessionStarted s: Record.NativeSessionId = s.NativeSessionId; break;
+                case var said when Write(said): break;
                 case SessionLost when _busy && _prompt is not null:
                     Interlocked.Increment(ref _epoch); // The old process is about to exit; that is not a failure.
                     Status = ThreadStatus.Starting;
                     _ = RunAsync(_prompt, retry: true);
                     break;
                 case TurnStarted: _busy = true; Status = ThreadStatus.Running; break;
-                case TextDelta d: GetOrAdd(d.ItemId, EntryKind.Assistant).Text += d.Text; break;
-                case TextCompleted d when d.Text.Length > 0:
-                    var message = GetOrAdd(d.ItemId, EntryKind.Assistant);
-                    message.Text = d.Text;
-                    message.Streaming = false;
-                    break;
-                case ReasoningDelta d: GetOrAdd(d.ItemId, EntryKind.Reasoning).Text += d.Text; break;
-                case ToolUpdated t: Merge(t); break;
-                case ToolOutputDelta t when _byId.TryGetValue($"{Record.NativeSessionId}/{t.ItemId}", out var running) && running.Tool is { } tool:
-                    running.Tool = tool with { Output = Clip(tool.Output + t.Text) };
-                    break;
-                case PlanUpdated p:
-                    var lastUser = Record.Entries.FindLastIndex(x => x.Kind == EntryKind.User);
-                    var plan = Record.Entries.Skip(lastUser + 1).FirstOrDefault(x => x.Kind == EntryKind.Plan);
-                    if (plan is null) Add(plan = new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Plan });
-                    plan.Plan = p.Steps;
-                    break;
                 case InputRequested r: _requests.Add(r.Request); Status = ThreadStatus.NeedsInput; break;
                 case InputWithdrawn w:
                     if (_requests.Find(r => r.Id == w.RequestId) is not { } withdrawn) break;
@@ -597,7 +664,6 @@ public sealed class ThreadController : IAsyncDisposable
                     if (Record.Mode == opened.Options.Mode) Record.Mode = m.Mode;
                     SetOpenedMode(m.Mode);
                     break;
-                case Notice n: Add(new ThreadEntry { Id = Guid.NewGuid().ToString("n"), Kind = EntryKind.Notice, Text = n.Text }); break;
                 case TurnCompleted done: ended = done; break;
                 case SessionExited exit:
                     _session = null;

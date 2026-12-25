@@ -98,10 +98,11 @@ public sealed partial class AttachmentViewModel(string path, Action<AttachmentVi
     [RelayCommand] void Remove() => remove(this);
 }
 
-public sealed partial class QueuedViewModel(Prompt prompt, Action<QueuedViewModel> edit, Action<QueuedViewModel> remove) : ObservableObject
+public sealed partial class QueuedViewModel(Prompt prompt, Func<Prompt, Task> sendNow, Action<QueuedViewModel> edit, Action<QueuedViewModel> remove) : ObservableObject
 {
     public Prompt Prompt { get; } = prompt;
     public string Text { get; } = (prompt.ImagePaths.Count == 0 ? prompt.Text : $"{prompt.Text}  ({Prompt.Describe(prompt.ImagePaths)})").Trim();
+    [RelayCommand] Task SendNow() => sendNow(Prompt);
     [RelayCommand] void Edit() => edit(this);
     [RelayCommand] void Remove() => remove(this);
 }
@@ -341,7 +342,7 @@ public sealed partial class ThreadViewModel : ObservableObject
         if (!queued.SequenceEqual(Queue.Select(q => q.Prompt), ReferenceEqualityComparer.Instance))
         {
             Queue.Clear();
-            foreach (var prompt in queued) Queue.Add(new QueuedViewModel(prompt, q => { if (Controller.Unqueue(q.Prompt)) AddToDraft(q.Prompt); }, q => Controller.Unqueue(q.Prompt)));
+            foreach (var prompt in queued) Queue.Add(new QueuedViewModel(prompt, Controller.SendNowAsync, q => { if (Controller.Unqueue(q.Prompt)) AddToDraft(q.Prompt); }, q => Controller.Unqueue(q.Prompt)));
         }
         if (Controller.Record.Usage is { ContextTokens: > 0 } usage)
             UsageLabel = usage.ContextWindow is > 0 and var window ? $"{(double)usage.ContextTokens / window:P0} of context" : $"{usage.ContextTokens / 1000.0:0.#}k tokens";
@@ -401,7 +402,7 @@ public sealed partial class ThreadViewModel : ObservableObject
         Reveal?.Invoke(Entries.FirstOrDefault(e => e.Entry == _found));
     }
 
-    static string AgeOf(DateTimeOffset at) => (DateTimeOffset.Now - at) switch
+    internal static string AgeOf(DateTimeOffset at) => (DateTimeOffset.Now - at) switch
     {
         { TotalMinutes: < 1 } => "now",
         { TotalHours: < 1 } t => $"{t.TotalMinutes:0}m",

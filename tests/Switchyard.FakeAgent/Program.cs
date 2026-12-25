@@ -7,6 +7,7 @@ if (args.Contains("-p")) { FakeClaude.Run(args); return; }
 var codex = args is ["app-server"];
 var pending = new Dictionary<long, TaskCompletionSource<JsonNode?>>();
 var cancel = new TaskCompletionSource();
+string? steered = null;
 var gate = new object();
 string[] skills = [];
 var turns = 0;
@@ -78,7 +79,7 @@ async Task<string> Turn(string text)
     }
     if (text.StartsWith("$tidy")) { Say(string.Join(" ", skills)); return "end_turn"; }
     if (text.EndsWith("which mode")) { Say(Mode()); return "end_turn"; }
-    if (text.EndsWith("slow")) { Say("working"); await cancel.Task; return "cancelled"; }
+    if (text.EndsWith("slow")) { Say("working"); await cancel.Task; if (steered is null) return "cancelled"; Say(" steered: " + steered); return "end_turn"; }
     if (text.EndsWith("write"))
     {
         string outcome;
@@ -116,12 +117,20 @@ while (Console.In.ReadLine() is { } line)
     {
         case null: pending[id!.GetValue<long>()].SetResult(m["result"]); break;
         case "initialize":
-            Reply(new JsonObject { ["protocolVersion"] = 1, ["agentCapabilities"] = new JsonObject { ["loadSession"] = true }, ["authMethods"] = new JsonArray() });
+            Reply(new JsonObject { ["protocolVersion"] = 1, ["agentCapabilities"] = new JsonObject { ["loadSession"] = true, ["sessionCapabilities"] = new JsonObject { ["list"] = new JsonObject() } }, ["authMethods"] = new JsonArray() });
             break;
         case "session/new": Update(new JsonObject { ["sessionUpdate"] = "available_commands_update", ["availableCommands"] = new JsonArray(new JsonObject { ["name"] = "review", ["description"] = "Reviews" }) }); Reply(new JsonObject { ["sessionId"] = "s1", ["modes"] = Modes(), ["models"] = new JsonObject { ["currentModelId"] = "a", ["availableModels"] = new JsonArray(new JsonObject { ["modelId"] = "a", ["name"] = "Model A" }) } }); break;
         case "session/load":
             if (Environment.GetEnvironmentVariable("FAKE_NO_RESUME") == "1") { Fail(-32002, "unknown session"); break; }
+            Update(new JsonObject { ["sessionUpdate"] = "user_message_chunk", ["content"] = new JsonObject { ["type"] = "text", ["text"] = "asked before" } });
             Say("REPLAYED"); Reply(new JsonObject { ["modes"] = Modes() }); break;
+        case "session/list": Reply(new JsonObject { ["sessions"] = new JsonArray(new JsonObject { ["sessionId"] = p!["cursor"] is null ? "old1" : "old2", ["cwd"] = p["cwd"]!.DeepClone(), ["title"] = p["cursor"] is null ? "Older" : "Newer", ["updatedAt"] = p["cursor"] is null ? "2025-01-01T00:00:00Z" : "2025-02-01T00:00:00Z" }), ["nextCursor"] = p["cursor"] is null ? "2" : null }); break;
+        case "thread/list": Reply(new JsonObject { ["data"] = new JsonArray(new JsonObject { ["id"] = "t9", ["preview"] = "Fix it", ["updatedAt"] = 1735689600 }) }); break;
+        case "thread/read": Reply(new JsonObject { ["thread"] = new JsonObject { ["id"] = "t9", ["turns"] = new JsonArray(new JsonObject { ["id"] = "u0", ["startedAt"] = 1735689600, ["items"] = new JsonArray(
+            new JsonObject { ["type"] = "userMessage", ["id"] = "i1", ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "Fix it" }) },
+            new JsonObject { ["type"] = "commandExecution", ["id"] = "i2", ["command"] = "make", ["status"] = "completed", ["aggregatedOutput"] = "ok" },
+            new JsonObject { ["type"] = "agentMessage", ["id"] = "i3", ["text"] = "Fixed" }) }) } }); break;
+        case "turn/steer": steered = TextOf(p!["input"]!); Reply(new JsonObject { ["turnId"] = p["expectedTurnId"]!.DeepClone() }); cancel.TrySetResult(); break;
         case "session/set_mode": File.WriteAllText(modeFile, p!["modeId"]!.GetValue<string>()); Reply(new JsonObject()); break;
         case "session/cancel": cancel.TrySetResult(); break;
         case "session/prompt":

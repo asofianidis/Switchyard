@@ -463,6 +463,41 @@ public sealed partial class MainViewModel : ObservableObject
         return view;
     }
 
+    /// <summary>A list to choose from, over the window.</summary>
+    [ObservableProperty] public partial PickerViewModel? Picker { get; set; }
+
+    PickerViewModel OpenPicker(string title, string? note, string empty)
+    {
+        PickerViewModel picker = null!;
+        return Picker = picker = new PickerViewModel(title, note, empty, () => { if (Picker == picker) Picker = null; });
+    }
+
+    ProjectViewModel? CurrentProject => Projects.FirstOrDefault(p => Selected is not null && p.Threads.Contains(Selected));
+
+    [RelayCommand]
+    async Task ContinueEarlier(ProjectViewModel? project)
+    {
+        if ((project ?? CurrentProject) is not { } from) return;
+        var picker = OpenPicker("Continue a conversation", "These were started in this folder outside of Switchyard. Leave the other window before you go on here, or both will write to the same conversation.", "The agents on this computer remember no conversations in this folder.");
+        var problems = await Task.WhenAll(Workspace.AvailableProviders().Select(async provider =>
+        {
+            try
+            {
+                var sessions = await Workspace.ListSessionsAsync(from.Project, provider.Id);
+                picker.Add(sessions.Select(s => new PickerItem(s.Title, provider.Name, s.At == DateTimeOffset.MinValue ? null : ThreadViewModel.AgeOf(s.At), () => ContinueAsync(from, provider, s))));
+                return null;
+            }
+            catch (Exception e) when (e is AgentException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { return $"{provider.Name} could not be asked. {e.Message}"; }
+        }));
+        picker.Done(problems.OfType<string>().ToList() is { Count: > 0 } found ? string.Join('\n', found) : null);
+    }
+
+    async Task ContinueAsync(ProjectViewModel project, DriverInfo provider, PastSession session)
+    {
+        try { Open(project, await Workspace.ContinueSessionAsync(project.Project, provider.Id, session, Workspace.Settings.LastMode)); }
+        catch (Exception e) when (e is AgentException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { Report($"The conversation could not be opened. {e.Message}"); }
+    }
+
     async Task StartOnPullRequestAsync(PullRequest pr)
     {
         if (Projects.FirstOrDefault(p => Selected is not null && p.Threads.Contains(Selected)) is not { } project) return;

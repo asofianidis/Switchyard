@@ -44,7 +44,7 @@
                             Command="{Binding #Root.((vm:MainViewModel)DataContext).NewThreadCommand}" CommandParameter="{Binding}" />
                     <Button Classes="row" Command="{Binding ToggleCommand}" ToolTip.Tip="{Binding Project.Path}">
                       <Button.ContextMenu>
-                        <ContextMenu><MenuItem Header="Remove project…" Command="{Binding #Root.((vm:MainViewModel)DataContext).RemoveProjectCommand}" CommandParameter="{Binding}" /></ContextMenu>
+                        <ContextMenu><MenuItem Header="Continue a conversation…" Command="{Binding #Root.((vm:MainViewModel)DataContext).ContinueEarlierCommand}" CommandParameter="{Binding}" /><MenuItem Header="Remove project…" Command="{Binding #Root.((vm:MainViewModel)DataContext).RemoveProjectCommand}" CommandParameter="{Binding}" /></ContextMenu>
                       </Button.ContextMenu>
                       <TextBlock Text="{Binding Project.Name}" Classes="soft title" TextTrimming="CharacterEllipsis" />
                     </Button>
@@ -145,6 +145,35 @@
         </DockPanel>
       </Border>
     </Panel>
+
+    <Border Grid.ColumnSpan="2" Background="#80000000" IsVisible="{Binding Picker, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <Border Classes="card" Width="560" MaxHeight="560" Padding="16" Margin="20" VerticalAlignment="Center" HorizontalAlignment="Center" DataContext="{Binding Picker}" x:DataType="vm:PickerViewModel">
+        <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
+          <TextBlock Text="{Binding Title}" Classes="title" FontSize="14" />
+          <TextBlock Grid.Row="1" Text="{Binding Note}" Classes="soft" TextWrapping="Wrap" Margin="0,8,0,0" IsVisible="{Binding Note, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBox Grid.Row="2" x:Name="PickerFilter" Text="{Binding Filter}" PlaceholderText="Filter" Margin="0,12,0,8" KeyDown="Picker_KeyDown" />
+          <Panel Grid.Row="3" MinHeight="120">
+            <TextBlock Text="{Binding Status}" Classes="faint" Margin="10,6" IsVisible="{Binding Status, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <ScrollViewer IsVisible="{Binding !Busy}">
+              <ItemsControl ItemsSource="{Binding Items}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:PickerItem">
+                    <Button Classes="row" Margin="0,1" Command="{Binding #PickerFilter.((vm:PickerViewModel)DataContext).ChooseCommand}" CommandParameter="{Binding}">
+                      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+                        <TextBlock Text="{Binding Title, Converter={x:Static v:Labels.OneLine}}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />
+                        <TextBlock Grid.Column="1" Text="{Binding Aside}" Classes="faint" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Detail}" Classes="faint" FontSize="11" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                      </Grid>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Panel>
+          <Button Grid.Row="4" Content="Cancel" HorizontalAlignment="Right" Margin="0,12,0,0" Command="{Binding CancelCommand}" />
+        </Grid>
+      </Border>
+    </Border>
 
     <Border Grid.ColumnSpan="2" Background="#80000000" IsVisible="{Binding ConfirmText, Converter={x:Static ObjectConverters.IsNotNull}}">
       <Border Classes="card" Width="420" Padding="20" VerticalAlignment="Center" HorizontalAlignment="Center">

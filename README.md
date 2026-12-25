@@ -18,6 +18,7 @@ It needs `git`, [`gh`](https://cli.github.com) for pull requests, and at least o
 
 - **Threads side by side.** Up to four conversations next to each other, each with its own agent, model and permission mode. Pin, filter and search them in the sidebar.
 - **One task, several agents.** Send the same message to several, each in its own worktree, then keep the one you like.
+- **Pick up where you left off.** Continue a conversation that began in the agent's own command line, and send a message to an agent while it works.
 - **Review.** See uncommitted work, any commit, or what one turn changed, and take a turn back. Select lines to comment on them for the agent, or to commit only those.
 - **Pull requests.** Open, check, comment on and merge them, or start a thread on one.
 - **Terminal.** Your own shell in the thread's folder, with Ctrl+`.

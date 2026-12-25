@@ -66,6 +66,31 @@ public sealed class CodexDriver(AppSettings settings) : CliDriver(settings)
         return CommandsFor(await ListSkillsAsync(peer, folder, ct));
     }
 
+    public override async Task<IReadOnlyList<PastSession>> ListSessionsAsync(string folder, CancellationToken ct = default)
+    {
+        var env = await EnvironmentAsync();
+        await using var peer = await ConnectAsync(Require(env), folder, env, _ => { }, ct);
+        var result = await peer.RequestAsync("thread/list", new JsonObject { ["cwd"] = folder, ["limit"] = 50, ["sortKey"] = "updated_at" }, TimeSpan.FromSeconds(30), ct);
+        return [.. result.Items("data").Where(t => t.Str("id") is not null && !t.Flag("ephemeral")).Select(t => new PastSession(t.Str("id")!,
+            t.Str("name") is { Length: > 0 } name ? name : t.Str("preview") is { Length: > 0 } preview ? preview : "Conversation", DateTimeOffset.FromUnixTimeSeconds(t.Long("updatedAt") ?? 0)))];
+    }
+
+    public override async Task ReplayAsync(string folder, string sessionId, Action<AgentEvent> emit, CancellationToken ct = default)
+    {
+        var env = await EnvironmentAsync();
+        CodexSession session = null!;
+        await using var peer = await ConnectAsync(Require(env), folder, env, p => session = new CodexSession(p, new SessionOptions(folder, null, null, PermissionMode.Ask, null), emit), ct);
+        var result = await peer.RequestAsync("thread/read", new JsonObject { ["threadId"] = sessionId, ["includeTurns"] = true }, TimeSpan.FromSeconds(60), ct);
+        foreach (var turn in result.Obj("thread").Items("turns"))
+        foreach (var item in turn.Items("items"))
+        {
+            if (item.Str("type") == "userMessage")
+                emit(new UserText(item.Str("id") ?? "", string.Join("\n\n", item.Items("content").Select(c => c.Str("type") == "text" ? c.Str("text") : c.Str("type") is "image" or "localImage" ? "(image)" : null).OfType<string>()),
+                    turn.Long("startedAt") is { } at ? DateTimeOffset.FromUnixTimeSeconds(at) : null));
+            else session.OnItem(item, true);
+        }
+    }
+
     protected override async Task<ProviderStatus> InspectAsync(ProviderStatus status, Dictionary<string, string> env, CancellationToken ct)
     {
         await using var peer = await ConnectAsync(status.ExecutablePath!, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), env, _ => { }, ct);
@@ -179,12 +204,26 @@ sealed class CodexSession : IAgentSession
             prompt = prompt with { Text = $"${skill.Name} {rest}".TrimEnd() };
             input.Add(new JsonObject { ["type"] = "skill", ["name"] = skill.Name, ["path"] = skill.Path });
         }
-        if (prompt.Text.Length > 0) input.Insert(0, new JsonObject { ["type"] = "text", ["text"] = prompt.Text });
-        foreach (var image in prompt.ImagePaths) input.Add(new JsonObject { ["type"] = "localImage", ["path"] = image });
+        AddTo(input, prompt);
         var parameters = new JsonObject { ["threadId"] = _threadId, ["input"] = input };
         if (Model is { } model) parameters["model"] = model;
         if (_options.Effort is { Length: > 0 } effort) parameters["effort"] = effort;
         await _peer.RequestAsync("turn/start", parameters, TimeSpan.FromSeconds(90));
+    }
+
+    static JsonArray AddTo(JsonArray input, Prompt prompt)
+    {
+        if (prompt.Text.Length > 0) input.Insert(0, new JsonObject { ["type"] = "text", ["text"] = prompt.Text });
+        foreach (var image in prompt.ImagePaths) input.Add(new JsonObject { ["type"] = "localImage", ["path"] = image });
+        return input;
+    }
+
+    public async Task<bool> SteerAsync(Prompt prompt)
+    {
+        if (_turnId is not { } turn || _stopRequested || prompt.Text.StartsWith('/')) return false;
+        // Refused when the turn has just ended, or cannot be steered, as during a review.
+        try { await _peer.RequestAsync("turn/steer", new JsonObject { ["threadId"] = _threadId, ["expectedTurnId"] = turn, ["input"] = AddTo([], prompt) }, TimeSpan.FromSeconds(30)); return true; }
+        catch (RpcException) { return false; }
     }
 
     public async Task InterruptAsync()
@@ -246,7 +285,7 @@ sealed class CodexSession : IAgentSession
         if (windows.Count > 0) _emit(new LimitsUpdated(windows));
     }
 
-    void OnItem(JsonObject item, bool done)
+    internal void OnItem(JsonObject item, bool done)
     {
         var id = item.Str("id") ?? "";
         ToolStatus? status = item.Str("status") switch
