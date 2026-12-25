@@ -20,6 +20,32 @@ public class ComposerHelpTests
         Assert.Equal(start < 0 ? null : new CompletionToken(start, query, command), Completion.At(text, caret));
 
     [Fact]
+    public async Task Saved_prompts_are_kept_and_found_with_a_slash()
+    {
+        await using var host = new TestHost();
+        string? problem = null;
+        var prompts = new PromptsViewModel(host.Workspace, p => problem = p);
+        void Save(string name, string text) { (prompts.Name, prompts.Text) = (name, text); prompts.SaveCommand.Execute(null); }
+        prompts.AddCommand.Execute(null);
+        Save("Review it", "Look for bugs.\nThen fix them.");
+        Save("review  IT", "Again");
+        Assert.Contains("already has that name", problem);
+        prompts.CancelCommand.Execute(null);
+        prompts.EditCommand.Execute(Assert.Single(prompts.Prompts));
+        Save("Review it", "Look for bugs."); // Its own name is not taken.
+        Assert.Equal(new SavedPrompt("Review it", "Look for bugs."), Assert.Single(host.Workspace.Store.LoadSettings().Prompts));
+
+        host.Workspace.Settings.CommandCache[$"acp/{host.Project.Id}"] = [new("review", "The agent's own")];
+        var thread = new ThreadViewModel(host.Workspace, host.Thread("acp")) { Draft = "/rev" };
+        await thread.SuggestAsync(thread.Draft, 4, loadCommands: false);
+        Assert.Equal(["/review", "/review-it"], thread.Suggestions.Select(s => s.Text));
+        Assert.Equal("Look for bugs. ".Length, thread.Accept(thread.Suggestions[1]));
+        Assert.Equal("Look for bugs. ", thread.Draft);
+        prompts.RemoveCommand.Execute(prompts.Prompts[0]);
+        Assert.Empty(host.Workspace.GetPrompts());
+    }
+
+    [Fact]
     public void Files_with_a_matching_name_come_first()
     {
         string[] files = ["model/readme.md", "src/deep/Model.cs", "src/MyModel.cs", "Model.cs", "a b/other.txt"];

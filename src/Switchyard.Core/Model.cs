@@ -187,6 +187,14 @@ public sealed class ScheduledTask
     public bool IsDue(DateTime now) => !Paused && On(now.DayOfWeek) && now.Date + Time.ToTimeSpan() is var at && at > Since && at <= now;
 }
 
+/// <summary>A message of the user's own to use again.</summary>
+public sealed record SavedPrompt(string Name, string Text)
+{
+    /// <summary>What to type after a slash to find it.</summary>
+    [JsonIgnore]
+    public string Command => string.Join('-', Name.ToLowerInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+}
+
 public enum AppTheme { System, Light, Dark }
 
 public sealed class AppSettings
@@ -217,6 +225,7 @@ public sealed class AppSettings
     public bool CheckForUpdates { get; set; } = true;
 
     public List<ScheduledTask> Schedule { get; set; } = [];
+    public List<SavedPrompt> Prompts { get; set; } = [];
 
     /// <summary>Closing the window leaves the app running, with an icon to bring it back.</summary>
     public bool KeepRunning { get; set; }

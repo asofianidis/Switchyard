@@ -6,7 +6,7 @@ namespace Switchyard.App.Controls;
 
 public enum IconKind
 {
-    None, Agent, ArrowDown, ArrowLeft, ArrowUp, Attach, Branch, Check, ChevronDown, ChevronRight, Clock, Close, Code, Columns, Compare, Copy, Dot, Edit, File, Filter, Folder, FolderPlus,
+    None, Agent, ArrowDown, ArrowLeft, ArrowUp, Attach, Bookmark, Branch, Check, ChevronDown, ChevronRight, Clock, Close, Code, Columns, Compare, Copy, Dot, Edit, File, Filter, Folder, FolderPlus,
     Globe, Info, Issue, Minus, More, Panel, Plus, PullRequest, Refresh, Search, Settings, Shield, Terminal, Undo,
 }
 
@@ -25,6 +25,7 @@ public sealed class Icon : Control
         IconKind.ArrowLeft => "M19 12H5M11 6L5 12L11 18",
         IconKind.ArrowUp => "M12 19V5M6 11L12 5L18 11",
         IconKind.Attach => "M19.5 11.5L12 19A4.6 4.6 0 0 1 5.5 12.5L13 5A3.1 3.1 0 0 1 17.4 9.4L10.2 16.6A1.5 1.5 0 0 1 8 14.5L14.5 8",
+        IconKind.Bookmark => "M7 4.5H17V19.5L12 15.5L7 19.5Z",
         IconKind.Branch => "M7 3.5A2.5 2.5 0 0 1 7 8.5A2.5 2.5 0 0 1 7 3.5ZM7 15.5A2.5 2.5 0 0 1 7 20.5A2.5 2.5 0 0 1 7 15.5ZM17 5.5A2.5 2.5 0 0 1 17 10.5A2.5 2.5 0 0 1 17 5.5ZM7 8.5V15.5M17 10.5C17 14.5 7 11.5 7 15.5",
         IconKind.Check => "M5 12.5L10 17.5L19 7",
         IconKind.ChevronDown => "M7 10L12 15L17 10",

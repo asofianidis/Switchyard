@@ -218,6 +218,8 @@ public sealed partial class ThreadView : UserControl
         Input.CaretIndex = Input.Text?.Length ?? 0;
     }
 
+    void SavePrompt_Click(object? sender, RoutedEventArgs e) { if ((sender as Control)?.DataContext is UserEntry message && Model is { } pane) pane.Main.SaveAsPrompt(message.Entry.Text); }
+
     void Fork_Click(object? sender, RoutedEventArgs e) { if ((sender as Control)?.DataContext is UserEntry message && Model is { Selected: { } thread } pane) pane.Main.Fork(thread, message.Entry); }
 
     void Input_KeyDown(object? sender, KeyEventArgs e)

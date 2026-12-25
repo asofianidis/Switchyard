@@ -51,6 +51,7 @@
         <Button Classes="quiet small" Content="View changes" Click="ShowChanges_Click" IsVisible="{Binding HasChanges}" ToolTip.Tip="Show what this turn changed on disk" />
         <Button Classes="quiet small" Content="{Binding ChangesAction}" Click="Changes_Click" ToolTip.Tip="{Binding ChangesTip}" IsVisible="{Binding ChangesAction, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <Button Classes="quiet small" Content="Use again" Click="UseAgain_Click" ToolTip.Tip="Copy it into the message box" />
+        <Button Classes="quiet small" Content="Save prompt" Click="SavePrompt_Click" ToolTip.Tip="Keep it among your saved prompts" />
         <Button Classes="quiet small" Content="Fork" Click="Fork_Click" ToolTip.Tip="Change it and go on from here in a new thread. Files stay as they are now" />
       </StackPanel>
      </StackPanel>
@@ -378,7 +379,10 @@
               <TextBox x:Name="Input" Classes="bare" Text="{Binding Draft}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="260" Padding="16,14,16,8" FontSize="14"
                        PlaceholderText="{Binding #Root.((vm:PaneViewModel)DataContext).Main.ComposerHint}" />
               <Grid ColumnDefinitions="Auto,*,Auto" Margin="8,0,8,8">
-                <Button Classes="icon" Click="Attach_Click" ToolTip.Tip="Attach images or files" AutomationProperties.Name="Attach"><c:Icon Kind="Attach" /></Button>
+                <StackPanel Orientation="Horizontal">
+                  <Button Classes="icon" Click="Attach_Click" ToolTip.Tip="Attach images or files" AutomationProperties.Name="Attach"><c:Icon Kind="Attach" /></Button>
+                  <Button Classes="icon" Command="{Binding #Root.((vm:PaneViewModel)DataContext).Main.ShowPromptsCommand}" CommandParameter="{Binding}" ToolTip.Tip="Saved prompts" AutomationProperties.Name="Saved prompts"><c:Icon Kind="Bookmark" /></Button>
+                </StackPanel>
                 <WrapPanel Grid.Column="1" VerticalAlignment="Center" Margin="2,0,8,0">
                   <!-- Agent, model and effort are one choice. -->
                   <Button x:Name="ModelButton" Classes="pill" ToolTip.Tip="{Binding ModelTip}" AutomationProperties.Name="Model">
