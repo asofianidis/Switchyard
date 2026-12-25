@@ -1147,6 +1147,25 @@ public sealed partial class MainViewModel : ObservableObject
     public string VersionLabel => $"Switchyard {Updates.Current}";
     [RelayCommand] void OpenUpdate() => Platform.OpenLink(Update?.Url);
 
+    /// <summary>Downloads the new version and opens it. Installing it stays with the user, because it ends the agents that are working.</summary>
+    [RelayCommand]
+    async Task DownloadUpdate()
+    {
+        if (Update?.File is not { } file) return;
+        try
+        {
+            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            var path = await new Updates().DownloadAsync(file, folder, new Progress<double>(part => { if (DownloadUpdateCommand.IsRunning) UpdateStatus = $"Downloading… {part:P0}"; }));
+            UpdateStatus = $"{file.Name} is in your Downloads folder.";
+            Platform.OpenInstaller(path);
+        }
+        catch (HttpRequestException e)
+        {
+            UpdateStatus = $"The download failed. {e.Message}";
+            Log.Write($"Could not download the new version: {e.Message}");
+        }
+    }
+
     public bool CheckForUpdates
     {
         get => Workspace.Settings.CheckForUpdates;

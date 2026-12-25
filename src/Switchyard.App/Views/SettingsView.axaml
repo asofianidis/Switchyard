@@ -362,6 +362,7 @@
             <Border Classes="divider" />
             <WrapPanel Margin="16,12" ItemSpacing="8" LineSpacing="8">
               <Button Classes="small" Content="Check now" Command="{Binding FindUpdateCommand}" />
+              <Button Classes="small" Content="Download and open" Command="{Binding DownloadUpdateCommand}" IsVisible="{Binding Update.File, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" ToolTip.Tip="Quit Switchyard before you install it" />
               <Button Classes="small" Content="Open the download page" Command="{Binding OpenUpdateCommand}" IsVisible="{Binding Update, Converter={x:Static ObjectConverters.IsNotNull}}" />
               <Button Classes="small" Content="Open the log folder" Command="{Binding OpenLogCommand}" ToolTip.Tip="Errors are written there. Your conversations are not" />
               <TextBlock Text="{Binding UpdateStatus}" Classes="faint" VerticalAlignment="Center" />

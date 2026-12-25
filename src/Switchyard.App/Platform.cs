@@ -17,6 +17,9 @@ static class Platform
     public static void OpenImage(string path) { if (File.Exists(path)) Open(path); }
     public static void OpenFolder(string path) { if (Directory.Exists(path)) Open(path); }
 
+    /// <summary>Opens a download of a new version: the disk image, or the installer. On Linux the folder it is in, because each system installs in its own way.</summary>
+    public static void OpenInstaller(string path) => Open(OperatingSystem.IsLinux() ? Path.GetDirectoryName(path)! : path);
+
     static void Open(string target)
     {
         try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose(); }

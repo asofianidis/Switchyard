@@ -67,11 +67,27 @@ jobs:
             echo "NOTARY_PROFILE=switchyard"
             echo "NOTARY_KEYCHAIN=$keychain"
           } >> "$GITHUB_ENV"
+      # Real signing needs a certificate that the project does not have. This one is made up, and shows on pull requests that the signing itself works.
+      - name: Prepare a trial of Windows signing
+        if: runner.os == 'Windows' && github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=Switchyard trial" -CertStoreLocation Cert:\CurrentUser\My
+          $signtool = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1).FullName
+          $command = "$env:RUNNER_TEMP\sign.cmd"
+          "@`"$signtool`" sign /q /fd sha256 /sha1 $($certificate.Thumbprint) %1" | Set-Content $command
+          "SIGN_COMMAND=$($command -replace '\\', '/')" >> $env:GITHUB_ENV
       - name: Package
         shell: bash
         env:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: packaging/package.sh ${{ matrix.rid }} ${TAG:+"${TAG#v}"}
+      - name: Check the trial signature
+        if: runner.os == 'Windows' && github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          $signer = (Get-AuthenticodeSignature (Get-Item artifacts/*-setup.exe)).SignerCertificate.Subject
+          if ($signer -ne "CN=Switchyard trial") { throw "The installer is signed by '$signer'" }
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.rid }}
