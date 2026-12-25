@@ -9,6 +9,8 @@ public sealed record TurnStarted : AgentEvent;
 public sealed record TextDelta(string ItemId, string Text) : AgentEvent;
 /// <summary>The authoritative full text of an item; replaces any streamed deltas.</summary>
 public sealed record TextCompleted(string ItemId, string Text) : AgentEvent;
+/// <summary>Part of what the user said in a conversation that is being read back.</summary>
+public sealed record UserText(string ItemId, string Text, DateTimeOffset? At = null) : AgentEvent;
 public sealed record ReasoningDelta(string ItemId, string Text) : AgentEvent;
 /// <summary>Adds a tool call or merges into it: null fields keep their earlier value.</summary>
 public sealed record ToolUpdated(string ItemId, ToolKind? Kind = null, string? Title = null, string? Detail = null,
@@ -97,6 +99,9 @@ public interface IAgentSession : IAsyncDisposable
     Task InterruptAsync();
     Task AnswerAsync(string requestId, InputAnswer answer);
 
+    /// <summary>Hands the agent a message while it works. False when it cannot take one now.</summary>
+    Task<bool> SteerAsync(Prompt prompt) => Task.FromResult(false);
+
     /// <summary>A denial can carry the user's note. Otherwise the note follows as a message of its own.</summary>
     bool DenialTakesNote => false;
 
@@ -118,6 +123,9 @@ public sealed record DriverInfo(string Id, string Name, string Subscription, str
     public IReadOnlyList<ModelOption> FallbackModels { get; init; } = [];
 }
 
+/// <summary>A conversation the agent itself remembers, for example from its own command line.</summary>
+public sealed record PastSession(string Id, string Title, DateTimeOffset At);
+
 public interface IAgentDriver
 {
     DriverInfo Info { get; }
@@ -129,6 +137,12 @@ public interface IAgentDriver
 
     /// <summary>The slash commands in a folder, without sending anything. Null when only a conversation can tell.</summary>
     Task<IReadOnlyList<AgentCommand>?> ListCommandsAsync(string folder, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<AgentCommand>?>(null);
+
+    /// <summary>Earlier conversations in a folder, the latest first. Empty when the agent cannot tell.</summary>
+    Task<IReadOnlyList<PastSession>> ListSessionsAsync(string folder, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<PastSession>>([]);
+
+    /// <summary>Tells what was said and done in one of them, as events.</summary>
+    Task ReplayAsync(string folder, string sessionId, Action<AgentEvent> emit, CancellationToken ct = default) => throw new AgentException($"{Info.Name} cannot show earlier conversations.");
 }
 
 public class AgentException(string message) : Exception(message);

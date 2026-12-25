@@ -54,6 +54,7 @@ public sealed partial class MainWindow : Window
         model.PropertyChanged += (_, change) => { if (change.PropertyName is nameof(MainViewModel.ShowPanel) or nameof(MainViewModel.Selected)) ShowPanel(model); };
         ShowTerminal(model);
         model.PropertyChanged += (_, change) => { if (change.PropertyName == nameof(MainViewModel.Terminal)) ShowTerminal(model); };
+        model.PropertyChanged += (_, change) => { if (change.PropertyName == nameof(MainViewModel.Picker)) Dispatcher.UIThread.Post(() => { if (model.Picker is null) model.ActivePane.Focus(); else PickerFilter.Focus(); }, DispatcherPriority.Background); };
         model.ShowWindowRequested += () => { if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); };
         model.Panes.CollectionChanged += (_, _) => FitPanel();
     }
@@ -93,7 +94,7 @@ public sealed partial class MainWindow : Window
     void OnKey(object? sender, KeyEventArgs e)
     {
         var command = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
-        if (Model is not { } model) return;
+        if (Model is not { Picker: null } model) return;
         if (e is { KeyModifiers: KeyModifiers.Control, Key: Key.OemTilde } && !model.ShowSettings)
         {
             model.ToggleTerminalCommand.Execute(null);
@@ -128,6 +129,15 @@ public sealed partial class MainWindow : Window
         if (Model is not { } model) return;
         if (e.Key == Key.Escape) model.ClearSearchCommand.Execute(null);
         else if (e.Key == Key.Enter && model.SearchHits.Count > 0) model.OpenHitCommand.Execute(model.SearchHits[0]);
+        else return;
+        e.Handled = true;
+    }
+
+    void Picker_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (Model?.Picker is not { } picker) return;
+        if (e.Key == Key.Escape) picker.CancelCommand.Execute(null);
+        else if (e.Key == Key.Enter && picker.Items.Count > 0) picker.ChooseCommand.Execute(picker.Items[0]);
         else return;
         e.Handled = true;
     }

@@ -33,6 +33,16 @@ public sealed class AcpDriver(DriverInfo info, AcpLaunch launch, AppSettings set
         }
     }
 
+    async Task<T> AskAsync<T>(string folder, Action<AgentEvent> emit, Func<AcpSession, Task<T>> question)
+    {
+        var env = await EnvironmentAsync();
+        await using var session = new AcpSession(AgentProcess.Create(Require(env), launch.Arguments, folder, env), new SessionOptions(folder, null, null, PermissionMode.Ask, null), info, launch.AuthMethod, emit);
+        return await question(session);
+    }
+
+    public override Task<IReadOnlyList<PastSession>> ListSessionsAsync(string folder, CancellationToken ct = default) => AskAsync(folder, _ => { }, s => s.ListAsync(ct));
+    public override Task ReplayAsync(string folder, string sessionId, Action<AgentEvent> emit, CancellationToken ct = default) => AskAsync(folder, emit, s => s.ReplayAsync(sessionId, ct));
+
     internal static string ImageType(string path) => MimeType(path);
 }
 
@@ -56,6 +66,7 @@ sealed partial class AcpSession : IAgentSession
     string _sessionId = "";
     bool _images;
     volatile bool _replaying;
+    bool _readingBack;
     /// <summary>Segments restart at zero with each process, and a resumed session keeps its id, so messages need a prefix of their own.</summary>
     readonly string _run = Guid.NewGuid().ToString("n")[..8];
     int _segment;
@@ -79,7 +90,7 @@ sealed partial class AcpSession : IAgentSession
     [GeneratedRegex(@"https://\S+")]
     private static partial Regex Url();
 
-    public async Task StartAsync(CancellationToken ct)
+    async Task<JsonObject?> ConnectAsync(CancellationToken ct)
     {
         _process.Start();
         var hello = await _peer.RequestAsync("initialize", new JsonObject
@@ -97,13 +108,46 @@ sealed partial class AcpSession : IAgentSession
             try { await _peer.RequestAsync("authenticate", new JsonObject { ["methodId"] = _authMethod }, TimeSpan.FromMinutes(3), ct); }
             catch (RpcException e) { throw SignInNeeded(e.Message); }
         }
+        return capabilities;
+    }
 
+    public async Task StartAsync(CancellationToken ct)
+    {
+        var capabilities = await ConnectAsync(ct);
         JsonNode? session;
         try { session = await OpenSessionAsync(capabilities, ct); }
         catch (RpcException e) when (e.Code == AuthRequired) { throw SignInNeeded(e.Message); }
         _emit(new SessionStarted(_sessionId));
         await ConfigureAsync(session, ct);
         _ready = true;
+    }
+
+    /// <summary>Empty unless the agent can both list its sessions and tell what was said in them.</summary>
+    public async Task<IReadOnlyList<PastSession>> ListAsync(CancellationToken ct)
+    {
+        var capabilities = await ConnectAsync(ct);
+        if (capabilities.Obj("sessionCapabilities")?.ContainsKey("list") != true || !capabilities.Flag("loadSession")) return [];
+        var found = new List<PastSession>();
+        string? cursor = null;
+        do
+        {
+            var parameters = new JsonObject { ["cwd"] = _options.WorkingDirectory };
+            if (cursor is not null) parameters["cursor"] = cursor;
+            var page = await _peer.RequestAsync("session/list", parameters, TimeSpan.FromSeconds(30), ct);
+            found.AddRange(page.Items("sessions").Where(s => s.Str("sessionId") is not null).Select(s => new PastSession(s.Str("sessionId")!, s.Str("title") is { Length: > 0 } title ? title : "Conversation",
+                DateTimeOffset.TryParse(s.Str("updatedAt"), out var at) ? at : DateTimeOffset.MinValue)));
+            cursor = page.Str("nextCursor") is { } next && next != cursor ? next : null;
+        } while (cursor is not null && found.Count < 50);
+        return [.. found.OrderByDescending(s => s.At).Take(50)];
+    }
+
+    public async Task<bool> ReplayAsync(string id, CancellationToken ct)
+    {
+        await ConnectAsync(ct);
+        _sessionId = id;
+        _readingBack = true;
+        await _peer.RequestAsync("session/load", new JsonObject { ["cwd"] = _options.WorkingDirectory, ["mcpServers"] = new JsonArray(), ["sessionId"] = id }, TimeSpan.FromMinutes(2), ct);
+        return true;
     }
 
     AgentException SignInNeeded(string reason) =>
@@ -303,6 +347,10 @@ sealed partial class AcpSession : IAgentSession
         if (_replaying) return;
         switch (kind)
         {
+            case "user_message_chunk" when _readingBack:
+                if (_lastChunk != 'u') { _segment++; _lastChunk = 'u'; }
+                _emit(new UserText($"{_run}:{_segment}:u", update.Obj("content").Str("text") ?? ""));
+                break;
             case "agent_message_chunk" or "agent_thought_chunk":
                 // Chunks carry no required id, so a run of the same kind is one message.
                 if (_lastChunk != kind[6]) { _segment++; _lastChunk = kind[6]; }

@@ -73,6 +73,10 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
         return found;
     }
 
+    async Task<string> HomeAsync() => (await EnvironmentAsync()).GetValueOrDefault("CLAUDE_CONFIG_DIR") is { Length: > 0 } home ? home : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+    public override async Task<IReadOnlyList<PastSession>> ListSessionsAsync(string folder, CancellationToken ct = default) { var home = await HomeAsync(); return await Task.Run(() => ClaudeHistory.List(home, folder), ct); }
+    public override async Task ReplayAsync(string folder, string sessionId, Action<AgentEvent> emit, CancellationToken ct = default) { var home = await HomeAsync(); await Task.Run(() => ClaudeHistory.Replay(home, folder, sessionId, emit), ct); }
+
     internal static string ModeName(PermissionMode mode) => mode switch
     {
         PermissionMode.AutoEdit => "acceptEdits",
@@ -142,7 +146,22 @@ sealed class ClaudeSession : IAgentSession
         finally { _controls.TryRemove(id, out _); }
     }
 
-    public async Task SendAsync(Prompt prompt)
+    public Task SendAsync(Prompt prompt)
+    {
+        _interrupted = false;
+        _inTurn = true;
+        return WriteAsync(prompt);
+    }
+
+    /// <summary>Claude Code passes a message on between two steps of the turn, or starts a turn with it if this one has just ended.</summary>
+    public async Task<bool> SteerAsync(Prompt prompt)
+    {
+        if (!_inTurn || _interrupted || prompt.Text.StartsWith('/')) return false;
+        await WriteAsync(prompt);
+        return true;
+    }
+
+    Task WriteAsync(Prompt prompt)
     {
         var content = new JsonArray();
         foreach (var image in prompt.ImagePaths)
@@ -152,9 +171,7 @@ sealed class ClaudeSession : IAgentSession
                 ["source"] = new JsonObject { ["type"] = "base64", ["media_type"] = ClaudeDriver.ImageType(image), ["data"] = Convert.ToBase64String(ClaudeDriver.ReadImage(image)) },
             });
         if (prompt.Text.Length > 0) content.Add(new JsonObject { ["type"] = "text", ["text"] = prompt.Text });
-        _interrupted = false;
-        _inTurn = true;
-        await _process.SendAsync(new JsonObject
+        return _process.SendAsync(new JsonObject
         {
             ["type"] = "user",
             ["message"] = new JsonObject { ["role"] = "user", ["content"] = content },
@@ -369,7 +386,7 @@ sealed class ClaudeSession : IAgentSession
                 if (hidden.Name != "AskUserQuestion") continue;
                 title = failed ? "Question skipped" : "Question answered"; // The card is gone, so this row keeps the answer.
             }
-            var output = block.Str("content") ?? string.Join('\n', block.Items("content").Select(c => c.Str("text")).Where(t => t is not null));
+            var output = ClaudeTools.OutputOf(block);
             _emit(new ToolUpdated(id, Title: title, Output: output, Status: failed ? ToolStatus.Failed : ToolStatus.Completed));
         }
     }
@@ -435,6 +452,8 @@ static class ClaudeTools
 {
     /// <summary>These appear as cards of their own (a question, a plan) rather than as tool rows.</summary>
     public static bool IsHidden(string? name) => name is "AskUserQuestion" or "ExitPlanMode" or "TodoWrite" or "TaskCreate" or "TaskUpdate" or "TaskList" or "TaskGet";
+
+    public static string OutputOf(JsonObject result) => result.Str("content") ?? string.Join('\n', result.Items("content").Select(c => c.Str("text")).Where(t => t is not null));
 
     public static ToolKind KindOf(string? name) => name switch
     {
