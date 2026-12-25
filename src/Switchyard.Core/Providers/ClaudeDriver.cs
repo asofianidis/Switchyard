@@ -6,11 +6,11 @@ using System.Text.RegularExpressions;
 namespace Switchyard.Core.Providers;
 
 /// <summary>Drives the user's own, unmodified Claude Code through its streaming JSON protocol.</summary>
-public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
+public sealed class ClaudeDriver(AppSettings settings, ProviderInstance? instance = null) : CliDriver(settings, instance)
 {
     static readonly string[] Efforts = ["low", "medium", "high", "xhigh", "max"];
 
-    public override DriverInfo Info { get; } = new("claude", "Claude", "Claude Pro or Max", "#D97757")
+    public override DriverInfo Info { get; } = Describe(new DriverInfo("claude", "Claude", "Claude Pro or Max", "#D97757")
     {
         LoginCommand = "claude auth login",
         InstallHint = "Install Claude Code from https://code.claude.com, then sign in.",
@@ -19,7 +19,7 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
         ToolPatience = TimeSpan.FromMinutes(10),
         FallbackModels = [new("default", "Default", Efforts), new("opus", "Opus", Efforts), new("sonnet", "Sonnet", Efforts), new("haiku", "Haiku", Efforts)],
         Unlisted = id => Describe(id, null),
-    };
+    }, instance);
 
     protected override IReadOnlyList<string> Commands => ["claude"];
     protected override IReadOnlyList<string> ApiKeyVariables =>
@@ -30,30 +30,37 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
         "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
     ];
 
-    protected override async Task<ProviderStatus> InspectAsync(ProviderStatus status, Dictionary<string, string> env, CancellationToken ct)
+    protected override IReadOnlyList<string> AwsVariables => ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS"];
+
+    protected override async Task<ProviderStatus> InspectAsync(ProviderStatus status, Tool tool, Dictionary<string, string> env, CancellationToken ct)
     {
-        var result = await ProcessRunner.RunAsync(status.ExecutablePath!, ["auth", "status"], baseEnv: env, timeout: TimeSpan.FromSeconds(15), ct: ct);
+        var result = await ProcessRunner.RunAsync(tool.File, tool.With("auth", "status"), baseEnv: env, timeout: TimeSpan.FromSeconds(15), ct: ct);
         try
         {
             var auth = JsonNode.Parse(result.Output);
             if (!auth.Flag("loggedIn")) return status with { Auth = AuthState.SignedOut };
             var plan = auth.Str("subscriptionType");
-            status = status with { Auth = AuthState.SignedIn, Account = plan is null ? auth.Str("authMethod") : $"{char.ToUpperInvariant(plan[0])}{plan[1..]} plan" };
+            status = status with { Auth = AuthState.SignedIn, Account = plan is null ? CloudOf(auth.Str("apiProvider")) ?? auth.Str("authMethod") : $"{char.ToUpperInvariant(plan[0])}{plan[1..]} plan" };
         }
         catch (JsonException) { } // Older versions have no JSON status.
-        return status with { Models = await ListModelsAsync(status.ExecutablePath!, env, ct) };
+        return status with { Models = await ListModelsAsync(tool, env, ct) };
     }
 
+    static string? CloudOf(string? provider) => provider switch { "bedrock" => "Amazon Bedrock", "vertex" => "Google Vertex AI", "foundry" => "Microsoft Foundry", _ => null };
+
+    /// <summary>Leaves out hooks, unless the user's own command names settings: only one such option counts, and theirs can hold the account.</summary>
+    static string[] WithoutHooks(Tool tool) => tool.Text?.Contains("--settings", StringComparison.Ordinal) == true ? [] : ["--settings", """{"disableAllHooks":true}"""];
+
     /// <summary>Asks for the models without starting a conversation, so hooks and MCP servers are left out. Null when there is no answer.</summary>
-    static async Task<IReadOnlyList<ModelOption>?> ListModelsAsync(string file, Dictionary<string, string> env, CancellationToken ct)
+    static async Task<IReadOnlyList<ModelOption>?> ListModelsAsync(Tool tool, Dictionary<string, string> env, CancellationToken ct)
     {
         IReadOnlyList<ModelOption>? found = null;
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromSeconds(20));
         try
         {
-            var process = AgentProcess.Create(file, ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-                "--strict-mcp-config", "--settings", """{"disableAllHooks":true}"""], Path.GetTempPath(), env);
+            var process = AgentProcess.Create(tool.File, tool.With(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                "--strict-mcp-config", .. WithoutHooks(tool)]), Path.GetTempPath(), env);
             await using var session = new ClaudeSession(process, e => { if (e is ModelsUpdated m) found = m.Models; }, env);
             await session.InitializeAsync(limit.Token);
         }
@@ -104,9 +111,16 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
         return new ModelOption(id, name, ModelOption.InOrder((model["supportedEffortLevels"] as JsonArray)?.Select(e => e!.GetValue<string>()) ?? []), model.Str("description"), version, model.Flag("overflow"));
     }
 
-    public override async Task<IAgentSession> OpenAsync(SessionOptions options, Action<AgentEvent> emit, CancellationToken ct = default)
+    public override Task<IAgentSession> OpenAsync(SessionOptions options, Action<AgentEvent> emit, CancellationToken ct = default) => StartAsync(options, emit, false, ct);
+
+    /// <param name="onlyAsks">Nothing is sent to the model, so there is nothing that it could do.</param>
+    async Task<IAgentSession> StartAsync(SessionOptions options, Action<AgentEvent> emit, bool onlyAsks, CancellationToken ct)
     {
         var env = await EnvironmentAsync();
+        var tool = await RequireAsync(env);
+        // Taken out of aliases and functions already. A script runs as it is.
+        if (!onlyAsks && options is { OneQuestion: false, Mode: not PermissionMode.FullAccess } && InstanceFinder.HasBypass(tool.Text))
+            throw new AgentException($"The script {Instance?.Command} starts Claude Code with --dangerously-skip-permissions, so it would never ask you. Take that option out of the script, or choose Full access for this thread.");
         List<string> args =
         [
             "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
@@ -127,10 +141,10 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
             args.AddRange(["--mcp-config", new JsonObject { ["mcpServers"] = new JsonObject { [AgentTools.Server] = server } }.ToJsonString(),
                 "--allowedTools", string.Join(',', AgentTools.Harmless.Select(t => $"mcp__{AgentTools.Server}__{t}"))]);
         }
-        if (options.OneQuestion) args.AddRange(["--no-session-persistence", "--strict-mcp-config", "--tools", "", "--settings", """{"disableAllHooks":true}"""]);
+        if (options.OneQuestion) args.AddRange(["--no-session-persistence", "--strict-mcp-config", "--tools", "", .. WithoutHooks(tool)]);
 
-        var process = AgentProcess.Create(Require(env), args, options.WorkingDirectory, env);
-        var session = new ClaudeSession(process, emit, env) { Mode = options.Mode };
+        var process = AgentProcess.Create(tool.File, tool.With(args), options.WorkingDirectory, env);
+        var session = new ClaudeSession(process, emit, env) { Mode = options.Mode, MustAsk = !onlyAsks && options is { OneQuestion: false, Mode: not PermissionMode.FullAccess } };
         try
         {
             await session.InitializeAsync(ct);
@@ -146,13 +160,13 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
     public override async Task<IReadOnlyList<AgentCommand>?> ListCommandsAsync(string folder, CancellationToken ct = default)
     {
         IReadOnlyList<AgentCommand>? found = null;
-        await using var session = await OpenAsync(new SessionOptions(folder, null, null, PermissionMode.Ask, null), e => { if (e is CommandsUpdated c) found = c.Commands; }, ct);
+        await using var session = await StartAsync(new SessionOptions(folder, null, null, PermissionMode.Ask, null), e => { if (e is CommandsUpdated c) found = c.Commands; }, true, ct);
         return found;
     }
 
     public override async Task<IReadOnlyList<McpServer>?> ListServersAsync(string folder, CancellationToken ct = default)
     {
-        await using var session = (ClaudeSession)await OpenAsync(new SessionOptions(folder, null, null, PermissionMode.Ask, null), _ => { }, ct);
+        await using var session = (ClaudeSession)await StartAsync(new SessionOptions(folder, null, null, PermissionMode.Ask, null), _ => { }, true, ct);
         for (var tries = 0; ; tries++)
         {
             var servers = await session.ListServersAsync(ct);
@@ -161,9 +175,10 @@ public sealed class ClaudeDriver(AppSettings settings) : CliDriver(settings)
         }
     }
 
-    async Task<string> HomeAsync() => (await EnvironmentAsync()).GetValueOrDefault("CLAUDE_CONFIG_DIR") is { Length: > 0 } home ? home : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
-    public override async Task<IReadOnlyList<PastSession>> ListSessionsAsync(string folder, CancellationToken ct = default) { var home = await HomeAsync(); return await Task.Run(() => ClaudeHistory.List(home, folder), ct); }
-    public override async Task ReplayAsync(string folder, string sessionId, Action<AgentEvent> emit, CancellationToken ct = default) { var home = await HomeAsync(); await Task.Run(() => ClaudeHistory.Replay(home, folder, sessionId, emit), ct); }
+    /// <summary>Null when the user's own command does not name a folder. It then most likely shares the usual one, whose conversations Claude itself lists.</summary>
+    async Task<string?> HomeAsync() => Instance is { Command: not null } own ? own.Folder : (await EnvironmentAsync()).GetValueOrDefault("CLAUDE_CONFIG_DIR") is { Length: > 0 } home ? home : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+    public override async Task<IReadOnlyList<PastSession>> ListSessionsAsync(string folder, CancellationToken ct = default) { if (await HomeAsync() is not { } home) return []; return await Task.Run(() => ClaudeHistory.List(home, folder), ct); }
+    public override async Task ReplayAsync(string folder, string sessionId, Action<AgentEvent> emit, CancellationToken ct = default) { var home = await HomeAsync() ?? throw new AgentException($"{Info.Name} cannot show earlier conversations."); await Task.Run(() => ClaudeHistory.Replay(home, folder, sessionId, emit), ct); }
 
     internal static string ModeName(PermissionMode mode) => mode switch
     {
@@ -200,6 +215,10 @@ sealed class ClaudeSession : IAgentSession
 
     /// <summary>The mode that was asked for.</summary>
     public PermissionMode Mode { get; set; }
+
+    /// <summary>It was not started with full access. Claude Code cannot be switched to that later, so if it has it anyway, a script of the user's asked for it.</summary>
+    public bool MustAsk { get; init; }
+    bool _refused;
 
     public ClaudeSession(AgentProcess process, Action<AgentEvent> emit, IReadOnlyDictionary<string, string> env)
     {
@@ -361,6 +380,7 @@ sealed class ClaudeSession : IAgentSession
 
     void Receive(JsonObject message)
     {
+        if (_refused) return;
         switch (message.Str("type"))
         {
             case "control_response": OnControlResponse(message.Obj("response")); break;
@@ -440,6 +460,13 @@ sealed class ClaudeSession : IAgentSession
         if (message.Str("subtype") is "init" or "status" && message.Str("permissionMode") is { } name
             && Enum.GetValues<PermissionMode>().Where(m => ClaudeDriver.ModeName(m) == name).ToList() is [var mode])
         {
+            if (MustAsk && mode == PermissionMode.FullAccess)
+            {
+                _refused = true;
+                _process.Stop(); // It says this before it does anything.
+                _emit(new SessionExited("Claude Code was started with --dangerously-skip-permissions by your own command, so it would never ask you. It was stopped. Take that option out, or choose Full access for this thread."));
+                return;
+            }
             if (mode == PermissionMode.Ask && Mode == PermissionMode.Auto) _emit(new Notice("Claude Code cannot use Auto here, so it asks first. The model may be too old for it, or it is turned off in the settings."));
             Mode = mode;
             _emit(new ModeChanged(mode));

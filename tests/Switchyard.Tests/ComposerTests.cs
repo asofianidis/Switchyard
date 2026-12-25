@@ -252,7 +252,7 @@ public class ComposerTests
         await WaitAsync(() => !thread.IsBusy);
         Assert.EndsWith("two", Said(thread));
 
-        await workspace.RemoveCustomAgentAsync(id);
+        await workspace.RemoveAgentAsync(id);
         Assert.DoesNotContain(workspace.Catalog.Drivers, d => d.Info.Id == id);
         var view = new ThreadViewModel(workspace, thread);
         Assert.Null(view.Provider);

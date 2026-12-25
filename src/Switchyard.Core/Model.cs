@@ -192,6 +192,35 @@ public sealed class ProviderSettings
     public string? LastEffort { get; set; }
 }
 
+/// <summary>
+/// The same tool once more, with another account. It starts through a command of the user's own (an alias, a function or a
+/// script), or else as usual but with another settings folder.
+/// </summary>
+public sealed class ProviderInstance
+{
+    public required string Id { get; set; }
+
+    /// <summary>The provider that it is an instance of, such as "claude".</summary>
+    public required string ProviderId { get; set; }
+    public required string Name { get; set; }
+
+    /// <summary>What it says is never kept, because it can hold a key.</summary>
+    public string? Command { get; set; }
+
+    /// <summary>Its settings folder. With a command, only as far as that can be told, and only to read from.</summary>
+    public string? Folder { get; set; }
+
+    /// <summary>Found by looking, and not entered by the user.</summary>
+    public bool Found { get; set; }
+
+    /// <summary>A folder as people write it, such as ~/.claude-work.</summary>
+    public static string Short(string? folder)
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + Path.DirectorySeparatorChar;
+        return folder is null ? "" : folder.StartsWith(home, StringComparison.Ordinal) ? "~" + folder[(home.Length - 1)..] : folder;
+    }
+}
+
 public sealed class CustomAgent
 {
     public required string Id { get; set; }
@@ -255,6 +284,7 @@ public sealed class AppSettings
 {
     public Dictionary<string, ProviderSettings> Providers { get; set; } = [];
     public List<CustomAgent> CustomAgents { get; set; } = [];
+    public List<ProviderInstance> Instances { get; set; } = [];
     public Dictionary<string, List<ModelOption>> ModelCache { get; set; } = [];
 
     /// <summary>The last known slash commands, by provider and project, because projects can add their own.</summary>

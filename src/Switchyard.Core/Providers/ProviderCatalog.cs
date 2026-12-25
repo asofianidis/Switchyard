@@ -4,10 +4,15 @@ public sealed class ProviderCatalog
 {
     public ProviderCatalog(AppSettings settings)
     {
+        List<ProviderInstance> instances;
+        lock (settings.Gate) instances = [.. settings.Instances];
+        IEnumerable<ProviderInstance> Of(string provider) => instances.Where(i => i.ProviderId == provider);
         Drivers =
         [
             new ClaudeDriver(settings),
+            .. Of("claude").Select(i => new ClaudeDriver(settings, i)),
             new CodexDriver(settings),
+            .. Of("codex").Select(i => new CodexDriver(settings, i)),
             new AcpDriver(new DriverInfo("antigravity", "Antigravity", "Google AI Pro or Ultra", "#4285F4")
             {
                 LoginCommand = "agy",

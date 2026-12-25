@@ -236,7 +236,15 @@ public sealed partial class ThreadViewModel : ObservableObject
     static readonly BaseChoice CurrentCommit = new("From current commit", null);
 
     // What the buttons under the message box say.
-    public string ModelLabel => Model is null or { Id: "default" } ? Model?.Version ?? Provider?.Name ?? "Choose a model" : Model.Name;
+    /// <summary>Names the agent too when it is one of several instances, because the models of those are called the same.</summary>
+    public string ModelLabel
+    {
+        get
+        {
+            var model = Model is null or { Id: "default" } ? Model?.Version ?? Provider?.Name ?? "Choose a model" : Model.Name;
+            return Provider is { } p && p.Name != model && _workspace.FindInstance(p.Id) is not null ? $"{p.Name}, {model}" : model;
+        }
+    }
 
     /// <summary>Null while the agent decides how hard to think.</summary>
     public string? EffortLabel => _defaultEffort || Effort is null || Effort == Model?.DefaultEffort ? null : EffortName(Effort);

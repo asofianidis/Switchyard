@@ -67,6 +67,13 @@ public static class ExecutableFinder
             .Concat(OwnLocations(command)).SelectMany(Expand).FirstOrDefault(ShellEnvironment.IsExecutable);
     }
 
+    static readonly string[] SystemFolders = ["/bin", "/sbin", "/usr/bin", "/usr/sbin"];
+
+    /// <summary>Folders in which the user can have put scripts of their own, as the shell looks through them.</summary>
+    public static IReadOnlyList<string> ScriptFolders(IReadOnlyDictionary<string, string> env) =>
+        [.. env.GetValueOrDefault("PATH", "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries).Concat(CommandFolders().Where(f => !f.Contains('*')))
+            .Where(f => !SystemFolders.Contains(f) && !(OperatingSystem.IsWindows() && f.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows), StringComparison.OrdinalIgnoreCase))).Distinct()];
+
     /// <summary>Existing files that match a path with "*" in its folder names, newest version first.</summary>
     public static IEnumerable<string> Expand(string pattern)
     {

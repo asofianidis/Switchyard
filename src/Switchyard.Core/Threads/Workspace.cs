@@ -26,6 +26,7 @@ public sealed class Workspace : IAsyncDisposable
         Store = store ?? new AppStore();
         Settings = Store.LoadSettings();
         Catalog = catalog ?? new ProviderCatalog(Settings);
+        LookForInstances = catalog is null ? LookOnThisComputerAsync : () => Task.FromResult<IReadOnlyList<ProviderInstance>>([]);
         _projects = Store.LoadProjects();
         _usage = Store.LoadUsage();
         MoveToGrok();
@@ -580,10 +581,131 @@ public sealed class Workspace : IAsyncDisposable
     }
 
     /// <summary>Looks again for providers that were missing or signed out, leaving working ones alone.</summary>
-    public Task RescanAsync() => Task.WhenAll(Catalog.Drivers.Select(d => d.Info.Id)
-        .Where(id => GetStatus(id) is not { Installed: true, Auth: not AuthState.SignedOut, Problem: null }).Select(ProbeAsync));
+    public async Task RescanAsync() { await FindInstancesAsync(); await Task.WhenAll(Catalog.Drivers.Select(d => d.Info.Id)
+        .Where(id => GetStatus(id) is not { Installed: true, Auth: not AuthState.SignedOut, Problem: null }).Select(ProbeAsync)); }
 
-    public Task ProbeAllAsync() => Task.WhenAll(Catalog.Drivers.Select(d => ProbeAsync(d.Info.Id)));
+    public async Task ProbeAllAsync() { await FindInstancesAsync(); await Task.WhenAll(Catalog.Drivers.Select(d => ProbeAsync(d.Info.Id))); }
+
+    /// <summary>There are other providers than before. Raised from any thread.</summary>
+    public event Action? CatalogChanged;
+
+    /// <summary>Where further instances of the tools come from. Tests have their own.</summary>
+    public Func<Task<IReadOnlyList<ProviderInstance>>> LookForInstances { get; set; }
+
+    static async Task<IReadOnlyList<ProviderInstance>> LookOnThisComputerAsync()
+    {
+        var (env, shell) = (await ShellEnvironment.GetAsync(), await ShellEnvironment.GetCommandsAsync());
+        return await Task.Run(() => InstanceFinder.Find(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), env, shell.Definitions, ExecutableFinder.ScriptFolders(env)));
+    }
+
+    readonly SemaphoreSlim _looking = new(1, 1);
+
+    /// <summary>Adds the instances that are new. Those that are gone stay, for their threads, and show as not installed.</summary>
+    async Task FindInstancesAsync()
+    {
+        await _looking.WaitAsync();
+        try
+        {
+            var changed = false;
+            var all = await LookForInstances().WaitAsync(LookLimit);
+            foreach (var found in all)
+                lock (Settings.Gate)
+                {
+                    var known = Settings.Instances.Where(i => i.ProviderId == found.ProviderId).ToList();
+                    // A folder that got a command since then is still the same instance.
+                    var same = known.Find(i => found.Command is null ? i.Folder == found.Folder : i.Command == found.Command) ?? known.Find(i => i.Command is null && i.Folder is not null && i.Folder == found.Folder);
+                    if (same is null) { AddInstance(found); changed = true; }
+                    // Its command is gone, and the folder is still there. Commands that name a folder are found instead of it.
+                    else if (found.Command is null && same is { Found: true, Command: not null }) { same.Command = null; changed = true; }
+                    else if (found.Command is not null && (same.Command, same.Folder) != (found.Command, found.Folder)) { (same.Command, same.Folder) = (found.Command, found.Folder); changed = true; }
+                }
+            if (changed) RenewCatalog();
+            await NoteChangesAsync();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or TimeoutException) { Log.Write("Could not look for instances of agents", e); }
+        finally { _looking.Release(); }
+    }
+
+    /// <summary>The other agents must not wait for ever for a disk that does not answer.</summary>
+    internal TimeSpan LookLimit { get; set; } = TimeSpan.FromSeconds(20);
+
+    readonly Dictionary<string, string> _setups = [];
+    readonly ConcurrentDictionary<string, int> _changes = new();
+
+    /// <summary>Another number than before means that sessions of this agent run with an old setup.</summary>
+    internal int ChangesOf(string providerId) => _changes.GetValueOrDefault(providerId);
+
+    /// <summary>Notices when an instance starts differently than at the last look, such as after its alias was edited.</summary>
+    async Task NoteChangesAsync()
+    {
+        var (env, shell) = (await ShellEnvironment.GetAsync(), await ShellEnvironment.GetCommandsAsync());
+        foreach (var instance in GetInstances())
+        {
+            var text = instance.Command is not { } command ? "" : shell.TextOf(command) ?? (ExecutableFinder.Find(command, env) is { } file ? InstanceFinder.ReadScript(file) : null);
+            if (text is null) continue; // Gone, perhaps only for now.
+            var setup = $"{instance.Command}\n{instance.Folder}\n{text}";
+            if (_setups.TryGetValue(instance.Id, out var before) && before != setup) _changes.AddOrUpdate(instance.Id, 1, (_, n) => n + 1);
+            _setups[instance.Id] = setup;
+        }
+    }
+
+    /// <summary>Call under the settings' lock.</summary>
+    void AddInstance(ProviderInstance instance)
+    {
+        var id = instance.Id;
+        for (var n = 2; Settings.Instances.Any(i => i.Id == instance.Id); n++) instance.Id = $"{id}-{n}";
+        Settings.For(instance.Id).UseEnvironmentApiKeys = Settings.For(instance.ProviderId).UseEnvironmentApiKeys;
+        Settings.Instances.Add(instance);
+    }
+
+    void RenewCatalog()
+    {
+        Catalog = new ProviderCatalog(Settings);
+        SaveSettings();
+        CatalogChanged?.Invoke();
+    }
+
+    public IReadOnlyList<ProviderInstance> GetInstances() { lock (Settings.Gate) return [.. Settings.Instances]; }
+    public ProviderInstance? FindInstance(string id) { lock (Settings.Gate) return Settings.Instances.Find(i => i.Id == id); }
+
+    /// <summary>Another instance of a tool, by the command that starts it or by its settings folder.</summary>
+    /// <exception cref="ArgumentException">The folder or command cannot be used. The message says why.</exception>
+    public async Task AddInstanceAsync(InstanceTool tool, string name, string place)
+    {
+        var (command, folder) = await ReadPlaceAsync(tool, place);
+        lock (Settings.Gate)
+        {
+            if (Settings.Instances.Find(i => i.ProviderId == tool.ProviderId && (command is null ? i.Folder == folder : i.Command == command)) is { } same) throw new ArgumentException($"{same.Name} already uses this.");
+            AddInstance(new ProviderInstance { Id = $"{tool.ProviderId}:{Guid.NewGuid().ToString("n")[..8]}", ProviderId = tool.ProviderId, Name = name, Command = command, Folder = folder });
+        }
+        RenewCatalog();
+    }
+
+    /// <summary>Without a place, only the name changes.</summary>
+    /// <exception cref="ArgumentException">The folder or command cannot be used. The message says why.</exception>
+    public async Task UpdateInstanceAsync(string id, string name, string? place)
+    {
+        if (FindInstance(id) is not { } instance) return;
+        var (command, folder) = place is null ? (instance.Command, instance.Folder) : await ReadPlaceAsync(InstanceFinder.Tools.First(t => t.ProviderId == instance.ProviderId), place);
+        lock (Settings.Gate) (instance.Name, instance.Command, instance.Folder) = (name, command, folder);
+        await ApplyCustomAgentsAsync(id);
+    }
+
+    static async Task<(string? Command, string? Folder)> ReadPlaceAsync(InstanceTool tool, string place)
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        place = place.Trim();
+        var path = place is "~" ? home : place is ['~', '/' or '\\', ..] ? Path.Combine(home, place[2..]) : place; // Windows writes it with a backslash.
+        if (Path.IsPathFullyQualified(path) && Directory.Exists(path)) return (null, Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
+        var (env, shell) = (await ShellEnvironment.GetAsync(), await ShellEnvironment.GetCommandsAsync());
+        var text = shell.TextOf(place);
+        if (text is null)
+        {
+            if (ExecutableFinder.Find(place, env) is not { } file) throw new ArgumentException($"There is no folder or command {place}. For an alias or a function that is new, choose Scan again first.");
+            text = InstanceFinder.ReadScript(file);
+        }
+        return (place, text is null ? null : InstanceFinder.FolderIn(tool, text, home));
+    }
 
     public async Task ProbeAsync(string providerId)
     {
@@ -698,10 +820,9 @@ public sealed class Workspace : IAsyncDisposable
     }
 
     /// <summary>Its threads stay, and can go on with another agent.</summary>
-    public Task RemoveCustomAgentAsync(string id)
+    public Task RemoveAgentAsync(string id)
     {
-        Settings.CustomAgents.RemoveAll(a => a.Id == id);
-        lock (Settings.Gate) { Settings.Providers.Remove(id); Settings.ModelCache.Remove(id); }
+        lock (Settings.Gate) { Settings.CustomAgents.RemoveAll(a => a.Id == id); Settings.Instances.RemoveAll(i => i.Id == id); Settings.Providers.Remove(id); Settings.ModelCache.Remove(id); }
         if (Settings.LastProviderId == id) Settings.LastProviderId = null;
         if (Settings.TextProviderId == id) SetTextModel(null, null);
         return ApplyCustomAgentsAsync(id);

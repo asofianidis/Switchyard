@@ -23,7 +23,7 @@ public sealed class AcpDriver(DriverInfo info, AcpLaunch launch, AppSettings set
     public override async Task<IAgentSession> OpenAsync(SessionOptions options, Action<AgentEvent> emit, CancellationToken ct = default)
     {
         var env = await EnvironmentAsync();
-        var process = AgentProcess.Create(Require(env), launch.Arguments, options.WorkingDirectory, env);
+        var process = AgentProcess.Create((await RequireAsync(env)).File, launch.Arguments, options.WorkingDirectory, env);
         var session = new AcpSession(process, options, info, launch, emit);
         try
         {
@@ -40,11 +40,11 @@ public sealed class AcpDriver(DriverInfo info, AcpLaunch launch, AppSettings set
     async Task<T> AskAsync<T>(string folder, Action<AgentEvent> emit, Func<AcpSession, Task<T>> question)
     {
         var env = await EnvironmentAsync();
-        await using var session = new AcpSession(AgentProcess.Create(Require(env), launch.Arguments, folder, env), new SessionOptions(folder, null, null, PermissionMode.Ask, null), info, launch, emit);
+        await using var session = new AcpSession(AgentProcess.Create((await RequireAsync(env)).File, launch.Arguments, folder, env), new SessionOptions(folder, null, null, PermissionMode.Ask, null), info, launch, emit);
         return await question(session);
     }
 
-    protected override async Task<ProviderStatus> InspectAsync(ProviderStatus status, Dictionary<string, string> env, CancellationToken ct)
+    protected override async Task<ProviderStatus> InspectAsync(ProviderStatus status, Tool tool, Dictionary<string, string> env, CancellationToken ct)
     {
         if (!launch.ListsModels) return status;
         var folder = Path.GetTempPath();
@@ -52,7 +52,7 @@ public sealed class AcpDriver(DriverInfo info, AcpLaunch launch, AppSettings set
         limit.CancelAfter(TimeSpan.FromSeconds(20));
         try
         {
-            await using var session = new AcpSession(AgentProcess.Create(status.ExecutablePath!, launch.Arguments, folder, env), new SessionOptions(folder, null, null, PermissionMode.Ask, null), info, launch, _ => { });
+            await using var session = new AcpSession(AgentProcess.Create(tool.File, launch.Arguments, folder, env), new SessionOptions(folder, null, null, PermissionMode.Ask, null), info, launch, _ => { });
             return status with { Models = await session.ListModelsAsync(limit.Token) };
         }
         catch (RpcException e) when (e.Code == AcpSession.AuthRequired) { return status with { Auth = AuthState.SignedOut }; }

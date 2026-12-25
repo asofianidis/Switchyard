@@ -5,7 +5,7 @@ public sealed record AgentFile(string Name, string Purpose, string Path);
 /// <summary>The files in which the user tells agents how to work.</summary>
 public static class AgentFiles
 {
-    public static IReadOnlyList<AgentFile> For(string project)
+    public static IReadOnlyList<AgentFile> For(string project, IEnumerable<ProviderInstance>? instances = null)
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var claude = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } c ? c : Path.Combine(home, ".claude");
@@ -18,6 +18,9 @@ public static class AgentFiles
             new("~/.claude/CLAUDE.md", "All your projects, for Claude", Path.Combine(claude, "CLAUDE.md")),
             new("~/.codex/AGENTS.md", "All your projects, for Codex", Path.Combine(codex, "AGENTS.md")),
         ];
+        foreach (var instance in instances ?? [])
+            if (instance.Folder is { } folder && instance.ProviderId is "claude" or "codex" && (instance.ProviderId == "claude" ? "CLAUDE.md" : "AGENTS.md") is var name)
+                files.Add(new($"{ProviderInstance.Short(folder)}/{name}", $"All your projects, for {instance.Name}", Path.Combine(folder, name)));
         // Not offered before there are any, because an empty one is not valid.
         AgentFile[] rules =
         [

@@ -43,6 +43,7 @@ dotnet run --project src/Switchyard.App
 ### Working with agents
 
 - **Models and effort.** One searchable list has the models of every agent, with the effort levels that each model offers.
+- **Several accounts of one agent.** Claude or Codex set up more than once, such as for two Amazon Bedrock accounts, each get a tab of their own in the model picker.
 - **Agents that call each other.** Tell one agent to give work to another by name, such as “ask Codex to review this”. It can pick the model, run several at once and send them more. Each works in a thread of its own below the first, where you can follow it and answer what it asks. It gets at most the permissions of the agent that called it, and cannot call others itself. Turn this off in Settings, General.
 - **Permissions.** Choose per thread what an agent may do without asking, and allow single requests once or for longer, as far as the agent offers it. See [permission modes](#permission-modes).
 - **Plans and questions.** Approve a plan or keep planning, and answer the agent's questions and forms from MCP servers. You can add a note when you allow or deny something.
@@ -81,6 +82,16 @@ Switchyard finds the agents on your computer by itself. It starts each vendor's 
 | Any other | your command | ACP | protocol only, through a fake agent |
 
 To add another agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com), enter its command in the settings, under Agents, such as `opencode acp`.
+
+### Several instances of one agent
+
+Switchyard looks for further setups of Claude and Codex, and offers each as an agent of its own, with its own models, threads and usage:
+
+- **Aliases and functions** in zsh or bash that start the tool with another account, such as `alias ergo='CLAUDE_CODE_USE_BEDROCK=1 AWS_PROFILE=ergo claude'`. A function has to pass its arguments on with `"$@"`.
+- **Scripts** on your PATH that do the same (`.cmd` or `.bat` files with `%*` on Windows).
+- **Settings folders** next to the usual one, such as `~/.claude-work` or `~/.codex-work`, once the tool has used them.
+
+A command counts when it sets something like `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_USE_BEDROCK`, `AWS_PROFILE` or `CODEX_HOME`. Commands that only add other options do not. Rename or turn off what was found in the settings, under Agents. If one is missing, add it there by its command or folder. Switchyard saves the command's name but not what an alias, function or script says, because that can hold a key. A whole command line that you type there yourself is saved as it is.
 
 ### Permission modes
 
