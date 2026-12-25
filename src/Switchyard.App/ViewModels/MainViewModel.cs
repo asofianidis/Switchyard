@@ -182,6 +182,7 @@ public sealed partial class MainViewModel : ObservableObject
         Workspace = workspace;
         Repository = new RepositoryViewModel(workspace, Report, Ask, TerminalOutput);
         Schedule = new ScheduleViewModel(workspace, Projects, Report, ShowStarted);
+        Usage = new UsageViewModel(workspace);
         Repository.StartOnPullRequest += StartOnPullRequestAsync;
         workspace.SavingChanged += problem => Dispatcher.UIThread.Post(() => Report(problem is null ? "Everything is saved again." : $"Your threads and settings cannot be saved right now. {problem}\nSwitchyard keeps trying. Quitting before it works loses the latest messages."));
         if (workspace.Store.Unreadable is { Count: > 0 } left) Report($"{(left.Count == 1 ? "A file" : $"{left.Count} files")} could not be read and {(left.Count == 1 ? "was" : "were")} left out. Nothing was deleted:\n{string.Join('\n', left.Take(5))}");
@@ -784,7 +785,7 @@ public sealed partial class MainViewModel : ObservableObject
     void ToggleSettings()
     {
         ShowSettings = !ShowSettings;
-        if (ShowSettings) { LoadWorktrees(); foreach (var project in Projects) project.Moved(); _ = LoadEditorsAsync(); }
+        if (ShowSettings) { LoadWorktrees(); Usage.Sync(); foreach (var project in Projects) project.Moved(); _ = LoadEditorsAsync(); }
         Archived.Clear();
         foreach (var thread in Workspace.Threads.Where(t => t.Record.Archived).OrderByDescending(t => t.Record.UpdatedAt)) Archived.Add(new ThreadViewModel(Workspace, thread));
     }
@@ -945,6 +946,7 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     public ScheduleViewModel Schedule { get; }
+    public UsageViewModel Usage { get; }
 
     public void WatchSchedule()
     {

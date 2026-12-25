@@ -76,6 +76,8 @@ public sealed class AppStore : IDisposable
     public void SaveSettings(AppSettings settings) { lock (settings.Gate) Save(Path.Combine(Home, "settings.json"), settings); }
     public List<Project> LoadProjects() => Load<List<Project>>(Path.Combine(Home, "projects.json")) ?? [];
     public void SaveProjects(List<Project> projects) => Save(Path.Combine(Home, "projects.json"), projects);
+    public List<UsageDay> LoadUsage() => Load<List<UsageDay>>(Path.Combine(Home, "usage.json")) ?? [];
+    public void SaveUsage(List<UsageDay> usage) => Save(Path.Combine(Home, "usage.json"), usage);
     public IEnumerable<ThreadRecord> LoadThreads() => Directory.GetFiles(Path.Combine(Home, "threads"), "*.json").Select(path =>
     {
         try { return Load<ThreadRecord>(path); }

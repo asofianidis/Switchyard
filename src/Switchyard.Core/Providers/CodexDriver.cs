@@ -279,6 +279,7 @@ sealed class CodexSession : IAgentSession
             case "thread/name/updated" when p.Str("threadName") is { Length: > 0 } name: _emit(new TitleSuggested(name)); break;
             case "thread/tokenUsage/updated" when p.Obj("tokenUsage") is { } usage:
                 _emit(new UsageUpdated(new TokenUsage(usage.Obj("last").Long("totalTokens") ?? 0, usage.Long("modelContextWindow"))));
+                if (usage.Obj("total") is { } total) _emit(new TotalsUpdated(new SessionTotals(total.Long("inputTokens"), total.Long("outputTokens"), null)));
                 break;
             case "account/rateLimits/updated" when p.Obj("rateLimits") is { } limits: OnLimits(limits); break;
             case "serverRequest/resolved" when p["requestId"] is { } id:

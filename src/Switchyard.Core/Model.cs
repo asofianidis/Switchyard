@@ -107,6 +107,12 @@ public sealed class ThreadRecord
     /// <summary>Shared by the threads that were given the same task to compare.</summary>
     public string? GroupId { get; set; }
     public TokenUsage? Usage { get; set; }
+
+    /// <summary>What the provider's session had used when it last told, so that only what is new gets counted.</summary>
+    public SessionTotals? Counted { get; set; }
+
+    /// <summary>The session began outside of Switchyard, and what it used there is not known yet.</summary>
+    public bool CountsFromNext { get; set; }
     public List<ThreadEntry> Entries { get; set; } = [];
 
     /// <summary>Messages waiting for the current turn to end.</summary>
