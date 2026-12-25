@@ -151,6 +151,18 @@ public class ScheduleTests
         Assert.Equal([null, "abc", null], threads);
     }
 
+    [Fact]
+    public async Task A_call_is_answered_although_its_file_is_still_open()
+    {
+        await using var host = new TestHost();
+        var threads = new System.Collections.Concurrent.ConcurrentQueue<string?>();
+        host.Workspace.Store.OnCalled(threads.Enqueue);
+        await File.WriteAllTextAsync(Path.Combine(host.Workspace.Store.Home, "show-thread"), "abc");
+        await using (new FileStream(Path.Combine(host.Workspace.Store.Home, "show"), FileMode.Create, FileAccess.Write, FileShare.Read)) await System.Threading.Tasks.Task.Delay(300);
+        await WaitAsync(() => !threads.IsEmpty);
+        Assert.Equal(["abc"], threads);
+    }
+
     [Theory]
     [InlineData("switchyard:0f3a", "0f3a")]
     [InlineData("SWITCHYARD://0f3a/", "0f3a")]
