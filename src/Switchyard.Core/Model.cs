@@ -149,6 +149,10 @@ public sealed class ScheduledTask
     public required string ProjectId { get; set; }
     public required string Text { get; set; }
     public required string ProviderId { get; set; }
+
+    /// <summary>Null is the agent's own default. Never what the user happened to pick last in some thread.</summary>
+    public string? Model { get; set; }
+    public string? Effort { get; set; }
     public PermissionMode Mode { get; set; }
     public bool UseWorktree { get; set; }
     public ScheduleDays Days { get; set; }

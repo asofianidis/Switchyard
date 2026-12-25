@@ -71,6 +71,41 @@ public class ScheduleTests
     }
 
     [Fact]
+    public async Task A_task_keeps_its_own_model_and_can_be_edited()
+    {
+        await using var host = new TestHost();
+        var model = new MainViewModel(host.Workspace);
+        var schedule = new ScheduleViewModel(host.Workspace, model.Projects, _ => { }, _ => { });
+        schedule.AddCommand.Execute(null);
+        schedule.Agent = schedule.Agents.First(a => a.Id == "claude");
+        schedule.Model = schedule.Models.First(m => m.Id == "opus");
+        schedule.Effort = schedule.Efforts.First(e => e.Id == "high");
+        (schedule.Text, schedule.Time) = ("run", "23:59");
+        schedule.SaveCommand.Execute(null);
+        (host.Workspace.Settings.For("claude").LastModel, host.Workspace.Settings.For("claude").LastEffort) = ("haiku", "low"); // Picked in a thread later on.
+
+        var task = Assert.Single(host.Workspace.Settings.Schedule);
+        var thread = host.Workspace.Start(task, DateTime.Now);
+        Assert.Equal(("opus", "high"), (thread.Record.Model, thread.Record.Effort));
+        await WaitAsync(() => thread.Status == ThreadStatus.NeedsInput);
+
+        schedule.Sync();
+        var since = task.Since;
+        schedule.EditCommand.Execute(Assert.Single(schedule.Tasks));
+        Assert.Equal(("run", "opus", "high"), (schedule.Text, schedule.Model?.Id, schedule.Effort?.Id));
+        schedule.Text = "run again";
+        schedule.SaveCommand.Execute(null);
+        Assert.Equal(since, task.Since); // Same time, so nothing starts twice.
+        schedule.EditCommand.Execute(Assert.Single(schedule.Tasks));
+        schedule.Model = schedule.Models.First(m => m.Id == "default");
+        schedule.Time = "00:00";
+        schedule.SaveCommand.Execute(null);
+        Assert.False(task.IsDue(DateTime.Now)); // Midnight has passed today.
+        var saved = Assert.Single(host.Workspace.Store.LoadSettings().Schedule);
+        Assert.Equal((task.Id, "run again", null, null), (saved.Id, saved.Text, saved.Model, saved.Effort));
+    }
+
+    [Fact]
     public async Task Long_messages_get_a_title_from_the_agent_unless_the_user_has_one()
     {
         await using var host = new TestHost();
