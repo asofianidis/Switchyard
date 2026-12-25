@@ -11,6 +11,28 @@ namespace Switchyard.Tests;
 /// </summary>
 public class LiveAgentTests
 {
+    [Fact]
+    public async Task Codex_carries_out_an_approved_plan()
+    {
+        var executable = Environment.GetEnvironmentVariable("SWITCHYARD_LIVE_CODEX");
+        Assert.SkipWhen(string.IsNullOrEmpty(executable), "SWITCHYARD_LIVE_CODEX is not set.");
+        await using var host = new TestHost();
+        host.Workspace.Settings.For("codex").ExecutablePath = executable;
+        await using var workspace = new Workspace(new AppStore(Path.Combine(host.Root, "live")), new ProviderCatalog(host.Workspace.Settings));
+        var thread = workspace.CreateThread(workspace.AddProject(host.Project.Path).Id, "codex", null, null, PermissionMode.Plan, false);
+        thread.Send(new Prompt("Plan to create a file named hello.txt that contains exactly the two letters hi and no punctuation. Ask no questions; propose the plan now.", []));
+        await WaitAsync(() => thread.Status == ThreadStatus.NeedsInput || !thread.IsBusy, 180);
+        Assert.True(Assert.Single(thread.Snapshot().Requests).IsPlan);
+        Assert.False(File.Exists(Path.Combine(host.Project.Path, "hello.txt")));
+        while (thread.Snapshot().Requests is [var request, ..])
+        {
+            await thread.AnswerAsync(request.Id, new InputAnswer(request.IsPlan ? "allow" : "accept"));
+            await WaitAsync(() => thread.Status == ThreadStatus.NeedsInput || !thread.IsBusy, 180);
+        }
+        Assert.Equal("hi", (await File.ReadAllTextAsync(Path.Combine(host.Project.Path, "hello.txt"))).Trim());
+        Assert.Equal(PermissionMode.Ask, thread.Record.Mode);
+    }
+
     [Theory]
     [InlineData("codex")]
     [InlineData("antigravity")]
@@ -38,13 +60,13 @@ public class LiveAgentTests
             {
                 await WaitAsync(() => thread.Status == ThreadStatus.NeedsInput || !thread.IsBusy, 180);
                 if (thread.Snapshot().Requests is not [var request, ..]) return asked;
-                await thread.AnswerAsync(request.Id, new InputAnswer("allow"));
+                await thread.AnswerAsync(request.Id, new InputAnswer(request.Choices.First(c => c.Kind == ChoiceKind.Allow).Id));
                 await WaitAsync(() => thread.Snapshot().Requests.All(r => r.Id != request.Id), 20);
             }
         }
         try
         {
-            Assert.True(await RunAsync("Create a file named hello.txt that contains exactly: hi. Then reply with the single word done.") > 0, "It did not ask before it wrote a file.");
+            Assert.True(await RunAsync("Create a file named hello.txt that contains exactly the two letters hi and no punctuation. Then reply with the single word done.") > 0, "It did not ask before it wrote a file.");
             Assert.Equal("hi", (await File.ReadAllTextAsync(Path.Combine(host.Project.Path, "hello.txt"))).Trim());
             Assert.Contains("done", Last(), StringComparison.OrdinalIgnoreCase);
 

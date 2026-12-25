@@ -28,6 +28,7 @@ public sealed class CodexDriver(AppSettings settings) : CliDriver(settings)
             await peer.RequestAsync("initialize", new JsonObject
             {
                 ["clientInfo"] = new JsonObject { ["name"] = "switchyard", ["title"] = "Switchyard", ["version"] = Updates.Current.ToString() },
+                ["capabilities"] = new JsonObject { ["experimentalApi"] = true }, // Plan mode needs it.
             }, TimeSpan.FromSeconds(30), ct);
             await peer.NotifyAsync("initialized", []);
             return peer;
@@ -159,6 +160,7 @@ sealed class CodexSession : IAgentSession
     readonly ConcurrentDictionary<string, (JsonNode Id, string Method)> _requests = new();
     readonly ConcurrentDictionary<string, JsonNode?> _forms = new();
     readonly ConcurrentDictionary<string, JsonArray> _rules = new();
+    readonly ConcurrentDictionary<string, JsonObject> _permissions = new();
     readonly ConcurrentDictionary<string, (string Paths, string Diff)> _edits = new();
     readonly ConcurrentDictionary<string, string> _subagents = new();
     volatile IReadOnlyList<CodexSkill> _skills = [];
@@ -166,11 +168,21 @@ sealed class CodexSession : IAgentSession
     string _threadId = "";
     volatile string? _turnId;
     volatile bool _stopRequested;
+    PermissionMode _mode;
+    /// <summary>The thread may be in Codex's plan mode, which stays on until a turn says otherwise.</summary>
+    bool _mayPlan;
+    /// <summary>What "Default" stands for. A turn that names its mode has to name these too.</summary>
+    (string? Model, string? Effort) _used;
+    /// <summary>The plan of this turn, until the user has decided about it.</summary>
+    (string Id, string Text)? _plan;
+    string? _review;
 
     public CodexSession(JsonRpcPeer peer, SessionOptions options, Action<AgentEvent> emit)
     {
         _peer = peer;
         _options = options;
+        _mode = options.Mode;
+        _mayPlan = options.ResumeId is not null;
         _emit = emit;
         peer.OnNotification = OnNotification;
         peer.OnRequest = OnRequest;
@@ -180,7 +192,7 @@ sealed class CodexSession : IAgentSession
     string? Model => _options.Model is { Length: > 0 } m and not "default" ? m : null;
 
     // Read-only plus on-request means Codex asks before every write; workspace-write lets it edit inside the folder.
-    (string Approval, string Sandbox) Policy => _options.Mode switch
+    (string Approval, string Sandbox) Policy => _mode switch
     {
         PermissionMode.AutoEdit => ("on-request", "workspace-write"),
         PermissionMode.Plan => ("never", "read-only"),
@@ -188,11 +200,17 @@ sealed class CodexSession : IAgentSession
         _ => ("on-request", "read-only"),
     };
 
+    /// <summary>In a read-only folder, Codex otherwise often says that it cannot write, instead of asking.</summary>
+    const string AskFirst = "The user reviews changes before they are made. When the sandbox does not allow a command or an edit that the task needs, request approval for it instead of giving up.";
+
+    bool Planning => _mode == PermissionMode.Plan && !_options.OneQuestion;
+
     public async Task StartAsync(CancellationToken ct)
     {
         var parameters = new JsonObject { ["cwd"] = _options.WorkingDirectory, ["approvalPolicy"] = Policy.Approval, ["sandbox"] = Policy.Sandbox };
         if (Model is { } model) parameters["model"] = model;
         if (_options.OneQuestion) parameters["ephemeral"] = true;
+        else if (Policy.Approval == "on-request") parameters["developerInstructions"] = $"{await OwnInstructionsAsync(ct)}\n\n{AskFirst}".Trim();
         if (_options.ResumeId is { } id)
         {
             parameters["threadId"] = id;
@@ -200,10 +218,18 @@ sealed class CodexSession : IAgentSession
         }
         var result = await _peer.RequestAsync(_options.ResumeId is null ? "thread/start" : "thread/resume", parameters, TimeSpan.FromSeconds(90), ct);
         _threadId = result.Obj("thread").Str("id") ?? throw new AgentException("Codex did not return a thread id.");
+        _used = (Model ?? result.Str("model"), _options.Effort is { Length: > 0 } effort ? effort : result.Str("reasoningEffort"));
         _emit(new SessionStarted(_threadId));
         try { _emit(new ModelsUpdated(await CodexDriver.ListModelsAsync(_peer, ct))); }
         catch (AgentException) { /* The picker keeps its earlier list. */ }
         _ = LoadSkillsAsync();
+    }
+
+    /// <summary>What the user's settings for Codex tell it, which Switchyard's own words would replace.</summary>
+    async Task<string?> OwnInstructionsAsync(CancellationToken ct)
+    {
+        try { return (await _peer.RequestAsync("config/read", new JsonObject { ["includeLayers"] = false, ["cwd"] = _options.WorkingDirectory }, TimeSpan.FromSeconds(20), ct)).Obj("config").Str("developer_instructions"); }
+        catch (RpcException) { return null; } // Older versions cannot tell.
     }
 
     async Task LoadSkillsAsync()
@@ -217,6 +243,7 @@ sealed class CodexSession : IAgentSession
         _stopRequested = false;
         _turnId = null;
         _lastText = "";
+        _plan = null;
         var word = prompt.Text.Split((char[]?)null, 2)[0];
         var rest = prompt.Text[word.Length..].Trim();
         if (word == "/compact" && rest.Length == 0) { await _peer.RequestAsync("thread/compact/start", new JsonObject { ["threadId"] = _threadId }, TimeSpan.FromSeconds(90)); return; }
@@ -236,7 +263,48 @@ sealed class CodexSession : IAgentSession
         var parameters = new JsonObject { ["threadId"] = _threadId, ["input"] = input };
         if (Model is { } model) parameters["model"] = model;
         if (_options.Effort is { Length: > 0 } effort) parameters["effort"] = effort;
+        SetPlanning(parameters);
         await _peer.RequestAsync("turn/start", parameters, TimeSpan.FromSeconds(90));
+    }
+
+    void SetPlanning(JsonObject turn)
+    {
+        if (_used.Model is not { } model || !(Planning || _mayPlan)) return;
+        turn["collaborationMode"] = new JsonObject
+        {
+            ["mode"] = Planning ? "plan" : "default",
+            ["settings"] = new JsonObject { ["model"] = model, ["reasoning_effort"] = _used.Effort, ["developer_instructions"] = null },
+        };
+        _mayPlan = Planning;
+    }
+
+    /// <summary>Codex ends the turn with its plan. For the user it goes on until they have decided.</summary>
+    void EndTurn(TurnCompleted end)
+    {
+        if (_plan is not { } plan) { _emit(end); return; }
+        _plan = null;
+        if (!Planning || _stopRequested || end.Outcome != TurnOutcome.Completed)
+        {
+            _emit(new TextCompleted(plan.Id, plan.Text));
+            _emit(end);
+            return;
+        }
+        _review = $"plan:{plan.Id}";
+        _emit(new InputRequested(new InputRequest(_review, "Plan ready for review", plan.Text, null,
+            [new("allow", "Approve plan", ChoiceKind.Allow), new("deny", "Keep planning", ChoiceKind.Deny)], []) { IsPlan = true }));
+    }
+
+    async Task CarryOutAsync()
+    {
+        _mode = PermissionMode.Ask;
+        _emit(new ModeChanged(_mode));
+        var turn = new JsonObject
+        {
+            ["threadId"] = _threadId, ["input"] = AddTo([], new Prompt($"Implement the plan. {AskFirst}", [])),
+            ["approvalPolicy"] = Policy.Approval, ["sandboxPolicy"] = new JsonObject { ["type"] = "readOnly", ["networkAccess"] = false },
+        };
+        SetPlanning(turn);
+        await _peer.RequestAsync("turn/start", turn, TimeSpan.FromSeconds(90));
     }
 
     static JsonArray AddTo(JsonArray input, Prompt prompt)
@@ -257,6 +325,7 @@ sealed class CodexSession : IAgentSession
     public async Task InterruptAsync()
     {
         _stopRequested = true;
+        if (Interlocked.Exchange(ref _review, null) is not null) { _emit(new TurnCompleted(TurnOutcome.Interrupted)); return; } // Only the user was still busy.
         if (_turnId is { } turn) await StopAsync(turn); // Otherwise turn/started stops it.
     }
 
@@ -301,7 +370,7 @@ sealed class CodexSession : IAgentSession
             case "turn/completed":
                 _turnId = null;
                 var result = p.Obj("turn");
-                _emit(result.Str("status") switch
+                EndTurn(result.Str("status") switch
                 {
                     "interrupted" => new TurnCompleted(TurnOutcome.Interrupted),
                     "failed" => new TurnCompleted(TurnOutcome.Failed, result.Obj("error").Str("message")),
@@ -334,6 +403,9 @@ sealed class CodexSession : IAgentSession
         switch (item.Str("type"))
         {
             case "agentMessage" when done: _emit(new TextCompleted(id, _lastText = item.Str("text") ?? "")); break;
+            case "plan" when done && item.Str("text")?.Trim() is { Length: > 0 } text:
+                if (Planning) _plan = (id, text); else _emit(new TextCompleted(id, text));
+                break;
             case "exitedReviewMode" when done && item.Str("review") is { Length: > 0 } review && review != _lastText: _emit(new TextCompleted($"{id}:review", review)); break;
             case "commandExecution":
                 _emit(new ToolUpdated(id, ToolKind.Execute, "Run a command", item.Str("command"), item.Str("aggregatedOutput"), Status: status));
@@ -383,6 +455,13 @@ sealed class CodexSession : IAgentSession
                 var title = p.Str("reason") ?? (edit.Paths is { Length: > 0 } files ? $"Change {files.ReplaceLineEndings(", ")}" : "Apply file changes");
                 _emit(new InputRequested(new InputRequest(key, p.Str("grantRoot") is { } root ? $"{title}\nThis also allows later changes in {root}." : title, edit.Paths, edit.Diff is { Length: > 0 } ? edit.Diff : null, choices, [])));
                 break;
+            case "item/permissions/requestApproval":
+                _requests[key] = (id, method);
+                var wanted = p.Obj("permissions") ?? [];
+                _permissions[key] = new JsonObject(wanted.Where(w => w.Value is not null).Select(w => KeyValuePair.Create<string, JsonNode?>(w.Key, w.Value!.DeepClone())));
+                choices[0] = new("accept", "Allow for this turn", ChoiceKind.Allow);
+                _emit(new InputRequested(new InputRequest(key, p.Str("reason") ?? "Codex asks for more access", DescribeAccess(wanted), null, choices, [])));
+                break;
             case "item/tool/requestUserInput" or "tool/requestUserInput":
                 _requests[key] = (id, method);
                 _emit(new InputRequested(new InputRequest(key, "Codex has a question", null, null, [],
@@ -407,8 +486,42 @@ sealed class CodexSession : IAgentSession
         }
     }
 
+    /// <summary>A line for each thing that would be allowed.</summary>
+    static string DescribeAccess(JsonObject wanted)
+    {
+        var lines = new List<string>();
+        if (wanted.Obj("network").Flag("enabled")) lines.Add("Use the network");
+        var files = wanted.Obj("fileSystem");
+        foreach (var entry in files.Items("entries"))
+        {
+            var path = entry.Obj("path");
+            var place = path.Str("type") switch
+            {
+                "path" => path.Str("path"),
+                "glob_pattern" => path.Str("pattern"),
+                _ when path.Obj("value") is { } special => (special.Str("kind") switch
+                {
+                    "root" => "every folder", "project_roots" => "the project", "tmpdir" or "slash_tmp" => "the folder for temporary files",
+                    "minimal" => "the system files that programs need", _ => special.Str("path"),
+                } ?? special.ToJsonString()) + (special.Str("subpath") is { } part ? $": {part}" : ""),
+                _ => null,
+            } ?? entry.ToJsonString();
+            lines.Add($"{entry.Str("access") switch { "read" => "Read", "write" => "Change", "deny" => "Stay out of", var other => other }} {place}");
+        }
+        if (files.Items("entries").Any()) return string.Join('\n', lines); // The other two say the same.
+        foreach (var (kind, verb) in (ReadOnlySpan<(string, string)>)[("read", "Read"), ("write", "Change")])
+            lines.AddRange((files?[kind] as JsonArray ?? []).Select(f => $"{verb} {f}"));
+        return string.Join('\n', lines);
+    }
+
     public Task AnswerAsync(string requestId, InputAnswer answer)
     {
+        if (Interlocked.CompareExchange(ref _review, null, requestId) == requestId)
+        {
+            if (answer.ChoiceId == "allow") return CarryOutAsync();
+            _emit(new TurnCompleted(TurnOutcome.Completed));
+            return Task.CompletedTask;
+        }
         if (!_requests.TryRemove(requestId, out var request)) return Task.CompletedTask;
         if (_forms.TryRemove(requestId, out var form))
             return _peer.ReplyAsync(request.Id, McpForm.Reply(form, answer));
@@ -417,6 +530,12 @@ sealed class CodexSession : IAgentSession
             {
                 ["answers"] = new JsonObject((answer.Answers ?? new Dictionary<string, string>()).Select(a =>
                     KeyValuePair.Create<string, JsonNode?>(a.Key, new JsonObject { ["answers"] = new JsonArray(a.Value) }))),
+            });
+        if (_permissions.TryRemove(requestId, out var access)) // Nothing granted is a denial.
+            return _peer.ReplyAsync(request.Id, new JsonObject
+            {
+                ["permissions"] = answer.ChoiceId is "accept" or "acceptForSession" ? access : new JsonObject(),
+                ["scope"] = answer.ChoiceId == "acceptForSession" ? "session" : "turn",
             });
         _rules.TryRemove(requestId, out var rule);
         if (answer.ChoiceId == "rule" && rule is not null)

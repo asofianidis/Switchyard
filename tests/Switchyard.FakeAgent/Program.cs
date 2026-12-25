@@ -24,6 +24,8 @@ string? steered = null;
 var gate = new object();
 string[] skills = [];
 var turns = 0;
+var settings = "";
+var told = "";
 long next = 100;
 // Real agents keep a session's mode across processes, so this one does too.
 const string modeFile = ".fake-mode";
@@ -81,6 +83,18 @@ async Task<string> Turn(string text)
         Say(r!["decision"]!.GetValue<string>());
         return "end_turn";
     }
+    if (text.EndsWith("more access"))
+    {
+        var r = await Ask("item/permissions/requestApproval", new JsonObject { ["threadId"] = "t1", ["turnId"] = "u1", ["itemId"] = "p1", ["cwd"] = "/", ["reason"] = null, ["permissions"] = new JsonObject
+        {
+            ["network"] = new JsonObject { ["enabled"] = true },
+            ["fileSystem"] = new JsonObject { ["read"] = null, ["write"] = new JsonArray("/data"), ["entries"] = new JsonArray(
+                new JsonObject { ["path"] = new JsonObject { ["type"] = "path", ["path"] = "/data" }, ["access"] = "write" },
+                new JsonObject { ["path"] = new JsonObject { ["type"] = "special", ["value"] = new JsonObject { ["kind"] = "tmpdir" } }, ["access"] = "read" }) },
+        } });
+        Say(r!.ToJsonString());
+        return "end_turn";
+    }
     if (text.EndsWith("subagent"))
     {
         JsonObject Call(string status) => new() { ["threadId"] = "t1", ["item"] = new JsonObject { ["type"] = "collabAgentToolCall", ["id"] = "g1", ["status"] = status, ["prompt"] = "look", ["receiverThreadIds"] = new JsonArray("t2") } };
@@ -117,7 +131,13 @@ async Task<string> Turn(string text)
     if (FakeClaude.Written(text) is { } written) { Say(written); return "end_turn"; }
     if (text.StartsWith("$tidy")) { Say(string.Join(" ", skills)); return "end_turn"; }
     if (text.EndsWith("which model")) { Say(string.Join(",", chosen)); return "end_turn"; }
-    if (text.EndsWith("which mode")) { Say(Mode()); return "end_turn"; }
+    if (text == "plan" && codex)
+    {
+        Notify("item/completed", new JsonObject { ["threadId"] = "t1", ["item"] = new JsonObject { ["type"] = "plan", ["id"] = $"plan{turns}", ["text"] = "1. Do the thing\n" } });
+        return "end_turn";
+    }
+    if (text.EndsWith("which instructions")) { Say(told); return "end_turn"; }
+    if (text.EndsWith("which mode") || text.StartsWith("Implement the plan.")) { Say(codex ? settings : Mode()); return "end_turn"; }
     if (text.EndsWith("slow")) { Say("working"); await cancel.Task; if (steered is null) return "cancelled"; Say(" steered: " + steered); return "end_turn"; }
     if (text.EndsWith("write"))
     {
@@ -187,10 +207,10 @@ while (Console.In.ReadLine() is { } line)
         case "session/prompt":
             _ = Task.Run(async () => Reply(new JsonObject { ["stopReason"] = await Turn(TextOf(p!["prompt"]!)) }));
             break;
-        case "thread/start" or "thread/resume": Reply(new JsonObject { ["thread"] = new JsonObject { ["id"] = "t1" } }); break;
+        case "thread/start" or "thread/resume": told = p!["developerInstructions"]?.GetValue<string>() ?? ""; Reply(new JsonObject { ["model"] = "h", ["thread"] = new JsonObject { ["id"] = "t1" } }); break;
         case "model/list": Reply(new JsonObject { ["data"] = new JsonArray(new JsonObject { ["id"] = "g", ["model"] = "g", ["displayName"] = "G", ["defaultReasoningEffort"] = "low", ["supportedReasoningEfforts"] = new JsonArray(new JsonObject { ["reasoningEffort"] = "low" }) },
             new JsonObject { ["id"] = "h", ["model"] = "h", ["displayName"] = "H", ["isDefault"] = true, ["defaultReasoningEffort"] = "low", ["supportedReasoningEfforts"] = new JsonArray(new JsonObject { ["reasoningEffort"] = "low" }, new JsonObject { ["reasoningEffort"] = "high" }) }) }); break;
-        case "config/read": Reply(new JsonObject { ["config"] = new JsonObject { ["model"] = null, ["model_reasoning_effort"] = "high" } }); break;
+        case "config/read": Reply(new JsonObject { ["config"] = new JsonObject { ["model"] = null, ["developer_instructions"] = "Be brief.", ["model_reasoning_effort"] = "high" } }); break;
         case "skills/list": Reply(new JsonObject { ["data"] = new JsonArray(new JsonObject { ["cwd"] = p!["cwds"]![0]!.DeepClone(), ["errors"] = new JsonArray(), ["skills"] = new JsonArray(
             new JsonObject { ["name"] = "tidy", ["description"] = "Cleans up", ["path"] = "/skills/tidy/SKILL.md", ["enabled"] = true }, new JsonObject { ["name"] = "off", ["path"] = "/skills/off/SKILL.md", ["enabled"] = false }) }) }); break;
         case "thread/compact/start" or "review/start":
@@ -203,6 +223,7 @@ while (Console.In.ReadLine() is { } line)
         case "account/read": Reply(new JsonObject { ["account"] = new JsonObject { ["type"] = "chatgpt", ["planType"] = "plus" } }); break;
         case "turn/start":
             turns++;
+            settings = $"{p!["collaborationMode"]?["mode"]} {p["approvalPolicy"]} {p["sandboxPolicy"]?["type"]}".Trim();
             skills = [.. p!["input"]!.AsArray().Select(i => i!.ToJsonString())];
             Reply(new JsonObject { ["turn"] = new JsonObject { ["id"] = "u1" } });
             Notify("turn/started", new JsonObject { ["threadId"] = "t1", ["turn"] = new JsonObject { ["id"] = "u1" } });

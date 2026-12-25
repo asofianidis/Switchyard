@@ -122,6 +122,81 @@ public class ModeTests
     }
 
     [Fact]
+    public async Task Codex_plans_and_carries_out_an_approved_plan()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("codex", PermissionMode.Plan);
+        thread.Send(new Prompt("plan", []));
+        await WaitAsync(() => thread.Status == ThreadStatus.NeedsInput);
+        var request = Assert.Single(thread.Snapshot().Requests);
+        Assert.Equal((true, "1. Do the thing"), (request.IsPlan, request.Detail));
+        await thread.AnswerAsync(request.Id, new InputAnswer("deny"));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Equal("plan", await AskMode(thread)); // Keeps planning.
+
+        thread.Send(new Prompt("plan", []));
+        await WaitAsync(() => thread.Status == ThreadStatus.NeedsInput);
+        await thread.AnswerAsync(thread.Snapshot().Requests[0].Id, new InputAnswer("allow"));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Equal("default on-request readOnly", LastSaid(thread));
+        Assert.Equal(PermissionMode.Ask, thread.Record.Mode);
+        Assert.Equal("", await SettingsAsync(thread)); // Nothing left to change.
+        Assert.Contains("**Approved plan**\n\n1. Do the thing", Said(thread));
+
+        // The thread may have been in plan mode when it was closed.
+        await thread.CloseSessionAsync();
+        Assert.Equal("default", await AskMode(thread));
+    }
+
+    static async Task<string> SettingsAsync(ThreadController thread)
+    {
+        var before = thread.Snapshot().Entries.Count(e => e.Kind == EntryKind.Assistant);
+        thread.Send(new Prompt("which mode", []));
+        await WaitAsync(() => !thread.IsBusy);
+        return thread.Snapshot().Entries.Where(e => e.Kind == EntryKind.Assistant).Skip(before).LastOrDefault()?.Text ?? "";
+    }
+
+    [Fact]
+    public async Task Codex_is_told_to_ask_on_top_of_the_users_own_instructions()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("codex");
+        thread.Send(new Prompt("which instructions", []));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.StartsWith("Be brief.\n\nThe user reviews changes", LastSaid(thread));
+    }
+
+    [Fact]
+    public async Task Stopping_at_a_codex_plan_ends_the_turn_at_once()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("codex", PermissionMode.Plan);
+        thread.Send(new Prompt("plan", []));
+        await WaitAsync(() => thread.Status == ThreadStatus.NeedsInput);
+        await thread.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal((false, ThreadStatus.Idle), (thread.IsBusy, thread.Status));
+        Assert.StartsWith("**Plan, not approved**", Said(thread));
+    }
+
+    [Theory]
+    [InlineData("accept", """{"permissions":{"network":{"enabled":true},"fileSystem":{""", "\"scope\":\"turn\"")]
+    [InlineData("acceptForSession", """{"permissions":{"network":{"enabled":true},"fileSystem":{""", "\"scope\":\"session\"")]
+    [InlineData("decline", """{"permissions":{},""", "\"scope\":\"turn\"")]
+    public async Task Codex_can_ask_for_more_access(string choice, string granted, string scope)
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("codex");
+        thread.Send(new Prompt("more access", []));
+        await WaitAsync(() => thread.Status == ThreadStatus.NeedsInput);
+        var request = Assert.Single(thread.Snapshot().Requests);
+        Assert.Equal(("Codex asks for more access", "Use the network\nChange /data\nRead the folder for temporary files"), (request.Title, request.Detail));
+        await thread.AnswerAsync(request.Id, new InputAnswer(choice));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.StartsWith(granted, Said(thread));
+        Assert.Contains(scope, Said(thread));
+    }
+
+    [Fact]
     public async Task Claude_tasks_become_a_checklist_and_answers_keep_a_named_row()
     {
         await using var host = new TestHost();
