@@ -10,7 +10,7 @@ public sealed class AgentProcess : IAsyncDisposable
     readonly Process _process;
     readonly SemaphoreSlim _write = new(1, 1);
     readonly Queue<string> _stderr = new();
-    Task _reader = Task.CompletedTask;
+    Task _reader = Task.CompletedTask, _errors = Task.CompletedTask;
     volatile bool _disposing;
 
     AgentProcess(Process process) => _process = process;
@@ -30,7 +30,7 @@ public sealed class AgentProcess : IAsyncDisposable
     public void Start()
     {
         _process.Start();
-        _ = Task.Run(ReadErrorsAsync);
+        _errors = Task.Run(ReadErrorsAsync);
         _reader = Task.Run(ReadAsync);
     }
 
@@ -67,6 +67,7 @@ public sealed class AgentProcess : IAsyncDisposable
         if (_disposing) return;
         using var wait = new CancellationTokenSource(2000);
         try { await _process.WaitForExitAsync(wait.Token); } catch (OperationCanceledException) { }
+        await Task.WhenAny(_errors, Task.Delay(1000)); // The last lines say why. A program it started can keep the stream open.
         if (_disposing) return;
         string tail;
         lock (_stderr) tail = string.Join('\n', _stderr.TakeLast(8)).Trim();

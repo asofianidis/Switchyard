@@ -569,6 +569,29 @@ public class WindowTests
     });
 
     [Fact]
+    public Task A_commit_message_is_generated_and_pushed() => WindowHost.RunAsync(async w =>
+    {
+        await w.SendAsync("hello");
+        await w.UntilAsync(() => w.Thread is { IsBusy: false, Entries.Count: 2 }, "an answer");
+        var remote = Path.Combine(Path.GetDirectoryName(w.Repo)!, "remote.git");
+        foreach (string[] args in (string[][])[["init", "--bare", "-b", "main", remote], ["remote", "add", "origin", remote]]) Assert.True((await ProcessRunner.RunAsync("git", args, w.Repo)).Ok);
+        File.WriteAllText(Path.Combine(w.Repo, "a.txt"), "changed\n");
+        var panel = w.Model.Repository;
+        await panel.RefreshAsync(force: true);
+        await w.PumpAsync();
+        w.Shot("commit-empty");
+        await w.ClickAsync(w.Button("Generate message"));
+        await w.UntilAsync(() => !panel.Working && panel.CommitMessage.StartsWith("Change a.txt"), "a message");
+        w.Shot("commit-generated");
+        Assert.True(panel.HasChanges);
+        panel.CommitMessage = "";
+        await w.PumpAsync();
+        await w.ClickAsync(w.Button("Generate message, commit and push"));
+        await w.UntilAsync(() => panel is { Working: false, HasChanges: false }, "the commit");
+        Assert.StartsWith("Change a.txt", (await ProcessRunner.RunAsync("git", ["log", "-1", "--format=%s", "main"], remote)).Output);
+    });
+
+    [Fact]
     public Task A_terminal_opens_in_the_threads_folder() => WindowHost.RunAsync(async w =>
     {
         await w.ClickAsync(w.Button("Terminal"));
