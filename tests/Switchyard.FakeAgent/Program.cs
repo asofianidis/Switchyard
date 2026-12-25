@@ -5,17 +5,17 @@ using System.Text.Json.Nodes;
 if (args is ["--version"]) { Console.WriteLine("fake 1.0"); return; }
 if (args.Contains("-p")) { FakeClaude.Run(args); return; }
 var codex = args is ["app-server"];
-var vendor = args switch { ["agent", "stdio"] => "grok", ["signed-out"] => "signed-out", _ => "" }; // Cursor is known by its flag.
+var vendor = args switch { ["agent", "stdio"] => "grok", ["signed-out"] => "signed-out", ["options"] => "options", _ => "" };
 var chosen = new List<string>();
-// Shapes as reported for cursor-agent 2026.09 and Grok Build 1.0.70. Cursor lists the on-off switch first.
+// Shapes as reported for real agents, such as Grok Build 1.0.70. One lists its models as options, with the on-off switch first.
 JsonObject Option(string id, string category, string current, params string[] values) => new() { ["id"] = id, ["category"] = category, ["type"] = "select", ["currentValue"] = current, ["options"] = new JsonArray([.. values.Select(v => new JsonObject { ["value"] = v, ["name"] = v })]) };
-JsonArray CursorOptions(string model) => model switch
+JsonArray EffortOptions(string model) => model switch
 {
     "opus" => new JsonArray(Option("thinking", "thought_level", "true", "false", "true"), Option("effort", "thought_level", "high", "low", "high", "max")),
     "haiku" => new JsonArray(Option("thinking", "thought_level", "true", "false", "true")),
     _ => [],
 };
-JsonArray CursorSession(string model) { var all = CursorOptions(model); all.Insert(0, Option("model", "model", model, "default", "haiku", "opus")); return all; }
+JsonArray SessionOptions(string model) { var all = EffortOptions(model); all.Insert(0, Option("model", "model", model, "default", "haiku", "opus")); return all; }
 JsonObject GrokModel(string id, params string[] efforts) => new() { ["modelId"] = id, ["name"] = id.Replace("grok-", "Grok "), ["_meta"] = new JsonObject { ["supportsReasoningEffort"] = true, ["reasoningEffort"] = "high", ["reasoningEfforts"] = new JsonArray([.. efforts.Select(e => new JsonObject { ["id"] = e, ["value"] = e })]) } };
 JsonObject GrokModels() => new() { ["currentModelId"] = "grok-4.5", ["availableModels"] = new JsonArray(GrokModel("grok-4.6", "xhigh", "high", "low"), GrokModel("grok-4.5", "high", "low")) };
 var pending = new Dictionary<long, TaskCompletionSource<JsonNode?>>();
@@ -155,22 +155,18 @@ while (Console.In.ReadLine() is { } line)
     switch (m["method"]?.GetValue<string>())
     {
         case null: pending[id!.GetValue<long>()].SetResult(m["result"]); break;
+        case "initialize" when vendor == "signed-out": Fail(-32000, "Authentication required"); break;
         case "initialize" when vendor == "grok":
             Reply(new JsonObject { ["protocolVersion"] = 1, ["authMethods"] = new JsonArray(), ["_meta"] = new JsonObject { ["modelState"] = GrokModels() } });
             break;
         case "initialize":
-            if (p!["clientCapabilities"]?["_meta"]?["parameterizedModelPicker"]?.GetValue<bool>() == true) vendor = "cursor";
             Reply(new JsonObject { ["protocolVersion"] = 1, ["agentCapabilities"] = new JsonObject { ["loadSession"] = true, ["sessionCapabilities"] = new JsonObject { ["list"] = new JsonObject() } }, ["authMethods"] = new JsonArray() });
             break;
-        case "cursor/list_available_models" when vendor == "signed-out": Fail(-32000, "Authentication required"); break;
-        case "cursor/list_available_models" when vendor == "cursor":
-            Reply(new JsonObject { ["models"] = new JsonArray([.. new[] { ("default", "Auto"), ("haiku", "Haiku"), ("opus", "Opus") }.Select(m => new JsonObject { ["value"] = m.Item1, ["name"] = m.Item2, ["configOptions"] = CursorOptions(m.Item1) })]) });
-            break;
-        case "session/new" when vendor == "cursor": Reply(new JsonObject { ["sessionId"] = "s1", ["configOptions"] = CursorSession("haiku") }); break;
+        case "session/new" when vendor == "options": Reply(new JsonObject { ["sessionId"] = "s1", ["configOptions"] = SessionOptions("haiku") }); break;
         case "session/new" when vendor == "grok": Reply(new JsonObject { ["sessionId"] = "s1", ["models"] = GrokModels() }); break;
         case "session/set_config_option":
             chosen.Add($"{p!["configId"]}={p["value"]}");
-            Reply(new JsonObject { ["configOptions"] = CursorSession(p["configId"]!.GetValue<string>() == "model" ? p["value"]!.GetValue<string>() : "opus") });
+            Reply(new JsonObject { ["configOptions"] = SessionOptions(p["configId"]!.GetValue<string>() == "model" ? p["value"]!.GetValue<string>() : "opus") });
             break;
         case "session/set_model": chosen.Add($"{p!["modelId"]}{(p["_meta"]?["reasoningEffort"] is { } effort ? $"/{effort}" : "")}"); Reply(new JsonObject()); break;
         case "session/new": Update(new JsonObject { ["sessionUpdate"] = "available_commands_update", ["availableCommands"] = new JsonArray(new JsonObject { ["name"] = "review", ["description"] = "Reviews" }) }); Reply(new JsonObject { ["sessionId"] = "s1", ["modes"] = Modes(), ["models"] = new JsonObject { ["currentModelId"] = "a", ["availableModels"] = new JsonArray(new JsonObject { ["modelId"] = "a", ["name"] = "Model A" }) } }); break;

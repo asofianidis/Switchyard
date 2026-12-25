@@ -52,11 +52,6 @@ public static class ExecutableFinder
                 $"{Home}/Applications/Codex.app/Contents/Resources/codex",
                 .. Extension(Path.Combine("openai.chatgpt-*", "bin", "*", "codex" + exe)),
             ],
-            "cursor-agent" =>
-            [
-                Path.Combine(Home, ".local", "share", "cursor-agent", "versions", "*", "cursor-agent"),
-                Path.Combine(Local, "cursor-agent", "cursor-agent.cmd"),
-            ],
             "agy" => [Path.Combine(Local, "agy", "bin", "agy" + exe)],
             "grok" => [Path.Combine(Home, ".grok", "bin", "grok" + exe)],
             _ => [],

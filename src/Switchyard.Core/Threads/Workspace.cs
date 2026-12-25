@@ -27,15 +27,29 @@ public sealed class Workspace : IAsyncDisposable
         Catalog = catalog ?? new ProviderCatalog(Settings);
         _projects = Store.LoadProjects();
         _usage = Store.LoadUsage();
+        MoveToGrok();
         Loose = new Project { Id = "no-project", Name = "No project", Path = Path.Combine(Store.Home, "scratch") };
         ShellEnvironment.HideRepositoriesAbove(Loose.Path); // The data folder can be inside one, such as for dotfiles.
         foreach (var record in Store.LoadThreads().Where(t => FindProject(t.ProjectId) is not null))
         {
             if (record.WorktreePath is { } worktree) record.WorktreePath = Path.GetFullPath(worktree); // Spelled like the data folder.
+            if (record.ProviderId == Cursor) (record.ProviderId, record.Model, record.Effort) = (Grok, null, null);
+            if (record.UsedProviderId == Cursor) (record.UsedProviderId, record.UsedModel) = (Grok, null); // The session stays Cursor's, so the next message brings the conversation along.
             _threads[record.Id] = new ThreadController(this, record);
         }
         RemoveEmptyFolders();
         _reaper = new Timer(_ => CloseIdleSessions(), null, TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(5));
+    }
+
+    const string Cursor = "cursor", Grok = "grok";
+
+    /// <summary>Cursor's agent goes on as Grok Build. What was set up for the one moves to the other, without its models.</summary>
+    void MoveToGrok()
+    {
+        if (Settings.LastProviderId == Cursor) Settings.LastProviderId = Grok;
+        if (Settings.TextProviderId == Cursor) (Settings.TextProviderId, Settings.TextModel, Settings.TextEffort) = (Grok, null, null);
+        foreach (var task in Settings.Schedule.Where(t => t.ProviderId == Cursor)) (task.ProviderId, task.Model, task.Effort) = (Grok, null, null);
+        foreach (var day in _usage.Where(d => d.ProviderId == Cursor)) day.ProviderId = Grok;
     }
 
     public AppStore Store { get; }

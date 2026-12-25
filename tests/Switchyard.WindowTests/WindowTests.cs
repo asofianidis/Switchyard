@@ -363,17 +363,21 @@ public class WindowTests
         Assert.Contains("claude-opus-4-6", Shown());
     });
 
+    /// <summary>Models without effort levels, with only a switch, and with levels.</summary>
+    static readonly ModelOption[] Switches = [new("default", "Auto", []), new("haiku", "Haiku", ["false", "true"]) { DefaultEffort = "true" }, new("opus", "Opus", ["low", "high", "max"]) { DefaultEffort = "high" }];
+
     [Fact]
     public Task Each_agent_has_a_tab_of_models() => WindowHost.RunAsync(async w =>
     {
-        foreach (var id in (string[])["codex", "cursor", "antigravity", "grok"]) w.Workspace.Settings.For(id).ExecutablePath = w.Workspace.Settings.For("claude").ExecutablePath;
+        foreach (var id in (string[])["codex", "antigravity", "grok"]) w.Workspace.Settings.For(id).ExecutablePath = w.Workspace.Settings.For("claude").ExecutablePath;
+        w.Workspace.Settings.ModelCache["antigravity"] = [.. Switches];
         await w.Workspace.ProbeAllAsync();
         w.Named<TextBox>("Input").Focus();
         await w.TypeAsync("compare");
         await w.ClickAsync(w.Button("Model"));
         string[] Shown() => [.. w.All<Button>().Select(b => b.DataContext).OfType<AgentOption>().Select(o => o.Provider.Id).Distinct()];
         ProviderTab[] Tabs() => [.. w.All<Button>().Select(b => b.DataContext).OfType<ProviderTab>()];
-        Assert.Equal(["claude", "codex", "cursor", "antigravity", "grok"], Tabs().Select(t => t.Provider.Id));
+        Assert.Equal(["claude", "codex", "antigravity", "grok"], Tabs().Select(t => t.Provider.Id));
         Assert.Equal(["claude"], Shown()); // The one in use.
         double Top() => w.Named<ItemsControl>("ModelTabs").TranslatePoint(default, w.Window)!.Value.Y;
         var top = Top();
@@ -394,18 +398,18 @@ public class WindowTests
 
         // A search looks through all of them. A tab ends it.
         await w.TypeAsync("opus");
-        Assert.Equal(["claude", "cursor"], Shown());
+        Assert.Equal(["claude", "antigravity"], Shown());
         Assert.DoesNotContain(Tabs(), t => t.IsOpen);
         w.Shot("tabs-search");
-        await w.ClickAsync(w.Button("Cursor"));
-        Assert.Equal(["cursor"], Shown());
+        await w.ClickAsync(w.Button("Antigravity"));
+        Assert.Equal(["antigravity"], Shown());
         Assert.Equal("", w.Model.ActivePane.ModelPicker.Filter);
 
         // What was chosen for a comparison stays so in the other tabs.
         await w.ClickAsync(w.Button("Compare several"));
         await w.ClickAsync(w.All<Button>().First(b => b.DataContext is AgentOption { Model.Id: "haiku" }));
         await w.ClickAsync(w.Button("Grok Build"));
-        Assert.Equal([1, 0, 1, 0, 0], Tabs().Select(t => t.Chosen));
+        Assert.Equal([1, 0, 1, 0], Tabs().Select(t => t.Chosen));
         w.Button("Send to 2 agents");
         w.Shot("tabs-compare");
     });
@@ -413,7 +417,8 @@ public class WindowTests
     [Fact]
     public Task Effort_levels_are_those_of_the_model() => WindowHost.RunAsync(async w =>
     {
-        foreach (var id in (string[])["codex", "cursor", "grok"]) w.Workspace.Settings.For(id).ExecutablePath = w.Workspace.Settings.For("claude").ExecutablePath;
+        foreach (var id in (string[])["codex", "antigravity", "grok"]) w.Workspace.Settings.For(id).ExecutablePath = w.Workspace.Settings.For("claude").ExecutablePath;
+        w.Workspace.Settings.ModelCache["antigravity"] = [.. Switches];
         await w.Workspace.ProbeAllAsync();
         await w.ClickAsync(w.Button("Model"));
         string[] Levels() => [.. w.All<Button>().Select(b => b.DataContext).OfType<EffortLevel>().Select(l => l.IsOn ? $"[{l.Name}]" : l.Name)];
@@ -440,11 +445,11 @@ public class WindowTests
         Assert.Equal(["Low", "[High]"], Levels());
         Assert.Equal((null, null), (w.Thread.Controller.Record.Effort, w.Thread.EffortLabel));
 
-        await w.ClickAsync(w.Button("Cursor"));
+        await w.ClickAsync(w.Button("Antigravity"));
         Assert.Equal(("No effort levels for Auto", 0), (Title(), Levels().Length));
         Assert.Equal(top, Top());
         w.Shot("effort-none");
-        await w.ClickAsync(Row("cursor", "haiku"));
+        await w.ClickAsync(Row("antigravity", "haiku"));
         Assert.Equal(["Thinking off", "[Thinking on]"], Levels());
         await w.ClickAsync(w.Button("Thinking off"));
         Assert.Equal(("false", "Thinking off"), (w.Thread.Controller.Record.Effort, w.Thread.EffortLabel));
@@ -458,13 +463,14 @@ public class WindowTests
         await w.UntilAsync(() => w.Thread is { IsBusy: false, Entries.Count: 2 }, "an answer");
         var earlier = w.Thread;
         w.Model.NewThreadCommand.Execute(null);
-        w.Workspace.Settings.For("cursor").ExecutablePath = w.Workspace.Settings.For("claude").ExecutablePath;
+        w.Workspace.Settings.For("antigravity").ExecutablePath = w.Workspace.Settings.For("claude").ExecutablePath;
+        w.Workspace.Settings.ModelCache["antigravity"] = [.. Switches];
         await w.ClickAsync(w.Button("Model"));
-        await w.Workspace.ProbeAsync("cursor"); // Found while the list is open.
-        await w.UntilAsync(() => w.All<Button>().Any(b => b.DataContext is ProviderTab { Provider.Id: "cursor" }), "the new agent's tab");
-        await w.ClickAsync(w.Button("Cursor"));
-        await w.ClickAsync(w.All<Button>().First(b => b.DataContext is AgentOption { Model.Id: "haiku", Provider.Id: "cursor" }));
-        Assert.Equal(("cursor", "haiku", null), (w.Thread.Controller.Record.ProviderId, w.Thread.Controller.Record.Model, w.Thread.Controller.Record.Effort));
+        await w.Workspace.ProbeAsync("antigravity"); // Found while the list is open.
+        await w.UntilAsync(() => w.All<Button>().Any(b => b.DataContext is ProviderTab { Provider.Id: "antigravity" }), "the new agent's tab");
+        await w.ClickAsync(w.Button("Antigravity"));
+        await w.ClickAsync(w.All<Button>().First(b => b.DataContext is AgentOption { Model.Id: "haiku", Provider.Id: "antigravity" }));
+        Assert.Equal(("antigravity", "haiku", null), (w.Thread.Controller.Record.ProviderId, w.Thread.Controller.Record.Model, w.Thread.Controller.Record.Effort));
         Assert.True(w.Model.AgentOptions.Single(o => o.IsCurrent).Model.Id == "haiku");
 
         // The list belongs to one thread, so it goes away with it.

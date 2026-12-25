@@ -6,14 +6,8 @@ namespace Switchyard.Core.Providers;
 
 public sealed record AcpLaunch(IReadOnlyList<string> Commands, IReadOnlyList<string> Arguments, string? AuthMethod, IReadOnlyList<string> ApiKeyVariables)
 {
-    /// <summary>The agent can tell its models before a conversation starts: when it says hello, or through <see cref="ModelMethod"/>.</summary>
+    /// <summary>The agent can tell its models before a conversation starts, when it says hello.</summary>
     public bool ListsModels { get; init; }
-
-    /// <summary>The vendor's own request for the models, each with its own options.</summary>
-    public string? ModelMethod { get; init; }
-
-    /// <summary>Extensions of the protocol that the agent only uses with clients that name them.</summary>
-    public IReadOnlyList<string> ClientFlags { get; init; } = [];
 }
 
 /// <summary>
@@ -123,7 +117,6 @@ sealed partial class AcpSession : IAgentSession
     {
         _process.Start();
         var client = new JsonObject { ["fs"] = new JsonObject { ["readTextFile"] = false, ["writeTextFile"] = false }, ["terminal"] = false };
-        if (_launch.ClientFlags.Count > 0) client["_meta"] = new JsonObject(_launch.ClientFlags.Select(f => KeyValuePair.Create(f, (JsonNode?)true)));
         return await _peer.RequestAsync("initialize", new JsonObject
         {
             ["protocolVersion"] = 1,
@@ -151,13 +144,9 @@ sealed partial class AcpSession : IAgentSession
     public async Task<IReadOnlyList<ModelOption>?> ListModelsAsync(CancellationToken ct)
     {
         var state = (await GreetAsync(ct)).Obj("_meta").Obj("modelState");
-        var models = _launch.ModelMethod is null ? ReadModels(state, []) : await AskForModelsAsync(ct);
+        var models = ReadModels(state, []);
         return models.Count > 0 ? WithDefault(models, state.Str("currentModelId")) : null;
     }
-
-    async Task<List<ModelOption>> AskForModelsAsync(CancellationToken ct) =>
-        [.. (await _peer.RequestAsync(_launch.ModelMethod!, [], TimeSpan.FromSeconds(15), ct)).Items("models").Where(m => m.Str("value") is { Length: > 0 })
-            .Select(m => new ModelOption(m.Str("value")!, m.Str("name") ?? m.Str("value")!, Levels(EffortOption(m)), m.Str("description")) { DefaultEffort = EffortOption(m).Str("currentValue") })];
 
     /// <summary>Some agents give each model its own effort levels. For the others, those of the session count.</summary>
     static List<ModelOption> ReadModels(JsonObject? state, List<string> efforts, string? effort = null) =>
@@ -253,15 +242,11 @@ sealed partial class AcpSession : IAgentSession
         var model = Category("model");
         var state = session.Obj("models");
         var current = model.Str("currentValue") ?? state.Str("currentModelId");
-        List<ModelOption> models = [];
-        if (_launch.ModelMethod is not null)
-            try { models = await AskForModelsAsync(ct); }
-            catch (AgentException e) { Log.Write($"{_info.Name} did not list its models: {e.Message}"); } // Older versions cannot.
-        if (models.Count == 0) models = [.. Values(model).Where(v => v.Str("value") is { Length: > 0 }).Select(v => new ModelOption(v.Str("value")!, v.Str("name") ?? v.Str("value")!, Levels(effort), v.Str("description")) { DefaultEffort = effort.Str("currentValue") })];
+        List<ModelOption> models = [.. Values(model).Where(v => v.Str("value") is { Length: > 0 }).Select(v => new ModelOption(v.Str("value")!, v.Str("name") ?? v.Str("value")!, Levels(effort), v.Str("description")) { DefaultEffort = effort.Str("currentValue") })];
         // Both forms can be there, and only this one can tell the effort levels of each model.
         var detailed = ReadModels(state, Levels(effort), effort.Str("currentValue"));
         if (models.Count == 0) models = detailed;
-        else if (_launch.ModelMethod is null) models = [.. models.Select(m => detailed.Find(d => d.Id == m.Id) is { } d ? m with { Efforts = d.Efforts, DefaultEffort = d.DefaultEffort } : m)];
+        else models = [.. models.Select(m => detailed.Find(d => d.Id == m.Id) is { } d ? m with { Efforts = d.Efforts, DefaultEffort = d.DefaultEffort } : m)];
         if (models.Count > 0) _emit(new ModelsUpdated(WithDefault(models, current)));
 
         // An agent that lists a "default" itself has to be told: it may have kept the model of an earlier conversation.
