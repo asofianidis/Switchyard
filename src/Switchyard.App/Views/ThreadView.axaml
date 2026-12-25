@@ -182,7 +182,7 @@
               <Button Classes="icon" IsVisible="{Binding !IsSplit}" Command="{Binding Main.OpenInEditorCommand}" ToolTip.Tip="Open in editor" AutomationProperties.Name="Open in editor"><c:Icon Kind="Code" /></Button>
               <Button Classes="icon" Command="{Binding Main.SplitCommand}" IsVisible="{Binding !IsSplit}" ToolTip.Tip="Start another thread beside this one" AutomationProperties.Name="Split"><c:Icon Kind="Columns" /></Button>
               <Button Classes="icon" Classes.on="{Binding Main.ShowTerminal}" Command="{Binding Main.ToggleTerminalCommand}" ToolTip.Tip="Show or hide a terminal in this thread's folder" AutomationProperties.Name="Terminal"><c:Icon Kind="Terminal" /></Button>
-              <Button Classes="icon" Classes.on="{Binding Main.ShowPanel}" Command="{Binding Main.TogglePanelCommand}" ToolTip.Tip="Show or hide changes and pull requests" AutomationProperties.Name="Panel"><c:Icon Kind="Panel" /></Button>
+              <Button Classes="icon" Classes.on="{Binding Main.ShowPanel}" Command="{Binding Main.TogglePanelCommand}" ToolTip.Tip="Show or hide changes, the pull request and a preview" AutomationProperties.Name="Panel"><c:Icon Kind="Panel" /></Button>
              </StackPanel>
               <Button Classes="icon" ToolTip.Tip="More" AutomationProperties.Name="More">
                 <Button.Flyout>
@@ -190,6 +190,7 @@
                     <MenuItem Header="Open in editor" Command="{Binding Main.OpenInEditorCommand}" />
                     <MenuItem Header="Open folder" Command="{Binding Main.OpenFolderCommand}" />
                     <MenuItem Header="New thread beside this one" Command="{Binding Main.SplitCommand}" />
+                    <MenuItem Header="Preview a web page" Command="{Binding Main.OpenPreviewCommand}" />
                     <MenuItem Header="Start from an issue…" Command="{Binding Main.StartFromIssueCommand}" />
                     <MenuItem Header="Instructions and rules…" Command="{Binding Main.ShowInstructionsCommand}" />
                     <MenuItem Header="MCP servers…" Command="{Binding Main.ShowServersCommand}" />

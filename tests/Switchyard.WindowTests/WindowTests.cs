@@ -327,6 +327,7 @@ public class WindowTests
         foreach (string[] args in (string[][])[["switch", "-c", "feature"], ["add", "."], ["commit", "-m", "code"]]) Assert.True((await ProcessRunner.RunAsync("git", args, w.Repo)).Ok);
         var head = (await ProcessRunner.RunAsync("git", ["rev-parse", "HEAD"], w.Repo)).Output.Trim();
         var panel = w.Model.Repository;
+        w.Model.WindowActive = false; // Else the next look at git finds no pull request, and takes the one below away.
         await panel.RefreshAsync(force: true);
         panel.Source = panel.Sources.Single(s => s.WholeBranch);
         await w.UntilAsync(() => panel.CommittedFiles.Count == 1, "the files");
@@ -357,6 +358,26 @@ public class WindowTests
         panel.NewComment = "Too long";
         await w.ClickAsync(w.Button("Request changes…"));
         Assert.Contains("Request changes on #7", w.Model.ConfirmText);
+    });
+
+    [Fact]
+    public Task A_page_can_be_previewed() => WindowHost.RunAsync(async w =>
+    {
+        w.Model.OpenPreviewCommand.Execute(null);
+        await w.PumpAsync();
+        w.Named<TextBox>("PreviewAddress").Focus();
+        await w.TypeAsync("3999");
+        Assert.Null(w.Named<WebPreview>("Web").Child);
+        await w.PressAsync(PhysicalKey.Enter);
+        Assert.Equal("http://localhost:3999/", w.Model.Repository.Preview.Page?.ToString());
+        Assert.IsType<NativeWebView>(w.Named<WebPreview>("Web").Child);
+        w.Shot("preview");
+        w.Model.ShowInstructionsCommand.Execute(null);
+        await w.PumpAsync();
+        Assert.DoesNotContain(w.All<WebPreview>(), p => p.IsEffectivelyVisible); // It would cover the list.
+        w.Model.Picker!.CancelCommand.Execute(null);
+        await w.PumpAsync();
+        Assert.Single(w.All<WebPreview>());
     });
 
     [Fact]
@@ -442,11 +463,11 @@ public class WindowTests
         await w.UntilAsync(() => Text().Contains("sum 42") && Text().Contains("a.txt"), "the answer");
         w.Shot("terminal");
 
-        // Drag over the first line, and what is selected can be copied.
+        // Drag over the first lines, and what is selected can be copied. The very first is empty in macOS's bash.
         var top = shell.TranslatePoint(new Point(11, 10), w.Window)!.Value;
         w.Window.MouseDown(top, MouseButton.Left);
-        w.Window.MouseMove(top + new Point(400, 0));
-        w.Window.MouseUp(top + new Point(400, 0), MouseButton.Left);
+        w.Window.MouseMove(top + new Point(400, 60));
+        w.Window.MouseUp(top + new Point(400, 60), MouseButton.Left);
         await w.PumpAsync();
         Assert.False(string.IsNullOrWhiteSpace(shell.SelectedText));
 

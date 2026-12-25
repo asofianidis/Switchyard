@@ -158,7 +158,7 @@ public sealed partial class MainViewModel : ObservableObject
     public MainViewModel(Workspace workspace)
     {
         Workspace = workspace;
-        Repository = new RepositoryViewModel(workspace, Report, Ask);
+        Repository = new RepositoryViewModel(workspace, Report, Ask, TerminalOutput);
         Schedule = new ScheduleViewModel(workspace, Projects, Report, ShowStarted);
         Repository.StartOnPullRequest += StartOnPullRequestAsync;
         workspace.SavingChanged += problem => Dispatcher.UIThread.Post(() => Report(problem is null ? "Everything is saved again." : $"Your threads and settings cannot be saved right now. {problem}\nSwitchyard keeps trying. Quitting before it works loses the latest messages."));
@@ -1052,6 +1052,17 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand] void ToggleTerminal() => ShowTerminal = !ShowTerminal;
     partial void OnShowTerminalChanged(bool value) { Workspace.Settings.ShowTerminal = value; FollowTerminal(); }
 
+    IEnumerable<string> TerminalOutput(string folder)
+    {
+        if (!_terminals.TryGetValue(folder, out var tabs)) yield break;
+        foreach (var tab in tabs)
+        {
+            string text;
+            lock (tab.Session.Screen.Gate) text = tab.Session.Screen.ToString();
+            yield return text;
+        }
+    }
+
     void FollowTerminal()
     {
         if (!ShowTerminal || Selected?.Controller.WorkingDirectory is not { } folder) { Terminal = null; TerminalTabs = null; return; }
@@ -1107,6 +1118,7 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     public void CloseTerminals() { foreach (var tab in _terminals.Values.SelectMany(t => t)) tab.Session.Dispose(); _terminals.Clear(); }
+    [RelayCommand] void OpenPreview() { ShowPanel = true; Repository.Tab = 2; }
     [RelayCommand] void OpenPullRequestTab() { ShowPanel = true; Repository.Tab = 1; }
 
     [RelayCommand]

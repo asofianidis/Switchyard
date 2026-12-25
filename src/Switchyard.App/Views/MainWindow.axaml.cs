@@ -33,6 +33,7 @@ public sealed partial class MainWindow : Window
         // Dragging the splitter changes this column, so that is what is remembered.
         Layout.ColumnDefinitions[2].PropertyChanged += (_, e) =>
         {
+            if (e.Property == ColumnDefinition.WidthProperty) MoveMessages();
             if (e.Property == ColumnDefinition.WidthProperty && Model is { ShowPanel: true, Selected: not null } model && Layout.ColumnDefinitions[2].Width is { IsAbsolute: true, Value: >= 280 } width) model.Workspace.Settings.PanelWidth = width.Value;
         };
         Layout.RowDefinitions[2].PropertyChanged += (_, e) =>
@@ -51,16 +52,23 @@ public sealed partial class MainWindow : Window
         base.OnDataContextChanged(e);
         if (Model is not { } model) return;
         ShowPanel(model);
-        model.PropertyChanged += (_, change) => { if (change.PropertyName is nameof(MainViewModel.ShowPanel) or nameof(MainViewModel.Selected)) ShowPanel(model); };
+        model.PropertyChanged += (_, change) => { if (change.PropertyName is nameof(MainViewModel.ShowPanel) or nameof(MainViewModel.Selected) or nameof(MainViewModel.ShowSettings)) ShowPanel(model); };
         ShowTerminal(model);
         model.PropertyChanged += (_, change) => { if (change.PropertyName == nameof(MainViewModel.Terminal)) ShowTerminal(model); };
         model.PropertyChanged += (_, change) => { if (change.PropertyName == nameof(MainViewModel.Picker)) Dispatcher.UIThread.Post(() => { if (model.Picker is null) model.ActivePane.Focus(); else PickerFilter.Focus(); }, DispatcherPriority.Background); };
+        model.PropertyChanged += (_, change) => { if (change.PropertyName is nameof(MainViewModel.Picker) or nameof(MainViewModel.ConfirmText)) Panel.Web.IsVisible = model is { Picker: null, ConfirmText: null }; };
         model.ShowWindowRequested += () => { Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); };
         model.Panes.CollectionChanged += (_, _) => FitPanel();
     }
 
-    void ShowPanel(MainViewModel model) =>
+    void ShowPanel(MainViewModel model)
+    {
         Layout.ColumnDefinitions[2].Width = new GridLength(model is { ShowPanel: true, Selected: not null } ? Math.Max(280, model.Workspace.Settings.PanelWidth) : 0);
+        MoveMessages();
+    }
+
+    /// <summary>Messages stay clear of the panel, where a web page would cover them.</summary>
+    void MoveMessages() => Away.Margin = Alert.Margin = new Thickness(20, 58, 20 + (Model?.ShowSettings == true ? 0 : Layout.ColumnDefinitions[2].Width.Value), 20);
 
     void ShowTerminal(MainViewModel model)
     {

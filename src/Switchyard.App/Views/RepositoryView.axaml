@@ -257,6 +257,28 @@
           </StackPanel>
         </ScrollViewer>
       </TabItem>
+
+      <TabItem Header="Preview">
+        <Grid RowDefinitions="Auto,Auto,*" DataContext="{Binding Preview}" x:DataType="vm:PreviewViewModel" x:Name="PreviewArea">
+          <DockPanel Margin="12,2,12,8">
+            <Button Classes="icon" Command="{Binding BackCommand}" ToolTip.Tip="Back" AutomationProperties.Name="Back"><c:Icon Kind="ArrowLeft" /></Button>
+            <Button DockPanel.Dock="Right" Classes="icon" Command="{Binding OpenInBrowserCommand}" ToolTip.Tip="Open this page in your browser" AutomationProperties.Name="Browser"><c:Icon Kind="Globe" /></Button>
+            <Button DockPanel.Dock="Right" Classes="icon" Command="{Binding ReloadCommand}" ToolTip.Tip="Reload" AutomationProperties.Name="Reload"><c:Icon Kind="Refresh" /></Button>
+            <TextBox x:Name="PreviewAddress" Text="{Binding Address}" PlaceholderText="Address or port, such as 3000" Margin="4,0" AutomationProperties.Name="Address">
+              <TextBox.KeyBindings><KeyBinding Gesture="Enter" Command="{Binding GoCommand}" /></TextBox.KeyBindings>
+            </TextBox>
+          </DockPanel>
+          <StackPanel Grid.Row="1" Margin="14,0,14,8" Spacing="8">
+            <TextBlock Text="{Binding Problem}" Classes="soft" TextWrapping="Wrap" IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="20" Text="See the web app you work on next to the conversation. Start its server in a terminal, or ask the agent to, and enter its address." IsVisible="{Binding Page, Converter={x:Static ObjectConverters.IsNull}}" />
+            <ItemsControl ItemsSource="{Binding Found}">
+              <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel ItemSpacing="8" LineSpacing="8" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate><DataTemplate x:DataType="x:String"><Button Classes="small" Content="{Binding}" Command="{Binding #PreviewArea.((vm:PreviewViewModel)DataContext).OpenCommand}" CommandParameter="{Binding}" ToolTip.Tip="A server that a terminal or the agent mentioned" /></DataTemplate></ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+          <c:WebPreview Grid.Row="2" x:Name="Web" Margin="0,0,0,12" Preview="{Binding}" />
+        </Grid>
+      </TabItem>
     </TabControl>
   </Border>
 </UserControl>

@@ -65,8 +65,10 @@ public sealed partial class PullRequestViewModel(PullRequest pr) : ObservableObj
 }
 
 /// <summary>Git and GitHub for the folder of the selected thread.</summary>
-public sealed partial class RepositoryViewModel(Workspace workspace, Action<string> report, Action<string, string, Func<Task>> confirm) : ObservableObject
+public sealed partial class RepositoryViewModel(Workspace workspace, Action<string> report, Action<string, string, Func<Task>> confirm, Func<string, IEnumerable<string>>? terminalOutput = null) : ObservableObject
 {
+    public PreviewViewModel Preview { get; } = new(Path.Combine(workspace.Store.Home, "preview"), terminalOutput ?? (_ => []));
+
     ThreadViewModel? _thread;
     string? _path;
     string? _pullRequestBranch;
@@ -163,6 +165,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     ChangeSource? _turn;
     [ObservableProperty] public partial bool Working { get; set; }
     [ObservableProperty] public partial int Tab { get; set; }
+    partial void OnTabChanged(int value) { if (value == 2) Preview.Look(); }
 
     /// <summary>Asks the main window to open a thread on a pull request.</summary>
     public event Func<PullRequest, Task>? StartOnPullRequest;
@@ -177,6 +180,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
             previous.PullRequestDraft = (NewTitle, NewBody) == _suggested ? null : (NewTitle, NewBody, NewDraft);
         }
         _thread = thread;
+        Preview.Show(thread);
         if (_path != thread?.Controller.WorkingDirectory) (BranchName, SyncLabel) = ("", null);
         _path = thread?.Controller.WorkingDirectory;
         HasFolder = _path is not null;

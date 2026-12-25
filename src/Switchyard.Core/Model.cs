@@ -104,6 +104,9 @@ public sealed class ThreadRecord
     /// <summary>Queued messages that will not be sent on their own any more, for the composer to pick up.</summary>
     public List<Prompt> Returned { get; set; } = [];
 
+    /// <summary>The page shown beside the conversation.</summary>
+    public string? PreviewUrl { get; set; }
+
     /// <summary>What the user has typed but not sent.</summary>
     public string Draft { get; set; } = "";
     public List<string> DraftImages { get; set; } = [];

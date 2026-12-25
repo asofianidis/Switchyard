@@ -157,7 +157,7 @@
           <TextBlock Text="{Binding AwayText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
         </DockPanel>
       </Border>
-      <Border Classes="floating" IsVisible="{Binding Message, Converter={x:Static ObjectConverters.IsNotNull}}" VerticalAlignment="Top" HorizontalAlignment="Center" MaxWidth="620" Margin="20,58" Padding="16,11,11,11" BorderBrush="{DynamicResource Halt}">
+      <Border x:Name="Alert" Classes="floating" IsVisible="{Binding Message, Converter={x:Static ObjectConverters.IsNotNull}}" VerticalAlignment="Top" HorizontalAlignment="Center" MaxWidth="620" Margin="20,58" Padding="16,11,11,11" BorderBrush="{DynamicResource Halt}">
         <DockPanel>
           <Button DockPanel.Dock="Right" Classes="quiet small" Content="Dismiss" Command="{Binding DismissMessageCommand}" VerticalAlignment="Top" Margin="12,0,0,0" />
           <ScrollViewer MaxHeight="180"><SelectableTextBlock Text="{Binding Message}" TextWrapping="Wrap" /></ScrollViewer>
