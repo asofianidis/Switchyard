@@ -26,6 +26,7 @@ string[] skills = [];
 var turns = 0;
 var settings = "";
 var told = "";
+var reviewer = "";
 long next = 100;
 // Real agents keep a session's mode across processes, so this one does too.
 const string modeFile = ".fake-mode";
@@ -136,6 +137,13 @@ async Task<string> Turn(string text)
         Notify("item/completed", new JsonObject { ["threadId"] = "t1", ["item"] = new JsonObject { ["type"] = "plan", ["id"] = $"plan{turns}", ["text"] = "1. Do the thing\n" } });
         return "end_turn";
     }
+    if (text.EndsWith("which reviewer"))
+    {
+        JsonObject Review(string status, string command) => new() { ["threadId"] = "t1", ["review"] = new JsonObject { ["status"] = status, ["rationale"] = "It deletes files." }, ["action"] = new JsonObject { ["type"] = "command", ["command"] = command } };
+        if (reviewer == "auto_review") { Notify("item/autoApprovalReview/completed", Review("approved", "ls")); Notify("item/autoApprovalReview/completed", Review("denied", "rm -r x")); }
+        Say(reviewer);
+        return "end_turn";
+    }
     if (text.EndsWith("which instructions")) { Say(told); return "end_turn"; }
     if (text.EndsWith("which mode") || text.StartsWith("Implement the plan.")) { Say(codex ? settings : Mode()); return "end_turn"; }
     if (text.EndsWith("slow")) { Say("working"); await cancel.Task; if (steered is null) return "cancelled"; Say(" steered: " + steered); return "end_turn"; }
@@ -207,7 +215,7 @@ while (Console.In.ReadLine() is { } line)
         case "session/prompt":
             _ = Task.Run(async () => Reply(new JsonObject { ["stopReason"] = await Turn(TextOf(p!["prompt"]!)) }));
             break;
-        case "thread/start" or "thread/resume": told = p!["developerInstructions"]?.GetValue<string>() ?? ""; Reply(new JsonObject { ["model"] = "h", ["thread"] = new JsonObject { ["id"] = "t1" } }); break;
+        case "thread/start" or "thread/resume": told = p!["developerInstructions"]?.GetValue<string>() ?? ""; reviewer = p["approvalsReviewer"]?.GetValue<string>() ?? ""; Reply(new JsonObject { ["model"] = "h", ["thread"] = new JsonObject { ["id"] = "t1" } }); break;
         case "model/list": Reply(new JsonObject { ["data"] = new JsonArray(new JsonObject { ["id"] = "g", ["model"] = "g", ["displayName"] = "G", ["defaultReasoningEffort"] = "low", ["supportedReasoningEfforts"] = new JsonArray(new JsonObject { ["reasoningEffort"] = "low" }) },
             new JsonObject { ["id"] = "h", ["model"] = "h", ["displayName"] = "H", ["isDefault"] = true, ["defaultReasoningEffort"] = "low", ["supportedReasoningEfforts"] = new JsonArray(new JsonObject { ["reasoningEffort"] = "low" }, new JsonObject { ["reasoningEffort"] = "high" }) }) }); break;
         case "config/read": Reply(new JsonObject { ["config"] = new JsonObject { ["model"] = null, ["developer_instructions"] = "Be brief.", ["model_reasoning_effort"] = "high" } }); break;

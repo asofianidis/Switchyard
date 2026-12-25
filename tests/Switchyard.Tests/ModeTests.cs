@@ -163,7 +163,7 @@ public class ModeTests
         var thread = host.Thread("codex");
         thread.Send(new Prompt("which instructions", []));
         await WaitAsync(() => !thread.IsBusy);
-        Assert.StartsWith("Be brief.\n\nThe user reviews changes", LastSaid(thread));
+        Assert.StartsWith("Be brief.\n\nChanges are reviewed", LastSaid(thread));
     }
 
     [Fact]
@@ -194,6 +194,66 @@ public class ModeTests
         await WaitAsync(() => !thread.IsBusy);
         Assert.StartsWith(granted, Said(thread));
         Assert.Contains(scope, Said(thread));
+    }
+
+    [Fact]
+    public async Task Claude_reviews_for_itself_where_the_model_can()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("claude", PermissionMode.Auto);
+        Assert.Equal("auto", await AskMode(thread));
+        Assert.Empty(Notices(thread));
+
+        var older = host.Workspace.CreateThread(host.Project.Id, "claude", "claude-opus-4-6", null, PermissionMode.Auto, false);
+        Assert.Equal("default", await AskMode(older));
+        Assert.Contains("cannot use Auto", Assert.Single(Notices(older)));
+        Assert.Equal(PermissionMode.Ask, older.Record.Mode); // What the user sees is what is in force.
+    }
+
+    [Fact]
+    public async Task Leaving_auto_during_the_turn_is_not_a_failure()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("claude", PermissionMode.Auto);
+        thread.Send(new Prompt("slow", []));
+        await WaitAsync(() => Said(thread) == "working");
+        thread.Configure("claude", null, null, PermissionMode.Ask);
+        await WaitAsync(() => LastSaid(thread) == "now default");
+        await thread.StopAsync();
+        Assert.Equal("default", await AskMode(thread));
+        Assert.DoesNotContain(Notices(thread), n => n.Contains("Auto"));
+    }
+
+    [Fact]
+    public async Task Codex_names_its_reviewer_and_what_that_did_not_allow()
+    {
+        await using var host = new TestHost();
+        async Task<ThreadController> Run(PermissionMode mode)
+        {
+            var thread = host.Thread("codex", mode);
+            thread.Send(new Prompt("which reviewer", []));
+            await WaitAsync(() => !thread.IsBusy);
+            return thread;
+        }
+        var asks = await Run(PermissionMode.AutoEdit);
+        Assert.Equal(("user", 0), (LastSaid(asks), Notices(asks).Count()));
+        var auto = await Run(PermissionMode.Auto);
+        Assert.Equal("auto_review", LastSaid(auto));
+        Assert.Equal("Codex's reviewer did not allow rm -r x: It deletes files.", Assert.Single(Notices(auto)));
+    }
+
+    [Fact]
+    public async Task Only_agents_with_a_reviewer_offer_auto()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("claude", PermissionMode.Auto);
+        var view = new ThreadViewModel(host.Workspace, thread);
+        Assert.Contains(view.ModeChoices, m => m.Mode == PermissionMode.Auto);
+        view.Choose("acp", "default");
+        view.Sync(true);
+        Assert.Equal((PermissionMode.Ask, PermissionMode.Ask), (thread.Record.Mode, view.Mode.Mode));
+        Assert.DoesNotContain(view.ModeChoices, m => m.Mode == PermissionMode.Auto);
+        Assert.Equal(PermissionMode.Ask, host.Thread("acp", PermissionMode.Auto).Record.Mode);
     }
 
     [Fact]

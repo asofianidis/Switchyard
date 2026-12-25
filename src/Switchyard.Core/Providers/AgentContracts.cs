@@ -140,6 +140,9 @@ public sealed record DriverInfo(string Id, string Name, string Subscription, str
     public string? DocsUrl { get; init; }
     public IReadOnlyList<ModelOption> FallbackModels { get; init; } = [];
 
+    /// <summary>The agent can review its own requests, and approve what looks safe.</summary>
+    public bool HasAuto { get; init; }
+
     /// <summary>Describes a model that the agent does not list but runs when asked. Null when the agent runs only what it lists.</summary>
     public Func<string, ModelOption>? Unlisted { get; init; }
 }

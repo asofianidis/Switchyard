@@ -61,6 +61,7 @@ static class FakeClaude
     {
         var started = args[Array.IndexOf(args, "--permission-mode") + 1];
         var mode = started;
+        var old = args[Array.IndexOf(args, "--model") + 1] == "claude-opus-4-6"; // Stands for a model without auto mode.
         while (Console.In.ReadLine() is { } line)
         {
             var m = (JsonObject)JsonNode.Parse(line)!;
@@ -69,7 +70,7 @@ static class FakeClaude
                 case "control_request":
                     var request = m["request"]!;
                     var wanted = request["mode"]?.GetValue<string>();
-                    var refused = wanted == "bypassPermissions" && started != wanted;
+                    var refused = (wanted == "bypassPermissions" && started != wanted) || (wanted == "auto" && old);
                     if (wanted is not null && !refused) mode = wanted;
                     Out(new JsonObject { ["type"] = "control_response", ["response"] = new JsonObject { ["subtype"] = refused ? "error" : "success", ["request_id"] = m["request_id"]!.DeepClone(), ["error"] = refused ? "refused" : null, ["response"] = new JsonObject { ["title"] = request["description"] is { } about ? "About " + about.GetValue<string>().Length : null, ["models"] = Models(), ["effective"] = Settings(), ["commands"] = new JsonArray(new JsonObject { ["name"] = "compact", ["description"] = "Shortens" }), ["mcpServers"] = new JsonArray(new JsonObject { ["name"] = "tracker", ["status"] = "connected", ["tools"] = new JsonArray(new JsonObject { ["name"] = "find" }) }, new JsonObject { ["name"] = "broken", ["status"] = "failed", ["error"] = "exit 1" }) } } });
                     if (wanted is not null && !refused) Say("now " + mode);
@@ -86,6 +87,7 @@ static class FakeClaude
                     break;
                 case "user":
                     Out(new JsonObject { ["type"] = "system", ["subtype"] = "init", ["session_id"] = "s1", ["permissionMode"] = mode });
+                    if (mode == "auto" && old) Out(new JsonObject { ["type"] = "system", ["subtype"] = "status", ["status"] = null, ["permissionMode"] = mode = "default" });
                     var plan = new JsonObject { ["plan"] = "1. Do the thing" };
                     var questions = new JsonObject { ["questions"] = new JsonArray(new JsonObject { ["question"] = "Which?", ["options"] = new JsonArray(new JsonObject { ["label"] = "A" }) }) };
                     switch (m["message"]!["content"]!.AsArray()[^1]!["text"]?.GetValue<string>() ?? "image only")

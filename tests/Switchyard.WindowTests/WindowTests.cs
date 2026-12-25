@@ -302,6 +302,7 @@ public class WindowTests
             Assert.DoesNotContain(w.All<Button>(), b => b.DataContext is AgentOption);
 
             await w.ClickAsync(w.Button("Permissions"));
+            w.Button("Auto"); // Claude has it.
             w.Shot("permissions");
             await w.ClickAsync(w.Button("Plan"));
             Assert.Equal(PermissionMode.Plan, w.Thread.Controller.Record.Mode);

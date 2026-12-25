@@ -491,7 +491,7 @@
                   <Button Classes="pill" Classes.caution="{Binding IsFullAccess}" ToolTip.Tip="{Binding Mode.Description, FallbackValue=''}" AutomationProperties.Name="Permissions">
                     <Button.Flyout>
                       <Flyout Placement="TopEdgeAlignedLeft" FlyoutPresenterClasses="popover">
-                        <ItemsControl Width="320" Margin="6" ItemsSource="{x:Static vm:ThreadViewModel.Modes}">
+                        <ItemsControl Width="320" Margin="6" ItemsSource="{Binding ModeChoices}">
                           <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:ModeChoice">
                               <Button Classes="option" Command="{Binding #Root.((vm:PaneViewModel)DataContext).Selected.PickModeCommand}" CommandParameter="{Binding}" Click="CloseFlyout_Click" AutomationProperties.Name="{Binding Name}">

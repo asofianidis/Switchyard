@@ -11,6 +11,7 @@ public sealed class CodexDriver(AppSettings settings) : CliDriver(settings)
         LoginCommand = "codex login",
         InstallHint = "Install it with: npm install -g @openai/codex",
         DocsUrl = "https://developers.openai.com/codex",
+        HasAuto = true,
         FallbackModels = [new("default", "Default", ["low", "medium", "high"])],
     };
 
@@ -194,20 +195,21 @@ sealed class CodexSession : IAgentSession
     // Read-only plus on-request means Codex asks before every write; workspace-write lets it edit inside the folder.
     (string Approval, string Sandbox) Policy => _mode switch
     {
-        PermissionMode.AutoEdit => ("on-request", "workspace-write"),
+        PermissionMode.AutoEdit or PermissionMode.Auto => ("on-request", "workspace-write"),
         PermissionMode.Plan => ("never", "read-only"),
         PermissionMode.FullAccess => ("never", "danger-full-access"),
         _ => ("on-request", "read-only"),
     };
 
     /// <summary>In a read-only folder, Codex otherwise often says that it cannot write, instead of asking.</summary>
-    const string AskFirst = "The user reviews changes before they are made. When the sandbox does not allow a command or an edit that the task needs, request approval for it instead of giving up.";
+    const string AskFirst = "Changes are reviewed before they are made. When the sandbox does not allow a command or an edit that the task needs, request approval for it instead of giving up.";
 
     bool Planning => _mode == PermissionMode.Plan && !_options.OneQuestion;
 
     public async Task StartAsync(CancellationToken ct)
     {
         var parameters = new JsonObject { ["cwd"] = _options.WorkingDirectory, ["approvalPolicy"] = Policy.Approval, ["sandbox"] = Policy.Sandbox };
+        parameters["approvalsReviewer"] = _mode == PermissionMode.Auto ? "auto_review" : "user"; // Always named, because Codex may pick its own reviewer otherwise.
         if (Model is { } model) parameters["model"] = model;
         if (_options.OneQuestion) parameters["ephemeral"] = true;
         else if (Policy.Approval == "on-request") parameters["developerInstructions"] = $"{await OwnInstructionsAsync(ct)}\n\n{AskFirst}".Trim();
@@ -357,6 +359,10 @@ sealed class CodexSession : IAgentSession
             case "turn/plan/updated":
                 _emit(new PlanUpdated(p.Items("plan").Select(s => new PlanStep(s.Str("step") ?? "",
                     s.Str("status") switch { "completed" => StepStatus.Completed, "inProgress" => StepStatus.InProgress, _ => StepStatus.Pending })).ToList()));
+                break;
+            case "item/autoApprovalReview/completed" when p.Obj("review") is { } review && review.Str("status") is "denied" or "timedOut":
+                var action = p.Obj("action");
+                _emit(new Notice($"Codex's reviewer did not allow {action.Str("command") ?? "a step"}{(p.Obj("review").Str("rationale") is { Length: > 0 } why ? $": {why}" : ".")}"));
                 break;
             case "thread/name/updated" when p.Str("threadName") is { Length: > 0 } name: _emit(new TitleSuggested(name)); break;
             case "thread/tokenUsage/updated" when p.Obj("tokenUsage") is { } usage:

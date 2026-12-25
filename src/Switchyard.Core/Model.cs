@@ -4,7 +4,7 @@ using Switchyard.Core.Providers;
 namespace Switchyard.Core;
 
 /// <summary>What the agent may do without asking. Each driver maps this to its own native controls.</summary>
-public enum PermissionMode { Ask, AutoEdit, Plan, FullAccess }
+public enum PermissionMode { Ask, AutoEdit, Plan, FullAccess, Auto }
 
 public enum ThreadStatus { Idle, Starting, Running, NeedsInput, Failed }
 
