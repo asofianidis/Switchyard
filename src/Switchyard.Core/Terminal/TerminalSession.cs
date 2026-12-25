@@ -72,7 +72,7 @@ public sealed class TerminalSession(string folder) : IDisposable
             if (_pty != pty || _disposed) return;
             (_pty, _starting, _ended) = (null, false, true);
         }
-        lock (Screen.Gate) Screen.Write(Encoding.UTF8.GetBytes($"\x1b[?1049l\x1b[?25h\x1b[0m\r\n{why} Press Enter to start a new one.\r\n"));
+        lock (Screen.Gate) Screen.Write(Encoding.UTF8.GetBytes($"\x1b[?1049l\x1b[?1000l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b[?25h\x1b[0m\r\n{why} Press Enter to start a new one.\r\n"));
         Changed?.Invoke();
     }
 

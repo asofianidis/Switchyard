@@ -21,7 +21,7 @@ It needs `git`, [`gh`](https://cli.github.com) for pull requests, and at least o
 - **Pick up where you left off.** Continue a conversation that began in the agent's own command line, and send a message to an agent while it works.
 - **Review.** See uncommitted work, any commit, or what one turn changed, and take a turn back. Select lines to comment on them for the agent, or to commit only those.
 - **Pull requests.** Open, check, review and merge them, comment on single lines, run failed checks again, or start a thread on a pull request or an issue.
-- **Terminal.** Your own shell in the thread's folder, with Ctrl+`.
+- **Terminal.** Your own shells in the thread's folder, with Ctrl+`. Programs in them can use the mouse, and input methods work.
 - **Agent setup.** See which MCP servers are connected, open the instruction files, and let an agent always do something in a project.
 - **The agents' own features.** Slash commands, plans, questions, forms from MCP servers, attached images and files, and usage limits. Files named in an answer open in your editor.
 - **Export.** Save a conversation as Markdown. Command output is left out.
