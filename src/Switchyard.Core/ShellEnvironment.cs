@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 
 namespace Switchyard.Core;
 
@@ -10,7 +11,9 @@ namespace Switchyard.Core;
 public static class ShellEnvironment
 {
     const string Marker = "__SWITCHYARD_ENV__";
-    static volatile Lazy<Task<IReadOnlyDictionary<string, string>>> _cached = new(LoadAsync);
+    static volatile Lazy<Task<Loaded>> _cached = new(LoadAsync);
+
+    sealed record Loaded(IReadOnlyDictionary<string, string> Env, ShellCommands Commands);
 
     static readonly object Gate = new();
     static volatile string[] _ceilings = [];
@@ -22,13 +25,16 @@ public static class ShellEnvironment
     public static async Task<IReadOnlyDictionary<string, string>> GetAsync()
     {
         const string name = "GIT_CEILING_DIRECTORIES";
-        var (env, ceilings) = (await _cached.Value, _ceilings);
+        var (env, ceilings) = ((await _cached.Value).Env, _ceilings);
         if (ceilings.Length == 0) return env;
         var copy = Copy(env);
         // Ours first, because an empty entry in the user's own list changes how git reads those after it.
         copy[name] = string.Join(Path.PathSeparator, env.GetValueOrDefault(name) is { Length: > 0 } own ? [.. ceilings, own] : ceilings);
         return copy;
     }
+
+    /// <summary>The aliases and functions of the user's shell. Kept in memory only, because they can hold keys.</summary>
+    public static async Task<ShellCommands> GetCommandsAsync() => (await _cached.Value).Commands;
 
     /// <summary>Reads the shell again, for a PATH that changed since the app started.</summary>
     public static void Refresh() => _cached = new(LoadAsync);
@@ -40,7 +46,7 @@ public static class ShellEnvironment
     public static Dictionary<string, string> Copy(IEnumerable<KeyValuePair<string, string>> env) =>
         new(env, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
-    static async Task<IReadOnlyDictionary<string, string>> LoadAsync()
+    static async Task<Loaded> LoadAsync()
     {
         var env = Copy([]);
         foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
@@ -48,14 +54,17 @@ public static class ShellEnvironment
 
         // Removed before the shell runs, so whatever the user's own profile sets still comes through.
         RemoveParentAgent(env);
+        var commands = ShellCommands.None;
         if (!OperatingSystem.IsWindows())
-            foreach (var (key, value) in await ReadLoginShellAsync(env))
-                env[key] = value;
+        {
+            (var own, commands) = await ReadLoginShellAsync(env);
+            foreach (var (key, value) in own) env[key] = value;
+        }
 
         env["PATH"] = string.Join(Path.PathSeparator, env.GetValueOrDefault("PATH", "")
             .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
             .Concat(OperatingSystem.IsWindows() ? [] : ["/opt/homebrew/bin", "/usr/local/bin"]).Distinct());
-        return env;
+        return new Loaded(env, commands);
     }
 
     /// <summary>
@@ -69,13 +78,44 @@ public static class ShellEnvironment
             env.Remove(key);
     }
 
-    static async Task<Dictionary<string, string>> ReadLoginShellAsync(IReadOnlyDictionary<string, string> env)
+    /// <summary>Tells the aliases and functions of the shells whose way of doing that is known, each after a letter for its kind.</summary>
+    static string ListCommands(string shell) => Path.GetFileName(shell) switch
+    {
+        "zsh" => """
+            ; for k v in "${(@kv)aliases}"; do printf 'a%s\0%s\0' "$k" "$v"; done; for k v in "${(@kv)functions}"; do printf 'f%s\0%s\0' "$k" "$v"; done
+            """,
+        "bash" => """; printf 'A\0'; alias -p; printf '\0F\0'; declare -f; printf '\0'""",
+        _ => "",
+    };
+
+    /// <summary>Reads what <see cref="ListCommands"/> printed.</summary>
+    internal static ShellCommands ReadCommands(string shell, IReadOnlyList<string> parts)
+    {
+        var (functions, aliases) = (new Dictionary<string, string>(), new Dictionary<string, string>());
+        void Add(Dictionary<string, string> to, string name, string text)
+        {
+            if (Regex.IsMatch(name, @"^[\w.:+-]+$") && !text.Contains("builtin autoload -X", StringComparison.Ordinal)) to[name] = text; // Those are not loaded yet.
+        }
+        if (parts is ["A", var aliasList, "F", var functionList, ..])
+        {
+            foreach (Match m in Regex.Matches(aliasList, @"^alias (?:-- )?([^=\s]+)='((?:[^']|'\\'')*)'$", RegexOptions.Multiline)) Add(aliases, m.Groups[1].Value, m.Groups[2].Value.Replace("'\\''", "'"));
+            foreach (Match m in Regex.Matches(functionList, @"^(\S+) \(\) *\n\{ *\n(.*?)\n\}$", RegexOptions.Multiline | RegexOptions.Singleline)) Add(functions, m.Groups[1].Value, m.Groups[2].Value);
+        }
+        else
+            for (var i = 0; i + 1 < parts.Count; i += 2)
+                if (parts[i] is ['a', .. var alias]) Add(aliases, alias, parts[i + 1]);
+                else if (parts[i] is ['f', .. var function]) Add(functions, function, parts[i + 1]);
+        return new ShellCommands(shell, functions, aliases);
+    }
+
+    static async Task<(Dictionary<string, string> Env, ShellCommands Commands)> ReadLoginShellAsync(IReadOnlyDictionary<string, string> env)
     {
         var result = new Dictionary<string, string>();
         var shell = env.GetValueOrDefault("SHELL") is { Length: > 0 } s && File.Exists(s) ? s : "/bin/sh";
+        var commands = ReadCommands(shell, []);
         using var process = new Process
         {
-            StartInfo = ProcessRunner.StartInfo(shell, ["-ilc", $"printf '{Marker}\\0'; env -0; printf '{Marker}\\0'"], null, env),
+            StartInfo = ProcessRunner.StartInfo(shell, ShellCommands.AsUser($"printf '{Marker}\\0'; env -0; printf '{Marker}\\0'{ListCommands(shell).Trim()}"), null, env),
         };
         try
         {
@@ -86,15 +126,16 @@ public static class ShellEnvironment
             var parts = (await output.WaitAsync(TimeSpan.FromSeconds(8))).Split('\0');
             var start = Array.FindIndex(parts, p => p.EndsWith(Marker, StringComparison.Ordinal));
             var end = Array.FindIndex(parts, start + 1, p => p == Marker);
-            if (start < 0 || end < 0) return result;
+            if (start < 0 || end < 0) return (result, commands);
             foreach (var pair in parts[(start + 1)..end])
                 if (pair.IndexOf('=') is > 0 and var i) result[pair[..i]] = pair[(i + 1)..];
+            commands = ReadCommands(shell, parts[(end + 1)..]);
         }
         catch (Exception e) when (e is TimeoutException or System.ComponentModel.Win32Exception)
         {
             ProcessRunner.Kill(process); // A slow or broken profile: continue with the inherited environment.
         }
-        return result;
+        return (result, commands);
     }
 
     public static string? FindExecutable(string command, IReadOnlyDictionary<string, string> env)

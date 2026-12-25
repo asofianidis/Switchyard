@@ -9,6 +9,7 @@ using Avalonia.VisualTree;
 using Switchyard.App.ViewModels;
 using Switchyard.App.Views;
 using Switchyard.Core;
+using Switchyard.Core.Providers;
 using Switchyard.Core.Threads;
 
 [assembly: Xunit.v3.Parallelization(Mode = Xunit.Sdk.ParallelMode.None)] // There is one screen and one keyboard.
@@ -32,7 +33,7 @@ sealed class WindowHost
     public MainWindow Window { get; private init; } = null!;
     public ThreadViewModel Thread => Model.Selected!;
 
-    public static async Task RunAsync(Func<WindowHost, Task> test)
+    public static async Task RunAsync(Func<WindowHost, Task> test, IReadOnlyList<ProviderInstance>? instances = null)
     {
         var root = Directory.CreateTempSubdirectory("switchyard-window-").FullName;
         var repo = Path.Combine(root, "repo");
@@ -50,7 +51,7 @@ sealed class WindowHost
                 settings.For("claude").ExecutablePath = Path.Combine(AppContext.BaseDirectory, "Switchyard.FakeAgent" + (OperatingSystem.IsWindows() ? ".exe" : ""));
                 settings.LastProviderId = "claude";
                 store.SaveSettings(settings);
-                var workspace = new Workspace(store);
+                var workspace = new Workspace(store) { LookForInstances = () => Task.FromResult(instances ?? []) }; // Not what this computer has.
                 var model = new MainViewModel(workspace) { Notify = (_, _, _, _) => { } };
                 var window = new MainWindow { DataContext = model, Width = 1500, Height = 860 };
                 window.Show();

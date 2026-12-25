@@ -20,6 +20,7 @@ It needs `git`, [`gh`](https://cli.github.com) for pull requests, and at least o
 - **Threads without a project.** Ask an agent something that belongs to no project, with the plus next to “No project” in the sidebar. Each of these threads works in a folder of its own, under `scratch` in the application data folder. It stays when you delete the thread, unless it is empty or you choose to delete it too.
 - **One task, several agents.** Send the same message to several, each in its own worktree. Compare their diffs, checks and cost side by side, then keep the one you like.
 - **Change the agent or model in mid-conversation.** Pick another at any time, and the next message goes to it. A notice in the thread says who took over. Another agent gets the messages so far, without the output of tools.
+- **Several accounts of one agent.** Claude or Codex set up more than once, such as for two Amazon Bedrock accounts, each get a tab of their own in the model picker.
 - **Pick up where you left off.** Continue a conversation that began in the agent's own command line, and send a message to an agent while it works.
 - **Review.** See uncommitted work, any commit, or what one turn changed, and take a turn back. Select lines to comment on them for the agent, or to commit only those. The agent can write the commit message, and commit and push in one step. It can also write the title and description of a pull request. To have one model write all of these and the thread titles, choose it in the settings, under General.
 - **Pull requests.** Open, check, review and merge them, comment on single lines, answer and resolve review threads, run failed checks again, let the agent resolve merge conflicts, or start a thread on a pull request or an issue.
@@ -44,6 +45,16 @@ Switchyard starts each vendor's own command-line tool and talks to it over stdio
 | Antigravity | `agy acp` | ACP | protocol only, through a fake agent |
 | Grok Build | `grok agent stdio` | ACP | the real CLI, by hand |
 | Any other | your command | ACP | protocol only, through a fake agent |
+
+### Several instances of one agent
+
+Switchyard looks for further setups of Claude and Codex, and offers each as an agent of its own, with its own models, threads and usage:
+
+- **Aliases and functions** in zsh or bash that start the tool with another account, such as `alias ergo='CLAUDE_CODE_USE_BEDROCK=1 AWS_PROFILE=ergo claude'`. A function has to pass its arguments on with `"$@"`.
+- **Scripts** on your PATH that do the same (`.cmd` or `.bat` files with `%*` on Windows).
+- **Settings folders** next to the usual one, such as `~/.claude-work` or `~/.codex-work`, once the tool has used them.
+
+A command counts when it sets something like `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_USE_BEDROCK`, `AWS_PROFILE` or `CODEX_HOME`. Commands that only add other options do not. Rename or turn off what was found in the settings, under Agents. If one is missing, add it there by its command or folder. Switchyard saves the command's name but not what an alias, function or script says, because that can hold a key. A whole command line that you type there yourself is saved as it is.
 
 ## Layout
 

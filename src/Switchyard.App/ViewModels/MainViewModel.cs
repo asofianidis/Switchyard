@@ -75,10 +75,18 @@ public sealed partial class ProviderViewModel(Workspace workspace, IAgentDriver 
     [ObservableProperty] public partial bool IsReady { get; set; }
     [ObservableProperty] public partial bool NeedsAttention { get; set; }
     [ObservableProperty] public partial bool CanSignIn { get; set; }
-    [ObservableProperty] public partial bool IsMissing { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanRemove))] public partial bool IsMissing { get; set; }
     [ObservableProperty] public partial bool ShowAdvanced { get; set; }
     [ObservableProperty] public partial string? Location { get; set; }
     public bool IsCustom { get; } = workspace.Settings.CustomAgents.Any(a => a.Id == driver.Info.Id);
+    readonly ProviderInstance? _instance = workspace.FindInstance(driver.Info.Id);
+    public bool CanEdit => IsCustom || _instance is not null;
+
+    /// <summary>An instance that was found would be found again, so it can only be turned off while it is there.</summary>
+    public bool CanRemove => IsCustom || _instance is { Found: false } || _instance is not null && IsMissing;
+
+    /// <summary>A command of the user's own decides by itself which copy runs.</summary>
+    public bool CanChooseCopy => _instance?.Command is null;
     [RelayCommand] void ToggleAdvanced() => ShowAdvanced = !ShowAdvanced;
     [ObservableProperty] public partial bool Enabled { get; set; } = workspace.Settings.For(driver.Info.Id).Enabled;
     [ObservableProperty] public partial bool UseKeys { get; set; } = workspace.Settings.For(driver.Info.Id).UseEnvironmentApiKeys;
@@ -92,7 +100,7 @@ public sealed partial class ProviderViewModel(Workspace workspace, IAgentDriver 
         NeedsAttention = s.Installed && !IsReady;
         CanSignIn = s is { Installed: true, Auth: not AuthState.SignedIn } && Info.LoginCommand is not null;
         Problem = s.Problem ?? s.Warning;
-        Location = s.ExecutablePath is { } file ? $"Found at {file}" : null;
+        Location = _instance?.Command is { } own ? $"Starts with your own command: {own}" : s.ExecutablePath is { } file ? $"Found at {file}" : null;
         Summary = !s.Installed ? "Not installed" : string.Join(" · ", new[]
         {
             s.Auth switch { AuthState.SignedIn => "Signed in", AuthState.SignedOut => "Signed out", _ => "Installed. Sign-in is checked when a thread starts" }, s.Account, s.Version,
@@ -113,10 +121,16 @@ public sealed partial class ProviderViewModel(Workspace workspace, IAgentDriver 
     }
 
     [RelayCommand]
-    void SignIn()
+    async Task SignIn()
     {
         if (Info.LoginCommand is not { } command || workspace.GetStatus(Info.Id)?.ExecutablePath is not { } file) return;
-        if (!Platform.RunInTerminal(file, command.Split(' ').Skip(1))) Problem = $"No terminal could be opened. Run this in one yourself: {command}";
+        var commands = _instance?.Command is null ? null : await ShellEnvironment.GetCommandsAsync();
+        var arguments = command.Split(' ').Skip(1).ToList();
+        // An alias or function is there only in the user's own shell, and can come from the files that only a login shell reads.
+        var shell = _instance?.Command is not null && commands?.Runner == file;
+        var opened = shell ? Platform.RunInTerminal(file, ShellCommands.AsUser($"{_instance!.Command} {string.Join(' ', arguments)}"))
+            : Platform.RunInTerminal(file, arguments, _instance is { Command: null, Folder: { } folder } own ? (InstanceFinder.Tools.First(t => t.ProviderId == own.ProviderId).HomeVariable, folder) : null);
+        if (!opened) Problem = $"No terminal could be opened. Run this in one yourself: {(_instance?.Command is { } mine ? $"{mine} {string.Join(' ', arguments)}" : command)}";
     }
 
     [RelayCommand] void OpenDocs() => Platform.OpenLink(Info.DocsUrl);
@@ -175,6 +189,7 @@ public sealed partial class MainViewModel : ObservableObject
 {
     readonly ConcurrentDictionary<ThreadController, bool> _dirty = new();
     readonly ConcurrentDictionary<string, bool> _dirtyProviders = new();
+    volatile bool _otherProviders;
     int _ticks;
 
     public MainViewModel(Workspace workspace)
@@ -190,6 +205,7 @@ public sealed partial class MainViewModel : ObservableObject
         workspace.SavingChanged += problem => Dispatcher.UIThread.Post(() => Report(problem is null ? "Everything is saved again." : $"Your threads and settings cannot be saved right now. {problem}\nSwitchyard keeps trying. Quitting before it works loses the latest messages."));
         if (workspace.Store.Unreadable is { Count: > 0 } left) Report($"{(left.Count == 1 ? "A file" : $"{left.Count} files")} could not be read and {(left.Count == 1 ? "was" : "were")} left out. Nothing was deleted:\n{string.Join('\n', left.Take(5))}");
         workspace.ProviderChanged += id => _dirtyProviders[id] = true;
+        workspace.CatalogChanged += () => _otherProviders = true;
         foreach (var project in workspace.Projects) Projects.Add(new ProjectViewModel(project, Workspace));
         foreach (var view in Groups)
         {
@@ -411,7 +427,8 @@ public sealed partial class MainViewModel : ObservableObject
             if (AllThreads.FirstOrDefault(t => t.Controller == controller) is { } view) { view.Sync(view.IsShown); changed = true; }
         }
         if (changed) { Arrange(); FollowTerminal(); } // A worktree can have been made.
-        if (_dirtyProviders.IsEmpty) return;
+        if (_dirtyProviders.IsEmpty && !_otherProviders) return;
+        if (_otherProviders) { _otherProviders = false; LoadProviders(); }
         foreach (var id in _dirtyProviders.Keys)
         {
             _dirtyProviders.TryRemove(id, out _);
@@ -614,7 +631,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if ((project ?? CurrentProject) is not { } from) return;
         var picker = OpenPicker("Instructions and rules", "Files that tell the agents how to work. They open in your editor, and one that does not exist yet is made first.", "");
-        picker.Add(AgentFiles.For(FolderOf(from)).Select(f => new PickerItem(f.Name, f.Purpose, File.Exists(f.Path) ? null : "Not made yet", async () =>
+        picker.Add(AgentFiles.For(FolderOf(from), Workspace.GetInstances()).Select(f => new PickerItem(f.Name, f.Purpose, File.Exists(f.Path) ? null : "Not made yet", async () =>
         {
             try { AgentFiles.Create(f); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Report($"{f.Path} could not be made. {e.Message}"); return; }
@@ -1318,6 +1335,13 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     void EditAgent(ProviderViewModel provider)
     {
+        if (Workspace.FindInstance(provider.Info.Id) is { } instance)
+        {
+            (_editingInstance, IsEditingInstance, CanMoveInstance) = (instance.Id, true, !instance.Found);
+            InstanceTool = InstanceTools.First(t => t.ProviderId == instance.ProviderId);
+            (InstanceName, InstancePlace) = (instance.Name, instance.Command ?? ProviderInstance.Short(instance.Folder));
+            return;
+        }
         if (Workspace.Settings.CustomAgents.Find(a => a.Id == provider.Info.Id) is not { } agent) return;
         (_editing, IsEditingAgent) = (agent.Id, true);
         (AgentName, AgentCommand) = (agent.Name, CommandLine.Join([agent.Command, .. agent.Arguments]));
@@ -1330,11 +1354,45 @@ public sealed partial class MainViewModel : ObservableObject
         AgentName = AgentCommand = "";
     }
 
+    public static IReadOnlyList<InstanceTool> InstanceTools => InstanceFinder.Tools;
+    [ObservableProperty] public partial InstanceTool InstanceTool { get; set; } = InstanceFinder.Tools[0];
+    [ObservableProperty] public partial string InstanceName { get; set; } = "";
+
+    /// <summary>The command that starts it, or its settings folder.</summary>
+    [ObservableProperty] public partial string InstancePlace { get; set; } = "";
+    [ObservableProperty] public partial bool IsEditingInstance { get; set; }
+
+    /// <summary>One that was found stays where it was found, and only its name can change.</summary>
+    [ObservableProperty] public partial bool CanMoveInstance { get; set; } = true;
+    string? _editingInstance;
+
+    [RelayCommand]
+    async Task SaveInstance()
+    {
+        if (string.IsNullOrWhiteSpace(InstanceName) || string.IsNullOrWhiteSpace(InstancePlace)) { Report("Enter a name, and a command or a settings folder."); return; }
+        try
+        {
+            if (_editingInstance is { } id) await Workspace.UpdateInstanceAsync(id, InstanceName.Trim(), CanMoveInstance ? InstancePlace : null);
+            else await Workspace.AddInstanceAsync(InstanceTool, InstanceName.Trim(), InstancePlace);
+        }
+        catch (ArgumentException e) { Report(e.Message); return; }
+        CancelEditInstance();
+        ReloadProviders();
+    }
+
+    [RelayCommand]
+    void CancelEditInstance()
+    {
+        (_editingInstance, IsEditingInstance, CanMoveInstance) = (null, false, true);
+        InstanceName = InstancePlace = "";
+    }
+
     [RelayCommand]
     void RemoveAgent(ProviderViewModel provider) => Ask($"Remove {provider.Info.Name} from Switchyard? Its threads stay, and you can go on with another agent in them. The program itself is not uninstalled.", "Remove", async () =>
     {
         if (_editing == provider.Info.Id) CancelEditAgent();
-        await Workspace.RemoveCustomAgentAsync(provider.Info.Id);
+        if (_editingInstance == provider.Info.Id) CancelEditInstance();
+        await Workspace.RemoveAgentAsync(provider.Info.Id);
         ReloadProviders();
     });
 

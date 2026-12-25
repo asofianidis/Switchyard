@@ -496,7 +496,7 @@
                     </Button.Flyout>
                     <StackPanel Orientation="Horizontal" Spacing="7">
                       <Border Width="9" Height="9" CornerRadius="3" Background="{Binding Provider.Color, FallbackValue=Transparent}" VerticalAlignment="Center" />
-                      <TextBlock Text="{Binding ModelLabel}" Foreground="{DynamicResource Ink}" FontWeight="Medium" MaxWidth="200" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding ModelLabel}" Foreground="{DynamicResource Ink}" FontWeight="Medium" MaxWidth="260" TextTrimming="CharacterEllipsis" />
                       <TextBlock Text="{Binding EffortLabel}" Foreground="{DynamicResource InkFaint}" IsVisible="{Binding EffortLabel, Converter={x:Static ObjectConverters.IsNotNull}}" />
                       <c:Icon Kind="ChevronDown" Size="13" Classes="faint" />
                     </StackPanel>

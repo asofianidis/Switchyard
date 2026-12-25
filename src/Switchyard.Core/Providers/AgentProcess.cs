@@ -91,6 +91,13 @@ public sealed class AgentProcess : IAsyncDisposable
         finally { _write.Release(); }
     }
 
+    /// <summary>Ends it at once, without the time to finish that it gets otherwise.</summary>
+    public void Stop()
+    {
+        _ = DisposeAsync().AsTask();
+        ProcessRunner.Kill(_process);
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_disposing) return;

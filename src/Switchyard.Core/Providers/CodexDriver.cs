@@ -4,23 +4,23 @@ using System.Text.Json.Nodes;
 namespace Switchyard.Core.Providers;
 
 /// <summary>Drives `codex app-server`, the protocol behind OpenAI's own Codex clients.</summary>
-public sealed class CodexDriver(AppSettings settings) : CliDriver(settings)
+public sealed class CodexDriver(AppSettings settings, ProviderInstance? instance = null) : CliDriver(settings, instance)
 {
-    public override DriverInfo Info { get; } = new("codex", "Codex", "ChatGPT Plus, Pro or Business", "#10A37F")
+    public override DriverInfo Info { get; } = Describe(new("codex", "Codex", "ChatGPT Plus, Pro or Business", "#10A37F")
     {
         LoginCommand = "codex login",
         InstallHint = "Install it with: npm install -g @openai/codex",
         DocsUrl = "https://developers.openai.com/codex",
         HasAuto = true,
         FallbackModels = [new("default", "Default", ["low", "medium", "high"])],
-    };
+    }, instance);
 
     protected override IReadOnlyList<string> Commands => ["codex"];
     protected override IReadOnlyList<string> ApiKeyVariables => ["OPENAI_API_KEY", "CODEX_API_KEY"];
 
-    static async Task<JsonRpcPeer> ConnectAsync(string file, string cwd, Dictionary<string, string> env, Action<JsonRpcPeer> configure, CancellationToken ct)
+    static async Task<JsonRpcPeer> ConnectAsync(Tool tool, string cwd, Dictionary<string, string> env, Action<JsonRpcPeer> configure, CancellationToken ct)
     {
-        var process = AgentProcess.Create(file, ["app-server"], cwd, env);
+        var process = AgentProcess.Create(tool.File, tool.With("app-server"), cwd, env);
         var peer = new JsonRpcPeer(process, versioned: false);
         try
         {
@@ -77,14 +77,14 @@ public sealed class CodexDriver(AppSettings settings) : CliDriver(settings)
     public override async Task<IReadOnlyList<AgentCommand>?> ListCommandsAsync(string folder, CancellationToken ct = default)
     {
         var env = await EnvironmentAsync();
-        await using var peer = await ConnectAsync(Require(env), folder, env, _ => { }, ct);
+        await using var peer = await ConnectAsync(await RequireAsync(env), folder, env, _ => { }, ct);
         return CommandsFor(await ListSkillsAsync(peer, folder, ct));
     }
 
     public override async Task<IReadOnlyList<PastSession>> ListSessionsAsync(string folder, CancellationToken ct = default)
     {
         var env = await EnvironmentAsync();
-        await using var peer = await ConnectAsync(Require(env), folder, env, _ => { }, ct);
+        await using var peer = await ConnectAsync(await RequireAsync(env), folder, env, _ => { }, ct);
         var result = await peer.RequestAsync("thread/list", new JsonObject { ["cwd"] = folder, ["limit"] = 50, ["sortKey"] = "updated_at" }, TimeSpan.FromSeconds(30), ct);
         return [.. result.Items("data").Where(t => t.Str("id") is not null && !t.Flag("ephemeral")).Select(t => new PastSession(t.Str("id")!,
             t.Str("name") is { Length: > 0 } name ? name : t.Str("preview") is { Length: > 0 } preview ? preview : "Conversation", DateTimeOffset.FromUnixTimeSeconds(t.Long("updatedAt") ?? 0)))];
@@ -93,7 +93,7 @@ public sealed class CodexDriver(AppSettings settings) : CliDriver(settings)
     public override async Task<IReadOnlyList<McpServer>?> ListServersAsync(string folder, CancellationToken ct = default)
     {
         var env = await EnvironmentAsync();
-        await using var peer = await ConnectAsync(Require(env), folder, env, _ => { }, ct);
+        await using var peer = await ConnectAsync(await RequireAsync(env), folder, env, _ => { }, ct);
         var result = await peer.RequestAsync("mcpServerStatus/list", new JsonObject { ["detail"] = "toolsAndAuthOnly" }, TimeSpan.FromSeconds(60), ct);
         return [.. result.Items("data").Select(s => new McpServer(s.Str("name") ?? "",
             s.Str("authStatus") == "notLoggedIn" || s.Str("runtimeStatus") == "authenticationRequired" ? ServerState.NeedsSignIn
@@ -106,7 +106,7 @@ public sealed class CodexDriver(AppSettings settings) : CliDriver(settings)
     {
         var env = await EnvironmentAsync();
         CodexSession session = null!;
-        await using var peer = await ConnectAsync(Require(env), folder, env, p => session = new CodexSession(p, new SessionOptions(folder, null, null, PermissionMode.Ask, null), emit), ct);
+        await using var peer = await ConnectAsync(await RequireAsync(env), folder, env, p => session = new CodexSession(p, new SessionOptions(folder, null, null, PermissionMode.Ask, null), emit), ct);
         var result = await peer.RequestAsync("thread/read", new JsonObject { ["threadId"] = sessionId, ["includeTurns"] = true }, TimeSpan.FromSeconds(60), ct);
         foreach (var turn in result.Obj("thread").Items("turns"))
         foreach (var item in turn.Items("items"))
@@ -118,9 +118,9 @@ public sealed class CodexDriver(AppSettings settings) : CliDriver(settings)
         }
     }
 
-    protected override async Task<ProviderStatus> InspectAsync(ProviderStatus status, Dictionary<string, string> env, CancellationToken ct)
+    protected override async Task<ProviderStatus> InspectAsync(ProviderStatus status, Tool tool, Dictionary<string, string> env, CancellationToken ct)
     {
-        await using var peer = await ConnectAsync(status.ExecutablePath!, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), env, _ => { }, ct);
+        await using var peer = await ConnectAsync(tool, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), env, _ => { }, ct);
         var result = await peer.RequestAsync("account/read", new JsonObject { ["refreshToken"] = false }, TimeSpan.FromSeconds(20), ct);
         if (result.Obj("account") is not { } account)
             return status with { Auth = result.Flag("requiresOpenaiAuth") ? AuthState.SignedOut : AuthState.Unknown };
@@ -137,7 +137,7 @@ public sealed class CodexDriver(AppSettings settings) : CliDriver(settings)
     {
         var env = await EnvironmentAsync();
         CodexSession session = null!;
-        var peer = await ConnectAsync(Require(env), options.WorkingDirectory, env, p => session = new CodexSession(p, options, emit), ct);
+        var peer = await ConnectAsync(await RequireAsync(env), options.WorkingDirectory, env, p => session = new CodexSession(p, options, emit), ct);
         try
         {
             await session.StartAsync(ct);
