@@ -57,7 +57,7 @@ dotnet run --project src/Switchyard.App
 - **Review.** See uncommitted work, any commit, the whole branch, or what one turn changed, and take a turn back. Select lines to comment on them for the agent, or to commit only those.
 - **Commit and sync.** Commit, amend, push, pull and stash, switch or create branches, and copy a worktree's changes into the project folder.
 - **Written for you.** An agent can write the commit message, and commit and push in one step. It can also write the title and description of a pull request. To have one model write all of these and the thread titles, choose it in the settings, under General.
-- **Pull requests.** Open, check, review and merge them, now or once checks and reviews pass. Comment on single lines, answer and resolve review threads, and run failed checks again. Ask the agent to fix checks, address a review or resolve merge conflicts.
+- **Pull requests.** Open, check, review and merge them, now or once checks and reviews pass. Choose the reviewers, assignees and labels of a new one. Comment on single lines, answer and resolve review threads, and run failed checks again. Ask the agent to fix checks, address a review or resolve merge conflicts.
 - **Start from GitHub.** Begin a thread on an open pull request or an issue.
 
 ### Around the conversation

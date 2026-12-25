@@ -45,6 +45,18 @@ public sealed partial record PullRequest(int Number, string Title, string Url, s
 /// <param name="ReplyTo">The comment that a reply names. Null when the user may not reply.</param>
 public sealed record ReviewThread(string Id, string? Location, bool IsResolved, bool IsOutdated, bool CanSettle, long? ReplyTo, IReadOnlyList<PullRequestComment> Comments);
 
+/// <summary>A person or a label to put on a pull request.</summary>
+public sealed record PullRequestChoice(string Name, string? Detail);
+
+/// <summary>Who and what a repository has to choose from. Me is the user, who cannot review their own work.</summary>
+public sealed record PullRequestChoices(IReadOnlyList<PullRequestChoice> People, IReadOnlyList<PullRequestChoice> Labels, string? Me);
+
+/// <summary>What to put on a new pull request. Reviewers can be teams, such as org/team.</summary>
+public sealed record PullRequestExtras(IReadOnlyList<string> Reviewers, IReadOnlyList<string> Assignees, IReadOnlyList<string> Labels)
+{
+    public static PullRequestExtras None { get; } = new([], [], []);
+}
+
 public sealed record Issue(int Number, string Title, string Author, DateTimeOffset UpdatedAt);
 
 /// <summary>Lines of a pull request's diff. Removed ones are numbered as in the old file.</summary>
@@ -152,12 +164,27 @@ public sealed class GitHubService(Func<string, IReadOnlyList<string>, string?, T
         return [.. list.Where(p => !p.Flag("isCrossRepository") || me is not null && p.Obj("author").Str("login") == me).Select(Read)];
     }
 
-    public async Task<string> CreateAsync(string path, string title, string body, string? baseBranch, bool draft)
+    public async Task<string> CreateAsync(string path, string title, string body, string? baseBranch, bool draft, PullRequestExtras? extras = null)
     {
         List<string> args = ["pr", "create", "--title", title, "--body-file", "-"];
         if (baseBranch is { Length: > 0 }) args.AddRange(["--base", baseBranch]);
         if (draft) args.Add("--draft");
+        foreach (var name in extras?.Reviewers ?? []) args.AddRange(["--reviewer", One(name)]);
+        foreach (var name in extras?.Assignees ?? []) args.AddRange(["--assignee", One(name)]);
+        foreach (var name in extras?.Labels ?? []) args.AddRange(["--label", One(name)]);
         return (await RunAsync(path, args, body)).Trim().Split('\n')[^1];
+    }
+
+    /// <summary>These options take a list with commas, where a name with a comma or a quote needs quotes.</summary>
+    static string One(string name) => name.AsSpan().IndexOfAny(',', '"') < 0 ? name : $"\"{name.Replace("\"", "\"\"")}\"";
+
+    /// <summary>The first hundred of each.</summary>
+    public async Task<PullRequestChoices> GetChoicesAsync(string path)
+    {
+        var found = Parse(await RunAsync(path, ["repo", "view", "--json", "assignableUsers,labels"]));
+        static string? Text(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+        return new([.. found.Items("assignableUsers").Where(u => u.Str("login") is not null).Select(u => new PullRequestChoice(u.Str("login")!, Text(u.Str("name"))))],
+            [.. found.Items("labels").Where(l => l.Str("name") is not null).Select(l => new PullRequestChoice(l.Str("name")!, Text(l.Str("description"))))], await MeAsync(path));
     }
 
     /// <summary>Merges the commit the user was looking at, so one pushed a moment ago is refused. With whenReady, GitHub waits for checks and reviews.</summary>

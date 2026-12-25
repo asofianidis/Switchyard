@@ -720,6 +720,33 @@ public class WindowTests
     });
 
     [Fact]
+    public Task Labels_are_picked_for_a_new_pull_request() => WindowHost.RunAsync(async w =>
+    {
+        var panel = w.Model.Repository;
+        w.Model.WindowActive = false; // Else the next look at git finds no remote, and takes the form away.
+        await panel.RefreshAsync(force: true);
+        (panel.Tab, panel.CanCreatePullRequest, panel.GitHubProblem) = (1, true, null);
+        await w.PumpAsync();
+        await w.ClickAsync(w.Button("Labels"));
+        await w.UntilAsync(() => panel.Labels.Problem is not (null or "Asking GitHub…"), "the refusal, because there is no remote");
+        panel.Labels.Offer([new("bug", "Something is broken"), new("documentation", null)]);
+        panel.Labels.Problem = null;
+        await w.PumpAsync();
+        var filter = w.All<TextBox>().Single(t => AutomationProperties.GetName(t) == "Label");
+        filter.Focus();
+        await w.TypeAsync("bu");
+        await w.PressAsync(PhysicalKey.Enter);
+        Assert.Equal(["bug"], panel.Labels.Chosen);
+        await w.TypeAsync("doc");
+        await w.ClickAsync(w.All<CheckBox>().Single(c => AutomationProperties.GetName(c) == "documentation"));
+        await w.TypeAsync("");
+        w.Shot("pick-labels");
+        await w.PressAsync(PhysicalKey.Escape);
+        Assert.Contains(w.All<TextBlock>(), t => t.Text == "Labels: bug, documentation");
+        w.Shot("picked-labels");
+    });
+
+    [Fact]
     public Task Lines_of_a_pull_request_can_be_picked_for_a_comment_on_GitHub() => WindowHost.RunAsync(async w =>
     {
         await w.SendAsync("hello");

@@ -159,6 +159,7 @@ public sealed partial class ThreadViewModel : ObservableObject
     public string CommitDraft { get; set; } = "";
     public string CommentDraft { get; set; } = "";
     public (string Title, string Body, bool Draft)? PullRequestDraft { get; set; }
+    public PullRequestExtras PullRequestExtras { get; set; } = PullRequestExtras.None;
 
     public ThreadController Controller { get; }
     public ObservableCollection<EntryViewModel> Entries { get; } = [];

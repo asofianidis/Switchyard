@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Switchyard.App.Controls;
+using Switchyard.App.ViewModels;
 using Switchyard.Core;
 using Switchyard.Core.Git;
 
@@ -33,6 +34,89 @@ public class GitHubTests
         Assert.All(_calls, c => Assert.Equal("api --method POST repos/{owner}/{repo}/pulls/7/comments --input -", c.Args));
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"body":"Why?","commit_id":"abc","path":"a.cs","line":6,"side":"RIGHT","start_line":4,"start_side":"RIGHT"}"""), JsonNode.Parse(_calls[0].Input!)));
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"body":"Keep","commit_id":"abc","path":"a.cs","line":9,"side":"LEFT"}"""), JsonNode.Parse(_calls[1].Input!)));
+    }
+
+    [Fact]
+    public async Task A_new_pull_request_gets_its_reviewers_assignees_and_labels()
+    {
+        IReadOnlyList<string> sent = [];
+        var service = new GitHubService((_, args, _) => { sent = args; return Task.FromResult(new ProcessResult(0, "https://github.com/o/r/pull/8\n", "")); });
+        Assert.Equal("https://github.com/o/r/pull/8", await service.CreateAsync("", "T", "B", "main", false, new(["sam", "org/team"], ["me"], ["good first issue", "a, \"b\""])));
+        Assert.Equal(["pr", "create", "--title", "T", "--body-file", "-", "--base", "main", "--reviewer", "sam", "--reviewer", "org/team", "--assignee", "me", "--label", "good first issue", "--label", "\"a, \"\"b\"\"\""], sent);
+        await service.CreateAsync("", "T", "B", null, true);
+        Assert.Equal(["pr", "create", "--title", "T", "--body-file", "-", "--draft"], sent);
+    }
+
+    [Fact]
+    public async Task The_people_and_labels_to_choose_from_are_read()
+    {
+        var service = new GitHubService((_, args, _) => Task.FromResult(new ProcessResult(0, args[0] == "api" ? "me\n" : """{"assignableUsers":[{"login":"me","name":""},{"login":"sam","name":"Sam S"}],"labels":[{"name":"bug","description":"Broken"},{"name":"docs","description":""}]}""", "")));
+        var choices = await service.GetChoicesAsync("");
+        Assert.Equal([new("me", null), new("sam", "Sam S")], choices.People);
+        Assert.Equal([new("bug", "Broken"), new("docs", null)], choices.Labels);
+        Assert.Equal("me", choices.Me);
+    }
+
+    [Fact]
+    public void Names_are_picked_from_a_list_or_typed()
+    {
+        var list = new PickListViewModel("Reviewers", "");
+        list.Offer([new("sam", "Sam S"), new("samantha", null), new("ann", null)]);
+        Assert.Equal("Reviewers", list.Label);
+        list.Filter = "sam";
+        Assert.Equal(["sam", "samantha"], list.Shown.Select(p => p.Name));
+        Assert.Null(list.AddLabel);
+        list.AcceptCommand.Execute(null); // The one with exactly that name.
+        Assert.Equal("", list.Filter);
+        list.Filter = "org/team";
+        Assert.Equal("Add “org/team”", list.AddLabel);
+        list.AcceptCommand.Execute(null);
+        Assert.Equal("Reviewers: sam, org/team", list.Label);
+        list.Offer([new("ann", null)]); // GitHub answers late.
+        Assert.Equal(["org/team", "sam"], list.Chosen.Order());
+        list.Choose([]);
+        Assert.Empty(list.Chosen);
+    }
+
+    [Fact]
+    public async Task What_was_picked_stays_with_its_thread_and_is_sent_once()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var remote = Path.Combine(host.Root, "remote.git");
+        foreach (string[] args in new[] { new[] { "init", "--bare", "-b", "main", remote }, ["remote", "add", "origin", remote], ["push", "-u", "origin", "main"], ["switch", "-c", "feature"] })
+            Assert.True((await ProcessRunner.RunAsync("git", args, host.Project.Path)).Ok);
+        await File.WriteAllTextAsync(Path.Combine(host.Project.Path, "b.txt"), "new\n");
+        await host.CommitAllAsync("second");
+        List<string> created = [];
+        var refuse = true;
+        host.Workspace.GitHub = new GitHubService((_, args, _) =>
+        {
+            var line = string.Join(' ', args);
+            if (line.StartsWith("pr create")) { created.Add(line); return Task.FromResult(refuse ? new ProcessResult(1, "", "could not add label") : new ProcessResult(0, "https://github.com/o/r/pull/8", "")); }
+            if (line.StartsWith("pr view")) return Task.FromResult(new ProcessResult(1, "", "no pull requests found"));
+            if (line.StartsWith("repo view")) return Task.FromResult(new ProcessResult(0, """{"assignableUsers":[{"login":"me"},{"login":"sam"}],"labels":[{"name":"bug"}]}""", ""));
+            return Task.FromResult(new ProcessResult(0, args[0] == "api" ? "me" : "[]", ""));
+        });
+        List<string> said = [];
+        var panel = new RepositoryViewModel(host.Workspace, said.Add, (_, _, _) => { });
+        var (a, b) = (new ThreadViewModel(host.Workspace, host.Thread("acp")), new ThreadViewModel(host.Workspace, host.Thread("acp")));
+        await panel.ShowAsync(a);
+        Assert.True(panel.CanCreatePullRequest);
+        await panel.LoadChoicesCommand.ExecuteAsync(null);
+        Assert.Equal(["sam"], panel.Reviewers.Shown.Select(p => p.Name)); // Nobody reviews their own.
+        Assert.Equal(["me", "sam"], panel.Assignees.Shown.Select(p => p.Name));
+        panel.Reviewers.Shown[0].Chosen = panel.Labels.Shown[0].Chosen = true;
+        await panel.ShowAsync(b);
+        Assert.Empty(panel.Reviewers.Chosen);
+        await panel.ShowAsync(a);
+        await panel.CreatePullRequestCommand.ExecuteAsync(null);
+        Assert.Equal(["could not add label"], said);
+        Assert.Equal(["bug"], panel.Labels.Chosen); // To correct and try again.
+        refuse = false;
+        await panel.CreatePullRequestCommand.ExecuteAsync(null);
+        Assert.EndsWith("--reviewer sam --label bug", created[^1]);
+        Assert.Empty(panel.Labels.Chosen);
     }
 
     [Fact]
