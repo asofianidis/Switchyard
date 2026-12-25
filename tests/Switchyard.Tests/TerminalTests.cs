@@ -57,6 +57,20 @@ public class TerminalTests
         Assert.Equal("abcde\n1\n2\n3", screen.ToString()); // Nothing was lost.
     }
 
+    [Theory]
+    [InlineData("", MouseAction.Press, 0, null)]
+    [InlineData("\u001b[?1000h", MouseAction.Press, 0, "\u001b[M #$")]
+    [InlineData("\u001b[?1000h", MouseAction.Release, 2, "\u001b[M##$")]
+    [InlineData("\u001b[?1000h\u001b[?1006h", MouseAction.Press, 64, "\u001b[<64;3;4M")]
+    [InlineData("\u001b[?1000h\u001b[?1006h", MouseAction.Release, 2, "\u001b[<2;3;4m")]
+    [InlineData("\u001b[?1000h", MouseAction.Move, 0, null)]
+    [InlineData("\u001b[?1002;1006h", MouseAction.Move, 0, "\u001b[<32;3;4M")]
+    [InlineData("\u001b[?1002;1006h", MouseAction.Move, 3, null)]
+    [InlineData("\u001b[?1003;1006h", MouseAction.Move, 3, "\u001b[<35;3;4M")]
+    [InlineData("\u001b[?1003;1006h\u001b[?1003l", MouseAction.Press, 0, null)]
+    public void Programs_hear_of_the_mouse_when_they_ask(string asked, MouseAction action, int button, string? expected) =>
+        Assert.Equal(expected, Show(asked).DescribeMouse(action, button, 0, 2, 3));
+
     [Fact]
     public void Garbage_never_breaks_it()
     {

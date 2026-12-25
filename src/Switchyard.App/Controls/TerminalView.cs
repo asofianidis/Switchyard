@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
+using Avalonia.Input.TextInput;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
@@ -11,7 +12,10 @@ using Switchyard.Core.Terminal;
 
 namespace Switchyard.App.Controls;
 
-/// <summary>Draws a terminal and passes on what is typed. Scrolling and selecting work as in other terminals.</summary>
+/// <summary>
+/// Draws a terminal and passes on what is typed. Scrolling and selecting work as in other terminals: a program that
+/// follows the mouse gets it, unless Shift is held.
+/// </summary>
 public sealed class TerminalView : Control
 {
     const double FontSize = 12.5, Inset = 10;
@@ -40,7 +44,47 @@ public sealed class TerminalView : Control
         FontFamilyProperty.Changed.AddClassHandler<TerminalView>((view, _) => { view._cellWidth = 0; view.InvalidateArrange(); });
     }
 
-    public TerminalView() => ActualThemeVariantChanged += (_, _) => InvalidateVisual();
+    readonly InputMethod _input;
+    string? _composing; // What an input method has not finished yet, such as Japanese before it is converted.
+    int _held = 3; // The mouse button that a program was told about.
+    (int, int) _told;
+
+    public TerminalView()
+    {
+        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
+        _input = new InputMethod(this);
+        AddHandler(TextInputMethodClientRequestedEvent, (_, e) => e.Client = _input);
+    }
+
+    /// <summary>Lets input methods show what they compose, and place their window, at the cursor.</summary>
+    sealed class InputMethod(TerminalView view) : TextInputMethodClient
+    {
+        public override Visual TextViewVisual => view;
+        public override bool SupportsPreedit => true;
+        public override bool SupportsSurroundingText => false;
+        public override string SurroundingText => "";
+        public override TextSelection Selection { get; set; }
+        public override Rect CursorRectangle => view.CursorPlace;
+        public override void SetPreeditText(string? text) => view.Compose(text);
+        public void Moved() => RaiseCursorRectangleChanged();
+    }
+
+    Rect CursorPlace
+    {
+        get
+        {
+            if (Session?.Screen is not { } screen) return default;
+            lock (screen.Gate) return new Rect(Inset + screen.X * _cellWidth, 4 + screen.Y * _cellHeight, Math.Max(1, _cellWidth), Math.Max(1, _cellHeight));
+        }
+    }
+
+    void Compose(string? text)
+    {
+        _composing = string.IsNullOrEmpty(text) ? null : text;
+        _offset = 0;
+        _input.Moved();
+        InvalidateVisual();
+    }
 
     public TerminalSession? Session { get => GetValue(SessionProperty); set => SetValue(SessionProperty, value); }
     public IBrush? Foreground { get => GetValue(ForegroundProperty); set => SetValue(ForegroundProperty, value); }
@@ -50,7 +94,7 @@ public sealed class TerminalView : Control
     {
         if (before is not null) before.Changed -= OnChanged;
         if (now is not null && VisualRoot is not null) now.Changed += OnChanged;
-        (_offset, _anchor, _end) = (0, null, null);
+        (_offset, _anchor, _end, _composing, _held) = (0, null, null, null, 3);
         Fit(Bounds.Size);
     }
 
@@ -61,7 +105,7 @@ public sealed class TerminalView : Control
     void OnChanged()
     {
         if (Interlocked.Exchange(ref _pending, 1) == 1) return; // One drawing for any amount of output.
-        Dispatcher.UIThread.Post(() => { _pending = 0; InvalidateVisual(); }, DispatcherPriority.Background);
+        Dispatcher.UIThread.Post(() => { _pending = 0; InvalidateVisual(); if (IsFocused) _input.Moved(); }, DispatcherPriority.Background);
     }
 
     FormattedText Format(string text, IBrush? brush, CellFlags flags = 0) =>
@@ -111,8 +155,17 @@ public sealed class TerminalView : Control
             _offset = Math.Clamp(_offset, 0, screen.HistoryCount);
             var first = screen.HistoryCount - _offset;
             for (var row = 0; row < screen.Rows; row++) DrawLine(context, screen, first + row, 4 + row * _cellHeight, ground);
+            var place = CursorPlace;
+            if (_composing is not null)
+            {
+                var text = Format(_composing, Foreground);
+                var box = new Rect(Math.Max(Inset, Math.Min(place.X, Bounds.Width - Inset - text.Width)), place.Y, text.Width, _cellHeight);
+                context.FillRectangle(ground ?? Avalonia.Media.Brushes.Gray, box);
+                context.DrawText(text, box.TopLeft);
+                context.FillRectangle(Foreground ?? Avalonia.Media.Brushes.Gray, new Rect(box.X, box.Bottom - 2, box.Width, 1));
+                return;
+            }
             if (!screen.CursorVisible || _offset > 0) return;
-            var place = new Rect(Inset + screen.X * _cellWidth, 4 + screen.Y * _cellHeight, _cellWidth, _cellHeight);
             if (!IsFocused) { context.DrawRectangle(new Pen(Foreground), place.Deflate(0.5)); return; }
             context.FillRectangle(Foreground ?? Avalonia.Media.Brushes.Gray, place);
             if (screen.Line(screen.HistoryCount + screen.Y)[screen.X] is { Rune: > ' ' } under) context.DrawText(Format(new Rune(under.Rune).ToString(), ground), place.TopLeft);
@@ -176,11 +229,38 @@ public sealed class TerminalView : Control
             return (screen.Dropped + screen.HistoryCount - _offset + Math.Clamp((int)((at.Y - 4) / _cellHeight), 0, screen.Rows - 1), Math.Clamp((int)Math.Round((at.X - Inset) / _cellWidth), 0, screen.Columns));
     }
 
+    /// <summary>Tells the program about the mouse. False when it does not care, or while the user looks at earlier output.</summary>
+    bool Tell(PointerEventArgs e, MouseAction action, int button, int times = 1)
+    {
+        if (Session is not { } session || _offset > 0 || e.KeyModifiers.HasFlag(KeyModifiers.Shift) && _held == 3) return false;
+        var at = e.GetPosition(this);
+        string? text;
+        lock (session.Screen.Gate)
+        {
+            if (session.Screen.Mouse == MouseTracking.Off) return false;
+            var cell = (Math.Clamp((int)((at.X - Inset) / _cellWidth), 0, session.Screen.Columns - 1), Math.Clamp((int)((at.Y - 4) / _cellHeight), 0, session.Screen.Rows - 1));
+            if (action == MouseAction.Move && cell == _told) return true;
+            _told = cell;
+            text = session.Screen.DescribeMouse(action, button, (e.KeyModifiers.HasFlag(KeyModifiers.Alt) ? 8 : 0) + (e.KeyModifiers.HasFlag(KeyModifiers.Control) ? 16 : 0), cell.Item1, cell.Item2);
+        }
+        if (text is not null) session.Send(string.Concat(Enumerable.Repeat(text, times)));
+        return true;
+    }
+
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
         Focus();
-        if (Session is not { } session || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        var button = e.GetCurrentPoint(this).Properties.PointerUpdateKind switch { PointerUpdateKind.LeftButtonPressed => 0, PointerUpdateKind.MiddleButtonPressed => 1, PointerUpdateKind.RightButtonPressed => 2, _ => 3 };
+        if (_held == 3 && button != 3 && Tell(e, MouseAction.Press, button))
+        {
+            (_held, _anchor, _end) = (button, null, null);
+            e.Pointer.Capture(this);
+            e.Handled = true;
+            InvalidateVisual();
+            return;
+        }
+        if (Session is not { } session || _held != 3 || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         _anchor = _end = PlaceOf(e, session.Screen);
         e.Pointer.Capture(this);
         e.Handled = true;
@@ -190,12 +270,25 @@ public sealed class TerminalView : Control
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
-        if (e.Pointer.Captured != this || Session is not { } session) return;
+        if (_held != 3 || e.Pointer.Captured != this) { Tell(e, MouseAction.Move, _held); return; }
+        if (Session is not { } session) return;
         _end = PlaceOf(e, session.Screen);
         InvalidateVisual();
     }
 
-    protected override void OnPointerReleased(PointerReleasedEventArgs e) { base.OnPointerReleased(e); e.Pointer.Capture(null); }
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        if (_held != 3)
+        {
+            if (e.InitialPressMouseButton != _held switch { 0 => MouseButton.Left, 1 => MouseButton.Middle, _ => MouseButton.Right }) return;
+            Tell(e, MouseAction.Release, _held);
+            _held = 3;
+        }
+        e.Pointer.Capture(null);
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) { base.OnPointerCaptureLost(e); _held = 3; }
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
@@ -206,6 +299,7 @@ public sealed class TerminalView : Control
         var lines = (int)_wheel;
         _wheel -= lines;
         if (lines == 0) return;
+        if (Tell(e, MouseAction.Press, lines > 0 ? 64 : 65, Math.Abs(lines))) return;
         if (session.Screen.FullScreen) session.Send(string.Concat(Enumerable.Repeat(Arrow(lines > 0 ? 'A' : 'B'), Math.Abs(lines)))); // Pagers and editors scroll themselves.
         else Scroll(lines);
     }
@@ -224,6 +318,7 @@ public sealed class TerminalView : Control
     protected override void OnTextInput(TextInputEventArgs e)
     {
         base.OnTextInput(e);
+        _composing = null;
         if (e.Text is not { Length: > 0 } text || text[0] < ' ') return;
         Type(text);
         e.Handled = true;
@@ -247,7 +342,7 @@ public sealed class TerminalView : Control
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Handled || Session is null) return;
+        if (e.Handled || Session is null || _composing is not null) return; // The input method uses the keys until it is done.
         e.Handled = Press(e.Key, e.KeyModifiers);
     }
 

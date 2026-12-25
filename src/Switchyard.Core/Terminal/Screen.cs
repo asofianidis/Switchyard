@@ -11,6 +11,11 @@ public readonly record struct CellStyle(int Foreground, int Background, CellFlag
     public static CellStyle Default { get; } = new(-1, -1, CellFlags.None);
 }
 
+/// <summary>Which mouse events a program wants to hear of.</summary>
+public enum MouseTracking { Off, Clicks, Drags, All }
+
+public enum MouseAction { Press, Release, Move }
+
 /// <summary>Rune is 0 when nothing was written, and -1 for the right half of a wide character.</summary>
 public readonly record struct Cell(int Rune, CellStyle Style);
 
@@ -53,6 +58,20 @@ public sealed class Screen
     public bool CursorVisible { get; private set; } = true;
     public bool ApplicationCursor { get; private set; }
     public bool BracketedPaste { get; private set; }
+    public MouseTracking Mouse { get; private set; }
+    bool _mouseAsText;
+
+    /// <summary>What to tell the program about the mouse, or null when it does not want to know. Button is 0 to 2 from left to right, 3 for none, and 64 or 65 for the wheel. Modifiers are 4 for Shift, 8 for Alt and 16 for Control.</summary>
+    public string? DescribeMouse(MouseAction action, int button, int modifiers, int column, int row)
+    {
+        if (Mouse == MouseTracking.Off || action == MouseAction.Move && !(Mouse == MouseTracking.All || Mouse == MouseTracking.Drags && button != 3)) return null;
+        var code = button + modifiers + (action == MouseAction.Move ? 32 : 0);
+        if (_mouseAsText) return $"\x1b[<{code};{column + 1};{row + 1}{(action == MouseAction.Release ? 'm' : 'M')}";
+        if (column > 93 || row > 93) return null; // The old form has no room for more.
+        if (action == MouseAction.Release) code = 3 + modifiers;
+        return $"\x1b[M{(char)(32 + code)}{(char)(33 + column)}{(char)(33 + row)}";
+    }
+
     public bool FullScreen => _main is not null;
     public int HistoryCount => FullScreen ? 0 : _history.Count;
 
@@ -200,6 +219,7 @@ public sealed class Screen
         _style = CellStyle.Default;
         (X, Y, _top, _bottom, _wrapNext, _autoWrap, _insert, _origin, _shiftOut) = (0, 0, 0, Rows - 1, false, true, false, false, false);
         (_drawing[0], _drawing[1], CursorVisible, ApplicationCursor, BracketedPaste) = (false, false, true, false, false);
+        (Mouse, _mouseAsText) = (MouseTracking.Off, false);
         _lines = NewLines(Rows);
     }
 
@@ -348,6 +368,10 @@ public sealed class Screen
                 _lines = NewLines(Rows);
                 break;
             case 47 or 1047 or 1049 when !on: LeaveFullScreen(); break;
+            case 1000: Mouse = on ? MouseTracking.Clicks : MouseTracking.Off; break;
+            case 1002: Mouse = on ? MouseTracking.Drags : MouseTracking.Off; break;
+            case 1003: Mouse = on ? MouseTracking.All : MouseTracking.Off; break;
+            case 1006: _mouseAsText = on; break;
             case 2004: BracketedPaste = on; break;
         }
     }

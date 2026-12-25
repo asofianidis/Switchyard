@@ -116,7 +116,23 @@
         <Border Grid.Row="2" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Background="{DynamicResource Sunken}" IsVisible="{Binding Terminal, Converter={x:Static ObjectConverters.IsNotNull}}">
           <DockPanel>
             <DockPanel DockPanel.Dock="Top" Margin="10,4,6,0">
-              <Button DockPanel.Dock="Right" Classes="quiet small" Content="×" Command="{Binding ToggleTerminalCommand}" AutomationProperties.Name="Hide the terminal" ToolTip.Tip="Hide the terminal. What runs in it goes on" />
+              <Button DockPanel.Dock="Right" Classes="quiet small" Content="Hide" Command="{Binding ToggleTerminalCommand}" AutomationProperties.Name="Hide the terminal" ToolTip.Tip="Hide the terminal. What runs in it goes on" />
+              <ScrollViewer DockPanel.Dock="Left" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" MaxWidth="600" Margin="0,0,10,0">
+                <StackPanel Orientation="Horizontal">
+                  <ItemsControl ItemsSource="{Binding TerminalTabs}">
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:TerminalTab">
+                        <StackPanel Orientation="Horizontal">
+                          <Button Classes="quiet small" Command="{Binding #Root.((vm:MainViewModel)DataContext).ShowTabCommand}" CommandParameter="{Binding}"><TextBlock Text="{Binding Name}" Classes.faint="{Binding !IsCurrent}" /></Button>
+                          <Button Classes="quiet small" Padding="4,0" Content="×" IsVisible="{Binding IsCurrent}" Command="{Binding #Root.((vm:MainViewModel)DataContext).CloseTabCommand}" CommandParameter="{Binding}" ToolTip.Tip="Close this terminal and end what runs in it" AutomationProperties.Name="Close this terminal" />
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <Button Classes="quiet small" Content="+" Command="{Binding NewTerminalCommand}" ToolTip.Tip="New terminal in this folder" AutomationProperties.Name="New terminal" />
+                </StackPanel>
+              </ScrollViewer>
               <TextBlock Text="{Binding Terminal.Folder, FallbackValue=''}" Classes="faint" FontSize="11" TextTrimming="PrefixCharacterEllipsis" VerticalAlignment="Center" />
             </DockPanel>
             <c:TerminalView x:Name="Shell" Session="{Binding Terminal}" FontFamily="{StaticResource Mono}" />

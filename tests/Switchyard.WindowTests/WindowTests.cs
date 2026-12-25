@@ -3,6 +3,9 @@ using Avalonia.Headless;
 using Switchyard.App.Controls;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.TextInput;
+using Avalonia.Interactivity;
+using Switchyard.Core.Terminal;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Switchyard.App;
@@ -359,7 +362,42 @@ public class WindowTests
         await w.PumpAsync();
         Assert.False(string.IsNullOrWhiteSpace(shell.SelectedText));
 
-        var session = shell.Session;
+        // A program that asks for the mouse gets it, and Shift still selects.
+        lock (shell.Session.Screen.Gate) shell.Session.Screen.Write("\u001b[?1000;1006h"u8);
+        if (!OperatingSystem.IsWindows()) shell.Session.Send("cat -v\r");
+        await w.UntilAsync(() => OperatingSystem.IsWindows() || shell.Session.IsBusy, "the program");
+        w.Window.MouseDown(top, MouseButton.Left);
+        w.Window.MouseUp(top, MouseButton.Left);
+        Assert.Null(shell.SelectedText);
+        if (!OperatingSystem.IsWindows()) await w.UntilAsync(() => Text().Contains("^[[<0;1;1M"), "the click");
+        w.Window.MouseDown(top, MouseButton.Left, RawInputModifiers.Shift);
+        w.Window.MouseMove(top + new Point(400, 0), RawInputModifiers.Shift);
+        w.Window.MouseUp(top + new Point(400, 0), MouseButton.Left, RawInputModifiers.Shift);
+        Assert.NotNull(shell.SelectedText);
+
+        // An input method shows what it composes at the cursor, and keeps the keys meanwhile.
+        var request = new TextInputMethodClientRequestedEventArgs { RoutedEvent = InputElement.TextInputMethodClientRequestedEvent };
+        shell.RaiseEvent(request);
+        Assert.True(request.Client!.CursorRectangle.Width > 1);
+        request.Client.SetPreeditText("にほん");
+        var before = Text();
+        await w.PressAsync(PhysicalKey.Enter);
+        w.Shot("composing");
+        Assert.Equal(before, Text());
+        request.Client.SetPreeditText(null);
+        await w.TypeAsync("日本");
+        await w.UntilAsync(() => OperatingSystem.IsWindows() || Text().Contains("日本"), "the text");
+
+        // Another one beside it. Closing it brings the first one back.
+        var first = shell.Session;
+        w.Model.NewTerminalCommand.Execute(null);
+        await w.UntilAsync(() => shell.Session is { IsRunning: true } && shell.Session != first, "a second shell");
+        w.Shot("terminal-tabs");
+        w.Model.CloseTabCommand.Execute(w.Model.TerminalTabs![1]);
+        if (w.Model.ConfirmText is not null) await w.ClickAsync(w.Button("Close")); // A shell that is still starting counts as busy.
+        await w.UntilAsync(() => shell.Session == first && w.Model.TerminalTabs.Count == 1, "the first shell");
+
+        var session = shell.Session!;
         w.Model.ToggleTerminalCommand.Execute(null);
         await w.PumpAsync();
         Assert.False(shell.IsEffectivelyVisible);

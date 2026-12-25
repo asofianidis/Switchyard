@@ -565,7 +565,7 @@ public sealed partial class MainViewModel : ObservableObject
     public bool MayQuit(Action quit)
     {
         var working = Workspace.Threads.Count(t => t.IsBusy);
-        var programs = _quitting ? 0 : _terminals.Values.Count(t => t.IsBusy);
+        var programs = _quitting ? 0 : _terminals.Values.Sum(tabs => tabs.Count(t => t.Session.IsBusy));
         if (_quitting || working + programs == 0) return _quitting = true;
         List<string> why = [];
         if (working > 0) why.Add($"{(working == 1 ? "An agent is" : $"{working} agents are")} still working. Quitting stops the work. Queued messages are kept as drafts.");
@@ -989,31 +989,70 @@ public sealed partial class MainViewModel : ObservableObject
 
     [RelayCommand] void TogglePanel() => ShowPanel = !ShowPanel;
 
-    readonly Dictionary<string, TerminalSession> _terminals = [];
+    readonly Dictionary<string, ObservableCollection<TerminalTab>> _terminals = [];
     [ObservableProperty] public partial bool ShowTerminal { get; set; }
 
-    /// <summary>The terminal of the folder that the selected thread works in. Every folder has its own.</summary>
+    /// <summary>The terminals of the folder that the selected thread works in. Every folder has its own.</summary>
+    [ObservableProperty] public partial ObservableCollection<TerminalTab>? TerminalTabs { get; set; }
     [ObservableProperty] public partial TerminalSession? Terminal { get; set; }
     [RelayCommand] void ToggleTerminal() => ShowTerminal = !ShowTerminal;
     partial void OnShowTerminalChanged(bool value) { Workspace.Settings.ShowTerminal = value; FollowTerminal(); }
 
     void FollowTerminal()
     {
-        if (!ShowTerminal || Selected?.Controller.WorkingDirectory is not { } folder) { Terminal = null; return; }
-        if (!_terminals.TryGetValue(folder, out var terminal)) _terminals[folder] = terminal = new TerminalSession(folder);
-        Terminal = terminal;
+        if (!ShowTerminal || Selected?.Controller.WorkingDirectory is not { } folder) { Terminal = null; TerminalTabs = null; return; }
+        if (!_terminals.TryGetValue(folder, out var tabs)) _terminals[folder] = tabs = [];
+        if (tabs.Count == 0) tabs.Add(new TerminalTab(new TerminalSession(folder), 1) { IsCurrent = true });
+        TerminalTabs = tabs;
+        Terminal = tabs.First(t => t.IsCurrent).Session;
+    }
+
+    [RelayCommand]
+    void NewTerminal()
+    {
+        if (TerminalTabs is not { } tabs || Terminal is not { } terminal) return;
+        var tab = new TerminalTab(new TerminalSession(terminal.Folder), tabs.Max(t => t.Number) + 1);
+        tabs.Add(tab);
+        ShowTab(tab);
+    }
+
+    [RelayCommand]
+    void ShowTab(TerminalTab tab)
+    {
+        if (TerminalTabs is not { } tabs || !tabs.Contains(tab)) return;
+        foreach (var other in tabs) other.IsCurrent = other == tab;
+        Terminal = tab.Session;
+    }
+
+    [RelayCommand]
+    void CloseTab(TerminalTab tab)
+    {
+        if (TerminalTabs is not { } tabs) return;
+        if (tab.Session.IsBusy) Ask("A program is still running in this terminal. Closing ends it.", "Close", () => { Close(); return Task.CompletedTask; });
+        else Close();
+
+        void Close()
+        {
+            var at = tabs.IndexOf(tab);
+            if (at < 0) return;
+            tabs.RemoveAt(at);
+            tab.Session.Dispose();
+            if (tab.IsCurrent && tabs.Count > 0) tabs[Math.Min(at, tabs.Count - 1)].IsCurrent = true;
+            if (tabs.Count == 0 && TerminalTabs == tabs) ShowTerminal = false;
+            else FollowTerminal();
+        }
     }
 
     /// <summary>Ends the shell of a folder that is about to go away.</summary>
     async Task CloseTerminalAsync(string folder)
     {
-        if (!_terminals.Remove(folder, out var terminal)) return;
-        terminal.Dispose();
+        if (!_terminals.Remove(folder, out var tabs)) return;
+        foreach (var tab in tabs) tab.Session.Dispose();
         FollowTerminal();
         if (OperatingSystem.IsWindows()) await Task.Delay(1000); // The folder stays in use until the shell has gone.
     }
 
-    public void CloseTerminals() { foreach (var terminal in _terminals.Values) terminal.Dispose(); _terminals.Clear(); }
+    public void CloseTerminals() { foreach (var tab in _terminals.Values.SelectMany(t => t)) tab.Session.Dispose(); _terminals.Clear(); }
     [RelayCommand] void OpenPullRequestTab() { ShowPanel = true; Repository.Tab = 1; }
 
     [RelayCommand]
