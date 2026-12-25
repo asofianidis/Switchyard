@@ -86,6 +86,10 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
 {
     public PreviewViewModel Preview { get; } = new(Path.Combine(workspace.Store.Home, "preview"), terminalOutput ?? (_ => []));
 
+    /// <summary>All files of the folder, unlike Files, which are the changed ones.</summary>
+    public FilesViewModel Browser { get; } = new(workspace, report, confirm);
+    public const int FilesTab = 3;
+
     ThreadViewModel? _thread;
     string? _path;
     string? _pullRequestBranch;
@@ -219,7 +223,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     ChangeSource? _turn;
     [ObservableProperty] public partial bool Working { get; set; }
     [ObservableProperty] public partial int Tab { get; set; }
-    partial void OnTabChanged(int value) { if (value == 2) Preview.Look(); }
+    partial void OnTabChanged(int value) { if (value == 2) Preview.Look(); if (value == FilesTab) _ = Browser.RefreshAsync(); }
 
     /// <summary>Asks the main window to open a thread on a pull request.</summary>
     public event Func<PullRequest, Task>? StartOnPullRequest;
@@ -236,6 +240,8 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         }
         _thread = thread;
         Preview.Show(thread);
+        Browser.Show(thread);
+        if (Tab == FilesTab) _ = Browser.RefreshAsync();
         if (_path != thread?.Controller.WorkingDirectory) (BranchName, SyncLabel) = ("", null);
         _path = thread?.Controller.WorkingDirectory;
         HasFolder = _path is not null;

@@ -358,6 +358,47 @@ public class WindowTests
     });
 
     [Fact]
+    public Task A_file_is_edited_in_the_side_panel() => WindowHost.RunAsync(async w =>
+    {
+        var file = Path.Combine(w.Repo, "src", "app.cs");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, "// Says hello.\nclass App\n{\n    /* one\n       two */\n    string Text = \"hello\";\n}\n");
+        var browser = w.Model.Repository.Browser;
+        w.Model.Repository.Tab = RepositoryViewModel.FilesTab;
+        await w.UntilAsync(() => browser.Rows.Any(r => r.Name == "src"), "the files");
+        Assert.Equal(["src", "a.txt", "b.txt"], browser.Rows.Select(r => r.Name));
+        await w.ClickAsync(w.Button("src"));
+        w.Shot("files");
+        await w.ClickAsync(w.Button("app.cs"));
+        var editor = w.All<CodeEditor>().Single();
+        Assert.StartsWith("// Says hello.", editor.Text);
+        w.Shot("file-open");
+        editor.TextArea.Focus();
+        editor.CaretOffset = 0;
+        await w.TypeAsync("// Mine. ");
+        Assert.True(browser.Current!.Unsaved);
+        w.Shot("file-unsaved");
+        Assert.False(w.Model.MayQuit(() => { }));
+        Assert.Contains("src/app.cs are not saved", w.Model.ConfirmText);
+        w.Model.CancelConfirmCommand.Execute(null);
+        await w.PumpAsync();
+        editor.TextArea.Focus();
+        await w.PressAsync(PhysicalKey.F, command: true);
+        Assert.False(w.Thread.IsFinding); // It finds in the file.
+        editor.TextArea.Focus();
+        await w.PressAsync(PhysicalKey.S, command: true);
+        Assert.StartsWith("// Mine. // Says hello.\nclass App", File.ReadAllText(file));
+        Assert.False(browser.Current.Unsaved);
+        await w.ClickAsync(w.Button("Mention in the message"));
+        Assert.Equal("@src/app.cs ", w.Thread.Draft);
+        await w.ClickAsync(w.Button("Back to the files"));
+        Assert.True(browser.IsBrowsing);
+        w.Named<TextBox>("FileFilter").Focus();
+        await w.TypeAsync("APP");
+        Assert.Equal(["src/app.cs"], browser.Rows.Select(r => r.Name));
+    });
+
+    [Fact]
     public Task Keys_and_clicks_go_to_the_side_they_are_meant_for() => WindowHost.RunAsync(async w =>
     {
         await w.SendAsync("left");

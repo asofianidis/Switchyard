@@ -464,7 +464,9 @@ public sealed partial class MainViewModel : ObservableObject
             foreach (var thread in AllThreads) thread.Sync(false);
             if (WindowActive) SettleMerged();
         }
-        if (WindowActive && ShowPanel) _ = Repository.RefreshAsync();
+        if (!WindowActive || !ShowPanel) return;
+        _ = Repository.RefreshAsync();
+        if (Repository.Tab == RepositoryViewModel.FilesTab) _ = Repository.Browser.RefreshAsync();
     }
 
     public void Report(string message) => Message = message;
@@ -701,10 +703,12 @@ public sealed partial class MainViewModel : ObservableObject
     {
         var working = Workspace.Threads.Count(t => t.IsBusy);
         var programs = _quitting ? 0 : _terminals.Values.Sum(tabs => tabs.Count(t => t.Session.IsBusy));
-        if (_quitting || working + programs == 0) return _quitting = true;
+        var unsaved = _quitting ? [] : Repository.Browser.Unsaved;
+        if (_quitting || working + programs + unsaved.Count == 0) return _quitting = true;
         List<string> why = [];
         if (working > 0) why.Add($"{(working == 1 ? "An agent is" : $"{working} agents are")} still working. Quitting stops the work. Queued messages are kept as drafts.");
         if (programs > 0) why.Add(programs == 1 ? "A program is still running in a terminal. Quitting ends it." : $"Programs are still running in {programs} terminals. Quitting ends them.");
+        if (unsaved.Count > 0) why.Add($"Your changes to {(unsaved.Count == 1 ? unsaved[0] : $"{unsaved.Count} files")} are not saved. Quitting loses them.");
         Ask(string.Join(' ', why), "Quit", () =>
         {
             _quitting = true;
@@ -1166,7 +1170,7 @@ public sealed partial class MainViewModel : ObservableObject
     public string ComposerHint => SendWithModifier ? $"Describe a task. {Modifier}+Enter sends" : "Describe a task. Enter sends, Shift+Enter adds a line";
     public string Shortcuts => string.Join("\n", new[]
     {
-        ("N", "New thread"), ("K", "Search all threads"), ("F", "Find in this thread"), ("L", "Choose a model"), ("E", "Open in editor"), ("D", "New thread beside this one"), ("1 to 4", "Go to a thread shown side by side"), ("W", "Close a thread shown side by side"), ("J", "Show or hide the side panel"),
+        ("N", "New thread"), ("K", "Search all threads"), ("F", "Find in this thread"), ("L", "Choose a model"), ("E", "Open in editor"), ("D", "New thread beside this one"), ("1 to 4", "Go to a thread shown side by side"), ("W", "Close a thread shown side by side"), ("J", "Show or hide the side panel"), ("S", "Save the file in the side panel"),
         (".", "Stop the agent"), (",", "Settings"), ("+  -  0", "Text size"),
     }.Select(s => $"{Modifier} {s.Item1}   {s.Item2}").Append("Ctrl `   Show or hide the terminal"));
 

@@ -165,6 +165,7 @@
         <ColorPaletteResources x:Key="Light" Accent="#2A78BA" RegionColor="#FFFFFF" />
       </FluentTheme.Palettes>
     </FluentTheme>
+    <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
     <StyleInclude Source="avares://Switchyard/Styles.axaml" />
   </Application.Styles>
 </Application>
