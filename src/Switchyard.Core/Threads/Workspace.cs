@@ -162,6 +162,16 @@ public sealed class Workspace : IAsyncDisposable
     public ThreadController? FindThread(string id) => _threads.GetValueOrDefault(id);
     public IEnumerable<ThreadController> ChildrenOf(string threadId) => Threads.Where(t => t.Record.ParentId == threadId).OrderBy(t => t.Record.CreatedAt);
 
+    /// <summary>Whether an agent gets on by itself. One that waits for the user does not, and neither does one that waits for an agent it called that does.</summary>
+    public bool AgentsWork
+    {
+        get
+        {
+            var waiting = Threads.Where(t => t.Status == ThreadStatus.NeedsInput).Select(t => t.Record.ParentId).ToHashSet();
+            return Threads.Any(t => t.Status is ThreadStatus.Starting or ThreadStatus.Running && !waiting.Contains(t.Record.Id));
+        }
+    }
+
     /// <summary>The stricter of two modes, as far as the agent has it.</summary>
     internal PermissionMode Narrow(string providerId, PermissionMode mode, PermissionMode limit) => Fit(providerId, Stricter(mode, limit));
 

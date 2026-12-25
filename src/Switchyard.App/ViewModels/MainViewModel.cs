@@ -330,6 +330,17 @@ public sealed partial class MainViewModel : ObservableObject
         set { Workspace.Settings.Notifications = value; Workspace.SaveSettings(); OnPropertyChanged(); }
     }
 
+    /// <summary>Keeps the computer from going to sleep by itself, or lets it again.</summary>
+    public Action<bool> BlockSleep { get; set; } = new SleepBlocker().Set;
+
+    public bool KeepAwake
+    {
+        get => Workspace.Settings.KeepAwake;
+        set { Workspace.Settings.KeepAwake = value; Save(nameof(KeepAwake)); FollowWork(); }
+    }
+
+    void FollowWork() => BlockSleep(KeepAwake && Workspace.AgentsWork);
+
     void NotifyAway(ThreadController controller, string text)
     {
         if (WindowActive || controller.Record.Archived) return;
@@ -447,6 +458,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     void Tick()
     {
+        FollowWork();
         if (++_ticks % 15 == 0)
         {
             foreach (var thread in AllThreads) thread.Sync(false);

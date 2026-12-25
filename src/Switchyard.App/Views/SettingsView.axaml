@@ -162,6 +162,13 @@
               </StackPanel>
             </Grid>
           </Border>
+          <TextBlock Text="While agents work" Classes="section" Margin="0,14,0,0" />
+          <Border Classes="card">
+            <Grid ColumnDefinitions="*,Auto" Classes="setting">
+              <StackPanel Spacing="2" VerticalAlignment="Center"><TextBlock Text="Keep the computer awake" TextWrapping="Wrap" /><TextBlock Text="The screen may still turn off. It can sleep once every agent is done or waits for you, and when you close the lid" Classes="faint" TextWrapping="Wrap" /></StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding KeepAwake}" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="Keep the computer awake" />
+            </Grid>
+          </Border>
           <TextBlock Text="Window and notifications" Classes="section" Margin="0,14,0,0" />
           <Border Classes="card"><StackPanel>
             <Grid ColumnDefinitions="*,Auto" Classes="setting">
