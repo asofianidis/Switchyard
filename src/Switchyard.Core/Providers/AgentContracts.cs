@@ -34,6 +34,9 @@ public enum TurnOutcome { Completed, Interrupted, Failed }
 
 public enum ChoiceKind { Allow, AllowAlways, Deny }
 
+/// <summary>The agent has a name for the conversation.</summary>
+public sealed record TitleSuggested(string Title) : AgentEvent;
+
 public sealed record InputChoice(string Id, string Label, ChoiceKind Kind)
 {
     /// <summary>What exactly is allowed, for choices that last.</summary>
@@ -105,6 +108,9 @@ public interface IAgentSession : IAsyncDisposable
 
     /// <summary>Hands the agent a message while it works. False when it cannot take one now.</summary>
     Task<bool> SteerAsync(Prompt prompt) => Task.FromResult(false);
+
+    /// <summary>A short name for a conversation that starts with this message. Null when the agent has no way to make one.</summary>
+    Task<string?> SuggestTitleAsync(string text) => Task.FromResult<string?>(null);
 
     /// <summary>A denial can carry the user's note. Otherwise the note follows as a message of its own.</summary>
     bool DenialTakesNote => false;

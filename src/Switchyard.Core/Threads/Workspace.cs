@@ -59,6 +59,9 @@ public sealed class Workspace : IAsyncDisposable
     {
         foreach (var thread in Threads.Where(t => t.Record.ProjectId == id).ToList()) await DeleteThreadAsync(thread);
         _projects.RemoveAll(p => p.Id == id);
+        bool unscheduled;
+        lock (Settings.Gate) unscheduled = Settings.Schedule.RemoveAll(t => t.ProjectId == id) > 0;
+        if (unscheduled) SaveSettings();
         SaveProjects();
     }
 
@@ -67,6 +70,43 @@ public sealed class Workspace : IAsyncDisposable
         var record = new ThreadRecord { ProjectId = projectId, ProviderId = providerId, Model = model, Effort = effort, Mode = mode, UseWorktree = useWorktree, WorktreePath = worktreePath };
         if (title is not null) record.Title = title;
         return _threads[record.Id] = new ThreadController(this, record);
+    }
+
+    /// <summary>Swaps a project with the one above or below it.</summary>
+    public void MoveProject(Project project, int by)
+    {
+        var from = _projects.IndexOf(project);
+        var to = from + by;
+        if (from < 0 || to < 0 || to >= _projects.Count) return;
+        (_projects[from], _projects[to]) = (_projects[to], _projects[from]);
+        SaveProjects();
+    }
+
+    /// <summary>
+    /// Starts what is due. A task whose last thread is still at work or waits for the user is left for later, so that
+    /// they do not pile up.
+    /// </summary>
+    public IReadOnlyList<ThreadController> StartDueTasks(DateTime now)
+    {
+        var started = new List<ThreadController>();
+        foreach (var task in Settings.Schedule.Where(t => t.IsDue(now)).ToList())
+        {
+            if (_projects.All(p => p.Id != task.ProjectId) || Catalog.Drivers.All(d => d.Info.Id != task.ProviderId)) continue;
+            if (task.LastThreadId is { } last && _threads.TryGetValue(last, out var busy) && busy.IsBusy) continue;
+            started.Add(Start(task, now));
+        }
+        return started;
+    }
+
+    public ThreadController Start(ScheduledTask task, DateTime now)
+    {
+        var defaults = Settings.For(task.ProviderId);
+        var thread = CreateThread(task.ProjectId, task.ProviderId, defaults.LastModel, defaults.LastEffort, task.Mode, task.UseWorktree && GitService.LooksLikeRepository(GetProject(task.ProjectId).Path),
+            title: $"{ThreadController.TitleFrom(task.Text)}, {now:MMM d}");
+        (task.Since, task.LastThreadId) = (now, thread.Record.Id);
+        SaveSettings();
+        thread.Send(new Prompt(task.Text, []));
+        return thread;
     }
 
     /// <summary>What an agent remembers of a project, without the conversations that are already threads here.</summary>

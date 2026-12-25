@@ -112,6 +112,50 @@
         <TextBox Grid.Column="1" Classes="mono" Margin="8,0,0,0" Text="{Binding EditorCommand}" PlaceholderText="Such as: emacsclient -n, or: vim +{line} {file}" IsVisible="{Binding IsCustomEditor}" />
       </Grid>
 
+      <StackPanel Spacing="8" Margin="0,12,0,0" IsVisible="{Binding Projects.Count}" DataContext="{Binding Schedule}" x:DataType="vm:ScheduleViewModel" x:Name="ScheduleArea">
+        <TextBlock Text="Scheduled tasks" FontSize="16" FontWeight="SemiBold" />
+        <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="21" Text="Start a thread with the same message at a set time. This works while Switchyard is open. What was missed on the same day is started when it opens." />
+        <ItemsControl ItemsSource="{Binding Tasks}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ScheduledTaskViewModel">
+              <Grid ColumnDefinitions="*,Auto" Margin="0,4">
+                <StackPanel Spacing="2">
+                  <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Task.Text}" />
+                  <TextBlock Text="{Binding Detail}" Classes="faint" FontSize="11" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <Button Classes="small" Content="Run now" Command="{Binding #ScheduleArea.((vm:ScheduleViewModel)DataContext).RunNowCommand}" CommandParameter="{Binding}" />
+                  <Button Classes="small" Content="{Binding PauseLabel}" Command="{Binding #ScheduleArea.((vm:ScheduleViewModel)DataContext).TogglePauseCommand}" CommandParameter="{Binding}" />
+                  <Button Classes="small" Content="Remove" Command="{Binding #ScheduleArea.((vm:ScheduleViewModel)DataContext).RemoveCommand}" CommandParameter="{Binding}" />
+                </StackPanel>
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Button Classes="small" Content="Add a task" Command="{Binding AddCommand}" IsVisible="{Binding !IsAdding}" HorizontalAlignment="Left" />
+        <Border Classes="card" Padding="14" IsVisible="{Binding IsAdding}">
+          <StackPanel Spacing="10">
+            <TextBox x:Name="TaskText" Text="{Binding Text}" PlaceholderText="What should the agent do?" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="200" />
+            <WrapPanel ItemSpacing="8" LineSpacing="8">
+              <ComboBox ItemsSource="{Binding Projects}" SelectedItem="{Binding Project}" AutomationProperties.Name="Project"><ComboBox.ItemTemplate><DataTemplate x:DataType="vm:ProjectViewModel"><TextBlock Text="{Binding Project.Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
+              <ComboBox ItemsSource="{Binding Agents}" SelectedItem="{Binding Agent}" DisplayMemberBinding="{ReflectionBinding Name}" AutomationProperties.Name="Agent" />
+              <ComboBox ItemsSource="{x:Static vm:ThreadViewModel.Modes}" SelectedItem="{Binding Mode}" AutomationProperties.Name="Permissions"><ComboBox.ItemTemplate><DataTemplate x:DataType="vm:ModeChoice"><TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Description}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
+              <ComboBox ItemsSource="{x:Static vm:ScheduleViewModel.AllDays}" SelectedItem="{Binding Days}" AutomationProperties.Name="Days"><ComboBox.ItemTemplate><DataTemplate x:DataType="vm:DaysChoice"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
+              <TextBox Text="{Binding Time}" Width="80" AutomationProperties.Name="Time" />
+            </WrapPanel>
+            <CheckBox Content="In a worktree of its own, in projects that use git" IsChecked="{Binding UseWorktree}" />
+            <TextBlock Classes="faint" FontSize="12" TextWrapping="Wrap" Text="When the agent has to ask you something, the thread waits for you." />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Classes="primary" Content="Add" Command="{Binding SaveCommand}" />
+              <Button Content="Cancel" Command="{Binding CancelCommand}" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+
+      <TextBlock Text="Window" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
+      <CheckBox IsChecked="{Binding KeepRunning}" Content="{x:Static vm:MainViewModel.KeepRunningLabel}" />
+
       <TextBlock Text="Notifications" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
       <CheckBox IsChecked="{Binding Notifications}" Content="Tell me when an agent finishes or needs me while I'm in another app" />
 

@@ -34,7 +34,41 @@ public sealed class AppStore : IDisposable
         catch (IOException) { return false; }
     }
 
-    public void Dispose() => _lock?.Dispose();
+    string CallPath => Path.Combine(Home, "show");
+    FileSystemWatcher? _calls;
+
+    /// <summary>Asks the copy of the app that is running to show itself. False when it does not answer.</summary>
+    public bool CallRunning()
+    {
+        try
+        {
+            File.WriteAllText(CallPath, "");
+            for (var i = 0; i < 40; i++) { if (!File.Exists(CallPath)) return true; Thread.Sleep(50); }
+            File.Delete(CallPath);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write("Could not call the running app", e); }
+        return false;
+    }
+
+    /// <summary>Answers such calls. Raised from any thread.</summary>
+    public void OnCalled(Action show)
+    {
+        try
+        {
+            File.Delete(CallPath);
+            _calls = new FileSystemWatcher(Home, "show");
+            _calls.Created += (_, _) =>
+            {
+                if (!File.Exists(CallPath)) return; // Word of an earlier call.
+                try { File.Delete(CallPath); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
+                show();
+            };
+            _calls.EnableRaisingEvents = true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write("Could not listen for a second start", e); }
+    }
+
+    public void Dispose() { _calls?.Dispose(); _lock?.Dispose(); }
 
     string ThreadPath(string id) => Path.Combine(Home, "threads", id + ".json");
 

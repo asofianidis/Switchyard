@@ -70,6 +70,8 @@ public sealed class ThreadRecord
     public string Id { get; set; } = Guid.NewGuid().ToString("n");
     public required string ProjectId { get; set; }
     public string Title { get; set; } = "New thread";
+    /// <summary>The title as it was made without the user, who may have changed it since.</summary>
+    public string? AutoTitle { get; set; }
     public required string ProviderId { get; set; }
     public string? Model { get; set; }
     public string? Effort { get; set; }
@@ -133,6 +135,43 @@ public sealed class CustomAgent
     public List<string> Arguments { get; set; } = [];
 }
 
+public enum ScheduleDays { EveryDay, Weekdays, Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }
+
+/// <summary>A message that starts a thread of its own at a set time, while the app is open.</summary>
+public sealed class ScheduledTask
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("n");
+    public required string ProjectId { get; set; }
+    public required string Text { get; set; }
+    public required string ProviderId { get; set; }
+    public PermissionMode Mode { get; set; }
+    public bool UseWorktree { get; set; }
+    public ScheduleDays Days { get; set; }
+    public TimeOnly Time { get; set; }
+    public bool Paused { get; set; }
+
+    /// <summary>Everything due until then is settled.</summary>
+    public DateTime Since { get; set; } = DateTime.Now;
+    public string? LastThreadId { get; set; }
+
+    bool On(DayOfWeek day) => Days switch
+    {
+        ScheduleDays.EveryDay => true,
+        ScheduleDays.Weekdays => day is not (DayOfWeek.Saturday or DayOfWeek.Sunday),
+        _ => day == (DayOfWeek)(((int)Days - (int)ScheduleDays.Monday + 1) % 7),
+    };
+
+    /// <summary>The first time after a moment, by the clock on the wall.</summary>
+    public DateTime Next(DateTime after)
+    {
+        for (var day = after.Date; ; day = day.AddDays(1))
+            if (On(day.DayOfWeek) && day + Time.ToTimeSpan() is var at && at > after) return at;
+    }
+
+    /// <summary>Missed ones, such as during sleep, still count on the same day, and only once.</summary>
+    public bool IsDue(DateTime now) => !Paused && On(now.DayOfWeek) && now.Date + Time.ToTimeSpan() is var at && at > Since && at <= now;
+}
+
 public enum AppTheme { System, Light, Dark }
 
 public sealed class AppSettings
@@ -161,6 +200,11 @@ public sealed class AppSettings
 
     /// <summary>Ask GitHub once a day whether there is a newer version.</summary>
     public bool CheckForUpdates { get; set; } = true;
+
+    public List<ScheduledTask> Schedule { get; set; } = [];
+
+    /// <summary>Closing the window leaves the app running, with an icon to bring it back.</summary>
+    public bool KeepRunning { get; set; }
 
     public AppTheme Theme { get; set; }
     public double Zoom { get; set; } = 1;

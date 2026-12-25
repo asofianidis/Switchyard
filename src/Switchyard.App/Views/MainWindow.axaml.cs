@@ -55,7 +55,7 @@ public sealed partial class MainWindow : Window
         ShowTerminal(model);
         model.PropertyChanged += (_, change) => { if (change.PropertyName == nameof(MainViewModel.Terminal)) ShowTerminal(model); };
         model.PropertyChanged += (_, change) => { if (change.PropertyName == nameof(MainViewModel.Picker)) Dispatcher.UIThread.Post(() => { if (model.Picker is null) model.ActivePane.Focus(); else PickerFilter.Focus(); }, DispatcherPriority.Background); };
-        model.ShowWindowRequested += () => { if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); };
+        model.ShowWindowRequested += () => { Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); };
         model.Panes.CollectionChanged += (_, _) => FitPanel();
     }
 
@@ -80,7 +80,8 @@ public sealed partial class MainWindow : Window
 
     protected override void OnClosing(WindowClosingEventArgs e)
     {
-        if (Model is { } model && !model.MayQuit(Close)) e.Cancel = true;
+        if (Model is { KeepRunning: true } staying && e.CloseReason == WindowCloseReason.WindowClosing) { e.Cancel = true; staying.WindowActive = false; Hide(); }
+        else if (Model is { } model && !model.MayQuit(Close)) e.Cancel = true;
         base.OnClosing(e);
     }
 
