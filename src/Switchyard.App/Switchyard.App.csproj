@@ -18,6 +18,8 @@
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.6" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Markdig" Version="1.8.0" />
+    <!-- Later versions need a newer Skia than Avalonia has. -->
+    <PackageReference Include="Svg.Skia" Version="5.1.1" />
     <ProjectReference Include="../Switchyard.Core/Switchyard.Core.csproj" />
   </ItemGroup>
 </Project>

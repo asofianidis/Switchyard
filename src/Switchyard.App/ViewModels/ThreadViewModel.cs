@@ -171,7 +171,7 @@ public sealed partial class ThreadViewModel : ObservableObject
 
     /// <summary>Where the files that the agent mentions are.</summary>
     [ObservableProperty] public partial string? Folder { get; set; }
-    [ObservableProperty] public partial ThreadStatus Status { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasSignal))] public partial ThreadStatus Status { get; set; }
     [ObservableProperty] public partial string StatusLabel { get; set; } = "";
     /// <summary>How long the agent has worked in this turn.</summary>
     [ObservableProperty] public partial string WorkedLabel { get; set; } = "";
@@ -182,7 +182,9 @@ public sealed partial class ThreadViewModel : ObservableObject
 
     /// <summary>Visible in a pane, whether or not that pane is the active one.</summary>
     [ObservableProperty] public partial bool IsShown { get; set; }
-    [ObservableProperty] public partial bool Unread { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasSignal))] public partial bool Unread { get; set; }
+    /// <summary>Whether its icon has a light, which only something that happens has.</summary>
+    public bool HasSignal => Unread || Status != ThreadStatus.Idle;
     int _turnsSeen;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(PinLabel))] public partial bool Pinned { get; set; }
     public string PinLabel => Pinned ? "Unpin" : "Pin to the top";
@@ -194,6 +196,9 @@ public sealed partial class ThreadViewModel : ObservableObject
     public string SettleTip => IsSettled ? "Move back to “Waiting for you”" : "Done with this thread: move it to “Settled”";
     [RelayCommand] void ToggleSettled() => Controller.SetSettled(!IsSettled);
     public string ProjectName { get; }
+
+    /// <summary>What it is listed under. Null for a thread in the archive.</summary>
+    public ProjectViewModel? Project { get; init; }
 
     /// <summary>The thread whose agent called this one's. Null for a thread that the user started, or when that one is gone.</summary>
     public ThreadController? Parent => Controller.Record.ParentId is { } id ? _workspace.FindThread(id) : null;

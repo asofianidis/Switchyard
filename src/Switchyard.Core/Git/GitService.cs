@@ -64,16 +64,20 @@ public sealed class GitService
         return false;
     }
 
+    const int MostFiles = 50_000;
+
+    /// <summary>The files of a folder that git knows or would add, relative to it. Null when git cannot tell.</summary>
+    public async Task<IReadOnlyList<string>?> ListFilesAsync(string path) =>
+        await TryAsync(path, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]) is { Ok: true } result ? [.. result.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Distinct().Take(MostFiles)] : null;
+
     /// <summary>The files of a folder, relative to it, without the ignored ones.</summary>
     public async Task<IReadOnlyList<string>> GetFilesAsync(string path)
     {
-        const int limit = 50_000;
-        var result = await TryAsync(path, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
-        if (result.Ok) return [.. result.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Distinct().Take(limit)];
+        if (await ListFilesAsync(path) is { } files) return files;
         return await Task.Run<IReadOnlyList<string>>(() => // Not a repository.
         {
             var options = new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 8, AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint };
-            return [.. Directory.EnumerateFiles(path, "*", options).Take(limit).Select(f => Path.GetRelativePath(path, f).Replace('\\', '/')).Where(f => !f.Contains("node_modules/"))];
+            return [.. Directory.EnumerateFiles(path, "*", options).Take(MostFiles).Select(f => Path.GetRelativePath(path, f).Replace('\\', '/')).Where(f => !f.Contains("node_modules/"))];
         });
     }
 
