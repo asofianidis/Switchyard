@@ -678,4 +678,22 @@ public sealed class GitService
         }
         return slug.ToString().Trim('-') is { Length: > 0 } s ? s : "thread";
     }
+
+    /// <summary>For a branch and its folder: like a slug, but it does not end in the middle of a word unless the first one is too long.</summary>
+    public static string BranchSlug(string text)
+    {
+        const int limit = 40;
+        var name = "";
+        foreach (var word in Words(text))
+        {
+            if (name.Length == 0) name = word.Length <= limit ? word : word[..limit];
+            else if (name.Length + 1 + word.Length <= limit) name += $"-{word}";
+            else break;
+        }
+        return name.Length > 0 ? name : "thread";
+    }
+
+    /// <summary>The words that a branch can be named with, in lower case. An apostrophe does not split one.</summary>
+    internal static string[] Words(string text) =>
+        new string([.. text.ToLowerInvariant().Where(c => c is not ('\'' or '’')).Select(c => char.IsAsciiLetterOrDigit(c) ? c : ' ')]).Split(' ', StringSplitOptions.RemoveEmptyEntries);
 }

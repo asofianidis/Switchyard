@@ -143,6 +143,21 @@ public class LiveClaudeTests
     });
 
     [Fact]
+    public Task A_worktree_is_named_after_its_task() => WithClaudeAsync("haiku", PermissionMode.Ask, async thread =>
+    {
+        await GitAsync(thread, "init");
+        await GitAsync(thread, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "first");
+        thread.Record.UseWorktree = true;
+        thread.Send(new Prompt("can you please fix it, when I click the save button on the settings page twice in a row, the whole page freezes. Do not look at any files, only reply with the word OK.", []));
+        await WaitAsync(() => !thread.IsBusy, 90);
+        TestContext.Current.TestOutputHelper?.WriteLine($"Worktree: {thread.Record.WorktreePath}");
+        Assert.Matches("^[a-z0-9]+(-[a-z0-9]+){1,6}-[0-9a-f]{5}$", Path.GetFileName(thread.Record.WorktreePath));
+        Assert.DoesNotContain("can-you", thread.Record.WorktreePath);
+    });
+
+    static async Task GitAsync(ThreadController thread, params string[] args) => Assert.True((await ProcessRunner.RunAsync("git", args, thread.WorkingDirectory)).Ok);
+
+    [Fact]
     public Task Leaving_full_access_mid_turn_makes_the_next_action_ask() => WithClaudeAsync("haiku", PermissionMode.FullAccess, async thread =>
     {
         thread.Send(new Prompt("Do these two steps strictly one after the other, never in parallel. 1: run the shell command `sleep 8` in the foreground. 2: after it has finished, use the Write tool to create after.txt containing hi.", []));

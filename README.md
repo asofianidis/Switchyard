@@ -56,7 +56,7 @@ dotnet run --project src/Switchyard.App
 
 - **Review.** See uncommitted work, any commit, the whole branch, or what one turn changed, and take a turn back. Select lines to comment on them for the agent, or to commit only those.
 - **Commit and sync.** Commit, amend, push, pull and stash, switch or create branches, and copy a worktree's changes into the project folder.
-- **Written for you.** An agent can write the commit message, and commit and push in one step. It can also write the title and description of a pull request. To have one model write all of these and the thread titles, choose it in the settings, under General.
+- **Written for you.** An agent can write the commit message, and commit and push in one step. It can also write the title and description of a pull request. To have one model write all of these, the thread titles and the branch names of new worktrees, choose it in the settings, under General.
 - **Pull requests.** Open, check, review and merge them, now or once checks and reviews pass. Choose the reviewers, assignees and labels of a new one. Comment on single lines, answer and resolve review threads, and run failed checks again. Ask the agent to fix checks, address a review or resolve merge conflicts.
 - **Start from GitHub.** Begin a thread on an open pull request or an issue.
 
@@ -109,7 +109,7 @@ Each agent applies these with its own controls, so the details differ. Claude as
 
 ## Worktrees
 
-A thread can work in a worktree of its own, on a new branch from the commit or branch you pick. Git leaves ignored files such as `.env` out of a new worktree; to copy them along, name them in a `.worktreeinclude` file at the top of the repository, in `.gitignore` syntax.
+A thread can work in a worktree of its own, on a new branch from the commit or branch you pick. A model names the branch and its folder after your first message, such as `switchyard/fix-sidebar-flicker-1a2b3`. Git leaves ignored files such as `.env` out of a new worktree; to copy them along, name them in a `.worktreeinclude` file at the top of the repository, in `.gitignore` syntax.
 
 If new worktrees need preparing, give the project a command such as `npm install` in the settings, under Projects. It runs before the agent starts, but not for pull requests, whose code may not be yours.
 

@@ -50,7 +50,7 @@ public sealed class ThreadController : IAsyncDisposable
     bool _saveScheduled;
     volatile bool _disposed;
     readonly CancellationTokenSource _closing = new();
-    Task<string?> _titling = Task.FromResult<string?>(null);
+    Task<string?> _titling = Task.FromResult<string?>(null); // Or naming the branch, which comes first.
 
     public ThreadController(Workspace workspace, ThreadRecord record)
     {
@@ -565,7 +565,9 @@ public sealed class ThreadController : IAsyncDisposable
             }
             if (Record is { UseWorktree: true, WorktreePath: null })
             {
-                var path = await _workspace.CreateWorktreeAsync(Record);
+                var called = await NameWorktreeAsync(prompt.Text);
+                if (_disposed) return; // Nobody would remove a worktree that is made now.
+                var path = await _workspace.CreateWorktreeAsync(Record, called);
                 WorktreeBranch = (await _workspace.Git.GetHeadAsync(path)).Branch;
                 lock (_gate) Record.WorktreePath = path;
                 if (_workspace.GetProject(Record.ProjectId).SetupCommand is { } command) await SetUpAsync(command, path);
@@ -624,6 +626,35 @@ public sealed class ThreadController : IAsyncDisposable
             await CloseSessionAsync();
             Finish(new TurnCompleted(TurnOutcome.Failed, e.Message));
         }
+    }
+
+    /// <summary>
+    /// What to name a new worktree after. A short title does as it is. Otherwise a model reads the message, and when that
+    /// fails or takes too long, the title has to do.
+    /// </summary>
+    async Task<string> NameWorktreeAsync(string text)
+    {
+        var title = Record.Title;
+        if (text.Trim().Length == 0 || GitService.Words(title).Length is > 0 and <= 5 && !title.EndsWith("...", StringComparison.Ordinal) && !title.Any(c => char.IsLetter(c) && !char.IsAscii(c))) return title;
+        if (text.Length > 4000) text = text[..4000];
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(_closing.Token);
+        try
+        {
+            Task<string?> naming;
+            lock (_gate)
+            {
+                if (_stopping || _disposed) return title;
+                _setup = cancel;
+                naming = _titling = Task.Run(() => _workspace.WriteBranchNameAsync(Record, text, cancel.Token));
+            }
+            return await naming ?? title;
+        }
+        catch (Exception e) // A name is never worth failing the turn for.
+        {
+            Log.Write($"No branch name was made: {e.Message}");
+            return title;
+        }
+        finally { lock (_gate) _setup = null; }
     }
 
     string? _setupNote;
@@ -1182,7 +1213,7 @@ public sealed class ThreadController : IAsyncDisposable
         await TitlingEndedAsync();
     }
 
-    /// <summary>Another agent may be writing the title. It has been told to stop, and must not outlive the app.</summary>
+    /// <summary>Another agent may be writing the title or naming the branch. It has been told to stop, and must not outlive the app.</summary>
     async Task TitlingEndedAsync()
     {
         try { await _titling; }
