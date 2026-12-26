@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using Switchyard.Core.Git;
 using Switchyard.Core.Providers;
@@ -70,7 +71,43 @@ public sealed class ThreadController : IAsyncDisposable
     }
 
     public ThreadRecord Record { get; }
-    public ThreadStatus Status { get; private set; } = ThreadStatus.Idle;
+    public ThreadStatus Status
+    {
+        get;
+        private set
+        {
+            field = value;
+            lock (_clock) RunClock();
+            TellCaller(value == ThreadStatus.NeedsInput && !_disposed);
+        }
+    } = ThreadStatus.Idle;
+
+    /// <summary>How long the agent has worked in this turn, or did in the last one. Stands still while it, or an agent that it called, waits for the user.</summary>
+    public TimeSpan Worked { get { lock (_clock) return _worked.Elapsed; } }
+    readonly Stopwatch _worked = new();
+    /// <summary>The called agents that wait for the user.</summary>
+    readonly HashSet<string> _held = [];
+    /// <summary>Guards the two above. Called threads take it while they hold their own gate, so nothing else may be locked under it.</summary>
+    readonly Lock _clock = new();
+
+    void ResetClock() { lock (_clock) _worked.Reset(); }
+
+    /// <summary>Call under the clock's lock.</summary>
+    void RunClock()
+    {
+        if (Status is ThreadStatus.Starting or ThreadStatus.Running && _held.Count == 0) _worked.Start();
+        else _worked.Stop();
+    }
+
+    void TellCaller(bool waits)
+    {
+        if (Record.ParentId is not { } id || _workspace.FindThread(id) is not { } caller) return;
+        lock (caller._clock)
+        {
+            if (waits ? caller._held.Add(Record.Id) : caller._held.Remove(Record.Id)) caller.RunClock();
+        }
+    }
+
     public DateTimeOffset LastActivity { get; private set; } = DateTimeOffset.Now;
 
     /// <summary>Raised from any thread, possibly many times a second. Listeners should coalesce.</summary>
@@ -393,7 +430,7 @@ public sealed class ThreadController : IAsyncDisposable
         {
             Record.SettledAt = null;
             if (_busy) Record.Queue.Add(prompt);
-            else { BeginWithChosenAgent(); Record.ByAgent = prompt.ByAgent; _busy = true; _stopping = false; Status = ThreadStatus.Starting; _ = RunAsync(prompt); } // Reset here, so that a stop or another choice from now on counts.
+            else { BeginWithChosenAgent(); Record.ByAgent = prompt.ByAgent; _busy = true; _stopping = false; ResetClock(); Status = ThreadStatus.Starting; _ = RunAsync(prompt); } // Reset here, so that a stop or another choice from now on counts.
         }
         Touch();
     }
@@ -953,7 +990,7 @@ public sealed class ThreadController : IAsyncDisposable
                     Status = ThreadStatus.Starting;
                     _ = RunAsync(_prompt, retry: true);
                     break;
-                case TurnStarted: if (!_busy) Unsettle(); _busy = true; Status = ThreadStatus.Running; break;
+                case TurnStarted: if (!_busy) { Unsettle(); ResetClock(); } _busy = true; Status = ThreadStatus.Running; break;
                 case InputRequested r: Unsettle(); _requests.Add(r.Request); Status = ThreadStatus.NeedsInput; break;
                 case InputWithdrawn w:
                     if (_requests.Find(r => r.Id == w.RequestId) is not { } withdrawn) break;
@@ -1069,7 +1106,7 @@ public sealed class ThreadController : IAsyncDisposable
             if (next is not null) Record.Queue.RemoveAt(0);
             _busy = next is not null;
             _stopping = false;
-            if (next is not null) { BeginWithChosenAgent(); Record.ByAgent = next.ByAgent; }
+            if (next is not null) { BeginWithChosenAgent(); Record.ByAgent = next.ByAgent; ResetClock(); }
             else if (_switch is not null) NoteSwitch(); // This turn is over.
             if (_turn is { } turn) _ = RecordChangesAsync(turn, _before, _shared);
             _turn = null;
@@ -1155,7 +1192,7 @@ public sealed class ThreadController : IAsyncDisposable
     /// <summary>Like dispose, but leaves no file behind.</summary>
     internal async Task DiscardAsync()
     {
-        lock (_gate) { _disposed = true; _setup?.Cancel(); }
+        lock (_gate) { _disposed = true; _setup?.Cancel(); TellCaller(false); }
         _closing.Cancel();
         await CloseSessionAsync();
         lock (_saveGate) _workspace.TryDelete(Record.Id);

@@ -79,11 +79,32 @@ public class CallTests
         await WaitAsync(() => host.Workspace.ChildrenOf(parent.Record.Id).Any(c => c.Status == ThreadStatus.NeedsInput));
         await WaitAsync(() => Row(parent).Tool!.NeedsUser);
         Assert.Equal(ThreadStatus.Running, parent.Status);
+        var worked = parent.Worked;
+        await System.Threading.Tasks.Task.Delay(300);
+        Assert.Equal(worked, parent.Worked); // It waits for the user too.
         var child = Child(host, parent);
         await child.AnswerAsync(Assert.Single(child.Snapshot().Requests).Id, new InputAnswer("yes"));
         await WaitAsync(() => !parent.IsBusy);
+        Assert.True(parent.Worked > worked);
         Assert.EndsWith("outcome yes", Said(parent));
         await WaitAsync(() => Row(parent).Tool is { NeedsUser: false, Status: ToolStatus.Completed });
+    }
+
+    [Fact]
+    public async Task Deleting_a_called_agent_that_waits_lets_the_time_of_its_caller_go_on()
+    {
+        await using var host = Host();
+        var parent = host.Thread("codex");
+        var input = Task("acp", "write");
+        input["background"] = true;
+        await DoAsync(parent, Call("run_agent", input));
+        await WaitAsync(() => Child(host, parent).Status == ThreadStatus.NeedsInput);
+        parent.Send(new Prompt("slow", []));
+        await WaitAsync(() => parent.Status == ThreadStatus.Running);
+        Assert.Equal(TimeSpan.Zero, parent.Worked);
+        await host.Workspace.DeleteThreadAsync(Child(host, parent));
+        await WaitAsync(() => parent.Worked > TimeSpan.Zero);
+        await parent.StopAsync();
     }
 
     [Fact]

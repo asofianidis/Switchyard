@@ -36,6 +36,33 @@ public class QueueTests
         await thread.StopAsync();
     }
 
+    [Theory, InlineData(0, "0s"), InlineData(59.9, "59s"), InlineData(65, "1m 05s"), InlineData(3725, "1h 02m 05s"), InlineData(90000, "25h 00m 00s")]
+    public void The_time_at_work_is_easy_to_read(double seconds, string expected) => Assert.Equal(expected, ThreadViewModel.DurationOf(TimeSpan.FromSeconds(seconds)));
+
+    [Fact]
+    public async Task The_time_at_work_leaves_out_waiting_and_starts_again_with_each_turn()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("acp");
+        thread.Send(new Prompt("write", []));
+        await WaitAsync(() => thread.Status == ThreadStatus.NeedsInput);
+        var worked = thread.Worked;
+        Assert.True(worked > TimeSpan.Zero);
+        await Task.Delay(300);
+        Assert.Equal(worked, thread.Worked);
+        await thread.AnswerAsync(thread.Snapshot().Requests[0].Id, new InputAnswer());
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.True(thread.Worked > worked);
+
+        thread.Send(new Prompt("slow", []));
+        await WaitAsync(() => thread.Worked > TimeSpan.FromSeconds(2));
+        await thread.StopAsync();
+        var last = thread.Worked;
+        thread.Send(new Prompt("slow", []));
+        Assert.True(thread.Worked < last);
+        await thread.StopAsync();
+    }
+
     [Theory, InlineData("acp"), InlineData("claude"), InlineData("codex")]
     public async Task A_request_is_announced_once(string provider)
     {

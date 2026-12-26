@@ -173,6 +173,8 @@ public sealed partial class ThreadViewModel : ObservableObject
     [ObservableProperty] public partial string? Folder { get; set; }
     [ObservableProperty] public partial ThreadStatus Status { get; set; }
     [ObservableProperty] public partial string StatusLabel { get; set; } = "";
+    /// <summary>How long the agent has worked in this turn.</summary>
+    [ObservableProperty] public partial string WorkedLabel { get; set; } = "";
     [ObservableProperty] public partial string Age { get; set; } = "";
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StopCommand))] public partial bool IsBusy { get; set; }
     [ObservableProperty] public partial bool IsEmpty { get; set; } = true;
@@ -432,6 +434,7 @@ public sealed partial class ThreadViewModel : ObservableObject
         }
         Status = status;
         StatusLabel = status switch { ThreadStatus.Starting => "Starting", ThreadStatus.Running => "Working", ThreadStatus.NeedsInput => "Needs you", ThreadStatus.Failed => "Failed", _ => "" };
+        SyncWorked();
         Age = AgeOf(Controller.Record.UpdatedAt);
         IsBusy = Controller.IsBusy;
         IsEmpty = entries.Count == 0;
@@ -532,6 +535,12 @@ public sealed partial class ThreadViewModel : ObservableObject
         Uncover(shown);
         Reveal?.Invoke(shown);
     }
+
+    /// <summary>Time passes without the agent saying anything, so this is also called on its own.</summary>
+    public void SyncWorked() => WorkedLabel = Status is ThreadStatus.Starting or ThreadStatus.Running ? DurationOf(Controller.Worked) : "";
+
+    public static string DurationOf(TimeSpan time) =>
+        time.TotalHours >= 1 ? $"{(int)time.TotalHours}h {time.Minutes:00}m {time.Seconds:00}s" : time.TotalMinutes >= 1 ? $"{time.Minutes}m {time.Seconds:00}s" : $"{time.Seconds}s";
 
     internal static string AgeOf(DateTimeOffset at) => (DateTimeOffset.Now - at) switch
     {

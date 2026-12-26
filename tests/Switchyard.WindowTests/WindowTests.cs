@@ -31,6 +31,26 @@ public class WindowTests
     });
 
     [Fact]
+    public Task A_thread_shows_how_long_its_agent_has_been_working() => WindowHost.RunAsync(async w =>
+    {
+        await w.SendAsync("slow");
+        await w.UntilAsync(() => w.All<TextBlock>().Any(t => t is { Name: "Worked", Text: "2s" }), "two seconds of work");
+        w.Shot("working");
+        var thread = w.Thread;
+        w.Model.NewThreadCommand.Execute(w.Model.Projects[0]);
+        await w.UntilAsync(() => w.Thread != thread, "another thread");
+        // The list goes on counting for a thread that is not open.
+        await w.UntilAsync(() => w.All<TextBlock>().Any(t => t is { Name: "ListedWorked", Text: "4s" }), "four seconds in the sidebar");
+        w.Model.InboxSidebar = true;
+        await w.PumpAsync();
+        Assert.Contains(w.All<TextBlock>(), t => t.Name == "ListedWorked");
+        w.Shot("working-inbox");
+        await thread.Controller.StopAsync();
+        await w.UntilAsync(() => !thread.IsBusy, "the end");
+        Assert.DoesNotContain(w.All<TextBlock>(), t => t.Name is "Worked" or "ListedWorked");
+    });
+
+    [Fact]
     public Task An_image_from_a_tool_shows_when_its_row_opens() => WindowHost.RunAsync(async w =>
     {
         await w.SendAsync("picture");

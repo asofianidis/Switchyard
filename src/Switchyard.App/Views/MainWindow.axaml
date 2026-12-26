@@ -49,6 +49,7 @@
             <TextBlock Text="{Binding StatusLabel}" FontSize="11" Classes="faint status" Classes.attention="{Binding Status, Converter={x:Static v:Is.NeedsInput}}" IsVisible="{Binding StatusLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
               <TextBlock.Styles><Style Selector="TextBlock.attention"><Setter Property="Foreground" Value="{DynamicResource Caution}" /></Style></TextBlock.Styles>
             </TextBlock>
+            <TextBlock x:Name="ListedWorked" Text="{Binding WorkedLabel}" Classes="faint" FontSize="11" IsVisible="{Binding WorkedLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           </StackPanel>
         </Grid>
       </Button>
