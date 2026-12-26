@@ -462,10 +462,11 @@ public sealed class Workspace : IAsyncDisposable
 
     string WorktreeDirectory(Project project, string name) => Path.Combine(WorktreeHome, $"{GitService.Slug(project.Name)}-{project.Id[..6]}", name);
 
-    internal Task<string> CreateWorktreeAsync(ThreadRecord record)
+    /// <param name="called">What the branch and the folder are named after. The id keeps them apart from those of other threads.</param>
+    internal Task<string> CreateWorktreeAsync(ThreadRecord record, string called)
     {
         var project = GetProject(record.ProjectId);
-        var name = $"{GitService.Slug(record.Title)}-{record.Id[..5]}";
+        var name = $"{GitService.BranchSlug(called)}-{record.Id[..5]}";
         return Git.CreateWorktreeAsync(project.Path, WorktreeDirectory(project, name), $"switchyard/{name}", record.WorktreeBase);
     }
 
@@ -512,7 +513,7 @@ public sealed class Workspace : IAsyncDisposable
         return directory;
     }
 
-    /// <summary>The agent and model that the user chose for writing titles, commit messages and pull requests. Null while the choice cannot be used, or when there is none.</summary>
+    /// <summary>The agent and model that the user chose for writing titles, branch names, commit messages and pull requests. Null while the choice cannot be used, or when there is none.</summary>
     public (string Provider, string? Model, string? Effort)? GetTextModel()
     {
         string? provider, model, effort;
@@ -546,15 +547,22 @@ public sealed class Workspace : IAsyncDisposable
     internal async Task<string?> WriteTitleAsync(string message, CancellationToken ct) =>
         GetTextModel() is { } writer ? AgentWriter.Split(await WriteAsync(writer, "a title", AgentWriter.DescribeTitle(message), ct)).Title : null;
 
-    async Task<string> WriteAsync((string Provider, string? Model, string? Effort) writer, string what, string question, CancellationToken ct = default)
+    /// <summary>A name for the branch of a thread that starts with this message. Null when the answer is not one.</summary>
+    internal async Task<string?> WriteBranchNameAsync(ThreadRecord thread, string message, CancellationToken ct) =>
+        AgentWriter.BranchFrom(await WriteAsync(GetTextModel() ?? (thread.ProviderId, thread.Model, null), "a branch name", AgentWriter.DescribeBranch(message), ct, BranchNamePatience));
+
+    /// <summary>The thread's agent only starts once its worktree has a name, so this is short.</summary>
+    internal TimeSpan BranchNamePatience { get; set; } = TimeSpan.FromSeconds(15);
+
+    async Task<string> WriteAsync((string Provider, string? Model, string? Effort) writer, string what, string question, CancellationToken ct = default, TimeSpan? patience = null)
     {
         // This needs little thought unless the user wants more. Effort stays unset where the model does not have the level.
         var levels = GetModels(writer.Provider, writer.Model).FirstOrDefault(m => m.Id == (writer.Model ?? "default"))?.Efforts ?? [];
         var effort = writer.Effort is { } chosen && levels.Contains(chosen) ? chosen : levels.Contains("low") ? "low" : null;
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(TimeSpan.FromMinutes(2));
+        limit.CancelAfter(patience ?? TimeSpan.FromMinutes(2));
         try { return await AgentWriter.AskAsync(Catalog.Get(writer.Provider), writer.Model, effort, what, question, limit.Token); }
-        catch (OperationCanceledException) { throw new AgentException(ct.IsCancellationRequested ? "The thread was closed." : $"The agent took too long to write {what}."); }
+        catch (OperationCanceledException) { throw new AgentException(ct.IsCancellationRequested ? "It was stopped." : $"The agent took too long to write {what}."); }
         catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception) { throw new AgentException(e.Message); }
     }
 

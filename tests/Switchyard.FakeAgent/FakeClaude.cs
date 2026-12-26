@@ -30,12 +30,13 @@ static class FakeClaude
     /// <summary>A title or a pull request, naming what it was given. Null for any other message.</summary>
     public static string? Written(string question)
     {
-        if (question.StartsWith("Write a title for a conversation") && question.ReplaceLineEndings("\n").Split('\n').FirstOrDefault(l => l.StartsWith("hang: ")) is { } hang)
+        if ((question.StartsWith("Write a title for a conversation") || question.StartsWith("Write a name for the git branch")) && question.ReplaceLineEndings("\n").Split('\n').FirstOrDefault(l => l.StartsWith("hang: ")) is { } hang)
         {
             File.WriteAllText(hang[6..], Environment.ProcessId.ToString());
             Thread.Sleep(60_000); // Does not notice that its input was closed.
         }
         if (question.StartsWith("Write the title and the description") && question.Contains("=== slow.txt")) Thread.Sleep(1500);
+        if (question.StartsWith("Write a name for the git branch")) return question.Contains("no name please") ? "I am sorry, but I cannot think of any name for this" : "`feature/Written-name`";
         return question.StartsWith("Write a title for a conversation") ? question.Contains("no title please") ? "" : "Written title"
         : question.StartsWith("Write the title and the description of a pull request") ? $"# Change {string.Join(" and ", question.Split('\n').Where(l => l.StartsWith("=== ")).Select(l => l[4..]))}{(question.Contains("=== short.txt") ? "" : "\n\nWith a description.")}"
         : null;
