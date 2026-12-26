@@ -12,6 +12,7 @@ namespace Switchyard.App.ViewModels;
 public sealed record ProviderChoice(string Id, string Name, string Color);
 public sealed record BaseChoice(string Name, string? Reference);
 public sealed record ModeChoice(PermissionMode Mode, string Name, string Description);
+public sealed record DefaultModeChoice(PermissionMode? Mode, string Name, string Description);
 
 public sealed partial class QuestionViewModel(Question question) : ObservableObject
 {
@@ -403,7 +404,7 @@ public sealed partial class ThreadViewModel : ObservableObject
         _workspace.Settings.LastProviderId = Provider.Id;
         var last = _workspace.Settings.For(Provider.Id);
         (last.LastModel, last.LastEffort) = (Controller.Record.Model, Controller.Record.Effort);
-        // Full access is a choice for one thread; it never becomes the default for new ones.
+        // Full access is a choice for one thread; it becomes the default for new ones only in the settings.
         if (Mode.Mode != PermissionMode.FullAccess) _workspace.Settings.LastMode = Mode.Mode;
     }
 

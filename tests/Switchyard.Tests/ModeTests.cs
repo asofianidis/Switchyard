@@ -257,6 +257,47 @@ public class ModeTests
     }
 
     [Fact]
+    public async Task New_threads_start_with_the_mode_from_the_settings()
+    {
+        await using var host = new TestHost();
+        host.Workspace.Settings.LastProviderId = "claude";
+        var model = new MainViewModel(host.Workspace);
+        void Default(PermissionMode? mode) => model.DefaultMode = MainViewModel.DefaultModes.Single(m => m.Mode == mode);
+        async Task<ThreadViewModel> NewAsync()
+        {
+            model.NewThread(model.Projects[0]);
+            var view = model.Selected!;
+            view.Controller.Send(new Prompt("hello", []));
+            await WaitAsync(() => !view.Controller.IsBusy);
+            view.Sync(true);
+            return view;
+        }
+
+        var first = await NewAsync();
+        Assert.Equal(PermissionMode.Ask, first.Controller.Record.Mode);
+        first.Mode = ThreadViewModel.Modes.Single(m => m.Mode == PermissionMode.Plan);
+        Assert.Equal(PermissionMode.Plan, (await NewAsync()).Controller.Record.Mode); // The last one, as long as none is set.
+
+        model.NewThread(model.Projects[0]);
+        var unused = model.Selected!;
+        Default(PermissionMode.FullAccess);
+        Assert.Equal((PermissionMode.FullAccess, PermissionMode.Plan), (unused.Controller.Record.Mode, first.Controller.Record.Mode)); // Only the unused one follows.
+        unused.Sync(true);
+        unused.Mode = ThreadViewModel.Modes.Single(m => m.Mode == PermissionMode.AutoEdit);
+        Default(PermissionMode.Auto);
+        Assert.Equal(PermissionMode.AutoEdit, unused.Controller.Record.Mode); // It was chosen there.
+        await NewAsync();
+        Assert.Equal(PermissionMode.Auto, (await NewAsync()).Controller.Record.Mode); // Not what was chosen last.
+
+        Default(null);
+        Assert.Equal(PermissionMode.AutoEdit, (await NewAsync()).Controller.Record.Mode);
+
+        Default(PermissionMode.Plan);
+        await host.ReopenAsync();
+        Assert.Equal(PermissionMode.Plan, host.Workspace.Settings.DefaultMode);
+    }
+
+    [Fact]
     public async Task Claude_tasks_become_a_checklist_and_answers_keep_a_named_row()
     {
         await using var host = new TestHost();

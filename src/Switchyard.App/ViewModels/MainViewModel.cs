@@ -567,12 +567,12 @@ public sealed partial class MainViewModel : ObservableObject
 
     ThreadController CreateThread(ProjectViewModel project) => CreateThread(project, Workspace.Settings.WorktreeByDefault && GitService.LooksLikeRepository(project.Project.Path));
 
-    /// <summary>With the agent, model, effort and mode that were chosen last.</summary>
+    /// <summary>With the agent, model and effort that were chosen last, and the mode too unless the settings name one.</summary>
     ThreadController CreateThread(ProjectViewModel project, bool worktree, string? directory = null, string? title = null)
     {
         var provider = DefaultProvider();
         var last = Workspace.Settings.For(provider);
-        return Workspace.CreateThread(project.Project.Id, provider, last.LastModel, last.LastEffort, Workspace.Settings.LastMode, worktree, directory, title);
+        return Workspace.CreateThread(project.Project.Id, provider, last.LastModel, last.LastEffort, Workspace.Settings.NewThreadMode, worktree, directory, title);
     }
 
     string DefaultProvider()
@@ -683,7 +683,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     async Task ContinueAsync(ProjectViewModel project, DriverInfo provider, PastSession session)
     {
-        try { Open(project, await Workspace.ContinueSessionAsync(project.Project, provider.Id, session, Workspace.Settings.LastMode)); }
+        try { Open(project, await Workspace.ContinueSessionAsync(project.Project, provider.Id, session, Workspace.Settings.NewThreadMode)); }
         catch (Exception e) when (e is AgentException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { Report($"The conversation could not be opened. {e.Message}"); }
     }
 
@@ -1185,6 +1185,28 @@ public sealed partial class MainViewModel : ObservableObject
     {
         get => Workspace.Settings.WorktreeByDefault;
         set { Workspace.Settings.WorktreeByDefault = value; Save(nameof(WorktreeByDefault)); }
+    }
+
+    public static IReadOnlyList<DefaultModeChoice> DefaultModes { get; } =
+    [
+        new(null, "Last used", "What you chose last in a thread, except Full access"),
+        .. ThreadViewModel.Modes.Select(m => new DefaultModeChoice(m.Mode, m.Name, m.Mode == PermissionMode.Auto ? $"{m.Description}. Agents without one ask first" : m.Description)),
+    ];
+
+    public DefaultModeChoice? DefaultMode
+    {
+        get => DefaultModes.FirstOrDefault(m => m.Mode == Workspace.Settings.DefaultMode) ?? DefaultModes[0];
+        set
+        {
+            if (value is null || value.Mode == Workspace.Settings.DefaultMode) return;
+            var before = Workspace.Settings.NewThreadMode;
+            Workspace.Settings.DefaultMode = value.Mode;
+            Save(nameof(DefaultMode));
+            // "New thread" goes back to an unused one, so those follow, unless another mode was chosen there.
+            foreach (var thread in AllThreads.Where(t => t is { IsEmpty: true, IsBusy: false }).Select(t => t.Controller))
+                if (thread.Record is { ParentId: null } r && r.Mode == Workspace.Fit(r.ProviderId, before))
+                    thread.Configure(r.ProviderId, r.Model, r.Effort, Workspace.Settings.NewThreadMode);
+        }
     }
 
     public bool AgentsCallAgents

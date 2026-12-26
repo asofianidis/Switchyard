@@ -300,6 +300,11 @@ public sealed class AppSettings
     /// <summary>How hard it thinks for that. Null is "low" where the model has it, and otherwise up to the agent.</summary>
     public string? TextEffort { get; set; }
     public PermissionMode LastMode { get; set; } = PermissionMode.Ask;
+
+    /// <summary>What new threads may do. Null is what was chosen last.</summary>
+    public PermissionMode? DefaultMode { get; set; }
+
+    [JsonIgnore] public PermissionMode NewThreadMode => DefaultMode ?? LastMode;
     public string? LastThreadId { get; set; }
 
     /// <summary>The threads shown side by side, from left to right.</summary>
