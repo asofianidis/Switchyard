@@ -443,6 +443,7 @@ public sealed partial class MainViewModel : ObservableObject
             _dirty.TryRemove(controller, out _); // Cleared first, so a change made during the sync is seen next time.
             if (AllThreads.FirstOrDefault(t => t.Controller == controller) is { } view) { view.Sync(view.IsShown); changed = true; }
         }
+        foreach (var thread in AllThreads) thread.SyncWorked();
         if (changed) { Arrange(); FollowTerminal(); } // A worktree can have been made.
         if (_dirtyProviders.IsEmpty && !_otherProviders) return;
         if (_otherProviders) { _otherProviders = false; LoadProviders(); }

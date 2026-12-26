@@ -282,6 +282,7 @@
                 </Ellipse.Styles>
               </Ellipse>
               <TextBlock Text="{Binding Selected.StatusLabel, FallbackValue=''}" Classes="faint" />
+              <TextBlock x:Name="Worked" Text="{Binding Selected.WorkedLabel, FallbackValue=''}" Classes="faint" ToolTip.Tip="How long the agent has worked on this turn, without the time it waited for you" />
             </StackPanel>
           </StackPanel>
         </ScrollViewer>
