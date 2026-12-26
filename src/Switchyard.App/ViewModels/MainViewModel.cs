@@ -5,6 +5,7 @@ using Avalonia.Styling;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Switchyard.App.Controls;
 using Switchyard.Core;
 using Switchyard.Core.Git;
 using Switchyard.Core.Providers;
@@ -20,7 +21,35 @@ public sealed partial class ProjectViewModel(Project project, Workspace workspac
     public string Path => Project.Path;
     public bool IsLost => !Directory.Exists(Project.Path);
 
-    public void Moved() { OnPropertyChanged(nameof(Path)); OnPropertyChanged(nameof(IsLost)); }
+    public void Moved()
+    {
+        OnPropertyChanged(nameof(Path));
+        OnPropertyChanged(nameof(IsLost));
+        if (_lookedIn is not null && _lookedIn != Path) _ = FindPictureAsync(); // Also called when nothing moved.
+    }
+
+    string? _lookedIn;
+    ProjectPicture? _picture;
+    /// <summary>The project's own icon. Null until it is found, or when there is none. Looked for once something shows it.</summary>
+    public ProjectPicture? Picture
+    {
+        get
+        {
+            if (_lookedIn is null && !IsLoose) _ = FindPictureAsync();
+            return _picture;
+        }
+        private set => SetProperty(ref _picture, value);
+    }
+
+    public bool IsLoose => Project == workspace.Loose;
+
+    async Task FindPictureAsync()
+    {
+        var path = _lookedIn = Project.Path;
+        var found = await ProjectIcon.FindAsync(workspace.Git, path);
+        var picture = await Task.Run(() => ProjectPicture.ReadFirst(found));
+        if (path == Project.Path) Picture = picture;
+    }
 
     public Project Project { get; } = project;
     public ObservableCollection<ThreadViewModel> Threads { get; } = [];
@@ -350,7 +379,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     ThreadViewModel Track(ThreadController controller)
     {
-        if (!_tracked.Add(controller)) return new ThreadViewModel(Workspace, controller); // Restored from the archive.
+        if (!_tracked.Add(controller)) return View(); // Restored from the archive.
         controller.InputNeeded += (c, request) => Dispatcher.UIThread.Post(() => NotifyAway(c, request.Questions.Count > 0 ? request.Title : request.IsPlan ? "A plan is ready for review." : $"Needs your approval: {request.Title}"));
         controller.TurnEnded += (c, outcome) => Dispatcher.UIThread.Post(() =>
         {
@@ -360,7 +389,9 @@ public sealed partial class MainViewModel : ObservableObject
         });
         controller.Changed += c => _dirty[c] = true;
         controller.TurnEnded += (c, outcome) => Dispatcher.UIThread.Post(() => { if (Selected?.Controller == c) _ = Repository.RefreshAsync(forceGitHub: true); });
-        return new ThreadViewModel(Workspace, controller);
+        return View();
+
+        ThreadViewModel View() => new(Workspace, controller) { Project = ProjectOf(controller.Record) };
     }
 
     // The sidebar's filter.

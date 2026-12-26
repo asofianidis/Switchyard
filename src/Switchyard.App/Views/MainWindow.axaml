@@ -5,6 +5,7 @@
   <Window.Styles>
     <Style Selector="Button.thread"><Setter Property="Margin" Value="0,1" /></Style>
     <Style Selector="Button.thread.called"><Setter Property="Margin" Value="20,1,0,1" /></Style>
+    <Style Selector="Border.signal"><Setter Property="Width" Value="11" /><Setter Property="Height" Value="11" /><Setter Property="CornerRadius" Value="6" /><Setter Property="Background" Value="{DynamicResource Rail}" /><Setter Property="HorizontalAlignment" Value="Right" /><Setter Property="VerticalAlignment" Value="Bottom" /></Style>
     <Style Selector="Button.settle"><Setter Property="Opacity" Value="0" /></Style>
     <Style Selector="Button.row:pointerover Button.settle"><Setter Property="Opacity" Value="1" /></Style>
     <Style Selector="Button.row.settles:pointerover TextBlock.age"><Setter Property="Opacity" Value="0" /></Style>
@@ -30,8 +31,14 @@
           </ContextMenu>
         </Button.ContextMenu>
         <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto">
-          <Ellipse Classes="lamp" Classes.go="{Binding Status, Converter={x:Static v:Is.Working}}" Classes.caution="{Binding Status, Converter={x:Static v:Is.NeedsInput}}"
-                   Classes.halt="{Binding Status, Converter={x:Static v:Is.Failed}}" Classes.unread="{Binding Unread}" Margin="2,0,13,0" />
+          <Panel Grid.RowSpan="2" Width="24" Height="24" Margin="-2,0,8,0" VerticalAlignment="Center">
+            <c:ProjectBadge x:Name="ThreadIcon" Size="20" ProjectName="{Binding Project.Name}" Picture="{Binding Project.Picture}" IsVisible="{Binding !Project.IsLoose}" />
+            <c:Icon Kind="Agent" Size="17" Classes="faint" IsVisible="{Binding Project.IsLoose}" />
+            <Border Classes="signal" IsVisible="{Binding HasSignal}">
+              <Ellipse Classes="lamp" Classes.go="{Binding Status, Converter={x:Static v:Is.Working}}" Classes.caution="{Binding Status, Converter={x:Static v:Is.NeedsInput}}"
+                       Classes.halt="{Binding Status, Converter={x:Static v:Is.Failed}}" Classes.unread="{Binding Unread}" />
+            </Border>
+          </Panel>
           <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
           <Panel Grid.Column="2" Margin="8,0,0,0">
             <TextBlock Text="{Binding Age}" Classes="faint age" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center" />
@@ -146,7 +153,7 @@
                         <ContextMenu><MenuItem Header="Continue a conversation…" Command="{Binding #Root.((vm:MainViewModel)DataContext).ContinueEarlierCommand}" CommandParameter="{Binding}" /><MenuItem Header="Start from an issue…" Command="{Binding #Root.((vm:MainViewModel)DataContext).StartFromIssueCommand}" CommandParameter="{Binding}" /><MenuItem Header="Instructions and rules…" Command="{Binding #Root.((vm:MainViewModel)DataContext).ShowInstructionsCommand}" CommandParameter="{Binding}" /><MenuItem Header="MCP servers…" Command="{Binding #Root.((vm:MainViewModel)DataContext).ShowServersCommand}" CommandParameter="{Binding}" /><MenuItem Header="Move up" Command="{Binding #Root.((vm:MainViewModel)DataContext).MoveProjectUpCommand}" CommandParameter="{Binding}" /><MenuItem Header="Move down" Command="{Binding #Root.((vm:MainViewModel)DataContext).MoveProjectDownCommand}" CommandParameter="{Binding}" /><MenuItem Header="Rename or change folder…" Command="{Binding #Root.((vm:MainViewModel)DataContext).ShowProjectSettingsCommand}" /><MenuItem Header="Remove project…" Command="{Binding #Root.((vm:MainViewModel)DataContext).RemoveProjectCommand}" CommandParameter="{Binding}" /></ContextMenu>
                       </Button.ContextMenu>
                       <Grid ColumnDefinitions="22,*">
-                        <c:Icon Kind="Folder" Size="15" Classes="faint" HorizontalAlignment="Left" />
+                        <c:ProjectBadge Size="16" ProjectName="{Binding Name}" Picture="{Binding Picture}" HorizontalAlignment="Left" />
                         <TextBlock Grid.Column="1" Text="{Binding Name}" Classes="soft" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
                       </Grid>
                     </Button>

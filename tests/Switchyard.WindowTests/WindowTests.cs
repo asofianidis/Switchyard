@@ -51,6 +51,82 @@ public class WindowTests
     });
 
     [Fact]
+    public Task Threads_show_the_icon_of_their_project() => WindowHost.RunAsync(async w =>
+    {
+        ProjectBadge? Badge() => w.All<ProjectBadge>().FirstOrDefault(b => b.Name == "ThreadIcon" && b.DataContext == w.Thread);
+        Assert.True(Badge() is { ProjectName: "repo", Picture: null });
+        w.Shot("icon-letters");
+
+        var site = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(w.Repo)!, "my-site", "public")).Parent!.FullName;
+        File.WriteAllText(Path.Combine(site, "public", "favicon.svg"), """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="14" fill="#e63"/></svg>""");
+        w.Model.AddProject(site);
+        await w.UntilAsync(() => Badge()?.Picture is not null, "the icon");
+        await w.SendAsync("slow");
+        await w.UntilAsync(() => w.Thread.HasSignal, "a light on it");
+        w.Shot("icon-own");
+        var picture = Badge()!.Picture;
+        w.Model.ToggleSettingsCommand.Execute(null);
+        await w.PumpAsync(500);
+        Assert.Same(picture, w.Model.Projects[1].Picture); // Not looked for again, since nothing moved.
+        w.Model.ToggleSettingsCommand.Execute(null);
+        await w.PumpAsync();
+        w.Model.NewThreadCommand.Execute(w.Model.Loose);
+        w.Model.InboxSidebar = true;
+        await w.PumpAsync();
+        w.Shot("icon-inbox");
+    });
+
+    [Fact]
+    public Task Icons_that_are_broken_or_load_more_are_passed_over() => WindowHost.RunAsync(w =>
+    {
+        ProjectPicture? Read(string name, string text)
+        {
+            var path = Path.Combine(w.Repo, name);
+            File.WriteAllText(path, text);
+            return ProjectPicture.Read(path);
+        }
+        ProjectPicture? Svg(string inside, string before = "") => Read("favicon.svg", $"""{before}<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 32 32">{inside}</svg>""");
+        const string Square = """<rect width="32" height="32" fill="#e63"/>""";
+        Assert.True(Svg(Square) is { IsDark: false, IsLight: false });
+        Assert.True(Svg("""<rect width="32" height="32"/>""") is { IsDark: true });
+        Assert.NotNull(Svg("""<defs><linearGradient id="g"><stop stop-color="red"/></linearGradient></defs><rect width="32" height="32" fill="url(#g)"/>"""));
+        Assert.NotNull(Svg(Square, """<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">"""));
+        Assert.Null(Svg(Square + """<image href="https://example.com/a.png" width="9" height="9"/>"""));
+        Assert.Null(Svg(Square + """<image xlink:href="file:///etc/hosts" width="9" height="9"/>"""));
+        Assert.Null(Svg(Square + "<style>@import 'https://example.com/a.css';</style>"));
+        Assert.Null(Svg(Square + """<rect style="fill:url( 'https://example.com/a.svg#b')"/>"""));
+        Assert.Null(Svg(string.Concat(Enumerable.Repeat("<g>", 5000)) + string.Concat(Enumerable.Repeat("</g>", 5000))));
+        // Split up, so that no part shows what the whole does.
+        Assert.Null(Svg(Square + "<style>@font-face{font-family:q;src:ur<![CDATA[l(http://127.0.0.1:9/f.woff)]]>}</style><text font-family='q'>hi</text>"));
+        Assert.Null(Svg(Square + "<style>@font-face{font-family:q;src:ur<!-- -->l(//127.0.0.1:9/f.woff)}</style>"));
+        Assert.Null(Svg(Square + """<g xml:base="http://127.0.0.1:9/"><use href="#a"/></g>"""));
+        Assert.Null(Svg(Square + """<rect mask="http://127.0.0.1:9/a.svg#b" width="9" height="9"/>"""));
+        // Work that multiplies with each level.
+        Assert.Null(Svg("""<g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g>"""));
+        string Levels(string kind, string by) => string.Concat(Enumerable.Range(0, 10).Select(i => $"""<{kind} id="p{i}" width="4" height="4">{string.Concat(Enumerable.Repeat($"""<rect width="4" height="4" {by}="url(#p{i + 1})"/>""", 8))}</{kind}>""")) + $"""<rect width="32" height="32" {by}="url(#p0)"/>""";
+        Assert.Null(Svg(Levels("pattern", "fill")));
+        Assert.Null(Svg(Levels("mask", "mask")));
+        Assert.Null(Svg(Levels("clipPath", "clip-path")));
+        // What drawing programs write still works.
+        Assert.NotNull(Svg("""<style>.a{fill:url(#g)}</style><defs><linearGradient id="g"><stop stop-color="red"/></linearGradient><linearGradient id="h" xlink:href="#g"/><clipPath id="c"><rect width="32" height="32"/></clipPath><path id="p" d="M0 0H32V32H0Z"/></defs><g clip-path="url(#c)"><use xlink:href="#p" class="a"/><use href="#p" fill="url(#h)"/></g>"""));
+        string Embedded(int size)
+        {
+            using var bitmap = new SkiaSharp.SKBitmap(size, size);
+            bitmap.Erase(SkiaSharp.SKColors.Red);
+            using var data = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+            return $"""<image href="data:image/png;base64,{Convert.ToBase64String(data.ToArray())}" width="32" height="32"/>""";
+        }
+        Assert.NotNull(Svg(Embedded(64)));
+        Assert.Null(Svg(Embedded(5000)));
+        Assert.Null(Svg(""));
+        Assert.Null(Read("favicon.png", "not a picture"));
+        var icon = Path.Combine(w.Repo, "favicon.ico");
+        File.WriteAllBytes(icon, Convert.FromBase64String("AAABAAEAAQEAAAEAIAAwAAAAFgAAACgAAAABAAAAAgAAAAEAIAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAzZu7/AAAAAA=="));
+        Assert.NotNull(ProjectPicture.ReadFirst([Path.Combine(w.Repo, "favicon.png"), icon]));
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task An_image_from_a_tool_shows_when_its_row_opens() => WindowHost.RunAsync(async w =>
     {
         await w.SendAsync("picture");
