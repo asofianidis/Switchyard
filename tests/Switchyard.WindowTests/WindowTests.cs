@@ -1172,4 +1172,21 @@ public class WindowTests
         await w.PumpAsync();
         w.Shot("text-model");
     });
+
+    [Fact]
+    public Task The_permissions_of_new_threads_are_chosen_in_the_settings() => WindowHost.RunAsync(async w =>
+    {
+        w.Model.ToggleSettingsCommand.Execute(null);
+        w.Model.SettingsSection = 1;
+        await w.PumpAsync(500);
+        var box = w.All<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Default permissions");
+        Assert.Equal("Last used", (box.SelectedItem as DefaultModeChoice)?.Name);
+        box.SelectedItem = MainViewModel.DefaultModes.Single(m => m.Mode == PermissionMode.AutoEdit);
+        box.BringIntoView();
+        await w.PumpAsync();
+        w.Shot("default-permissions");
+        await w.ClickAsync(w.Button("Done"));
+        Assert.Equal(PermissionMode.AutoEdit, w.Workspace.Settings.DefaultMode);
+        Assert.Equal(PermissionMode.AutoEdit, w.Thread.Mode.Mode); // The unused thread that was already open.
+    });
 }

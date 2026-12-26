@@ -105,6 +105,8 @@ A command counts when it sets something like `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_U
 | Plan | Reads and plans, changes nothing |
 | Full access | Never asks. Use it only in folders you can restore |
 
+A new thread starts with the mode you chose last, except Full access. To always start with the same one, choose it in Settings, General.
+
 Each agent applies these with its own controls, so the details differ. Claude asks first where its model or settings do not allow Auto.
 
 ## Worktrees
