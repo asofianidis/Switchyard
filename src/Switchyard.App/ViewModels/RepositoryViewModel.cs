@@ -228,6 +228,9 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     /// <summary>Asks the main window to open a thread on a pull request.</summary>
     public event Func<PullRequest, Task>? StartOnPullRequest;
 
+    /// <summary>Asks the main window to offer the folder that already has a branch checked out.</summary>
+    public event Func<Branch, string, Task>? BranchInUse;
+
     public async Task ShowAsync(ThreadViewModel? thread)
     {
         if (_thread is { } previous)
@@ -630,7 +633,16 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     partial void OnBranchFilterChanged(string value) => FilterBranches();
     void FilterBranches() => Branches = _allBranches.Where(b => !b.IsCurrent && b.Name.Contains(BranchFilter.Trim(), StringComparison.OrdinalIgnoreCase)).Take(60).ToList();
 
-    [RelayCommand] Task Checkout(Branch branch) => RunAsync(p => workspace.Git.CheckoutAsync(p, branch), true);
+    [RelayCommand]
+    Task Checkout(Branch branch) => RunAsync(async p =>
+    {
+        var thread = _thread;
+        if (BranchInUse is { } offer && await workspace.Git.FindWorktreeAsync(p, branch) is { } folder)
+        {
+            if (thread == _thread) await offer(branch, folder); // Otherwise the user has gone on to another thread.
+        }
+        else await workspace.Git.CheckoutAsync(p, branch);
+    }, true);
     [RelayCommand] Task CreateBranch() => BranchFilter.Trim() is { Length: > 0 } name ? RunAsync(p => workspace.Git.CreateBranchAsync(p, name), true) : Task.CompletedTask;
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(DescribeLabel))] public partial bool Describing { get; set; }

@@ -234,6 +234,7 @@ public sealed partial class MainViewModel : ObservableObject
         Prompts = new PromptsViewModel(workspace, Report);
         TextModel = new TextModelViewModel(workspace);
         Repository.StartOnPullRequest += pr => CurrentProject is { } project ? StartOnPullRequestAsync(project, pr) : Task.CompletedTask;
+        Repository.BranchInUse += OfferWorktreeAsync;
         workspace.SavingChanged += problem => Dispatcher.UIThread.Post(() => Report(problem is null ? "Everything is saved again." : $"Your threads and settings cannot be saved right now. {problem}\nSwitchyard keeps trying. Quitting before it works loses the latest messages."));
         if (workspace.Store.Unreadable is { Count: > 0 } left) Report($"{(left.Count == 1 ? "A file" : $"{left.Count} files")} could not be read and {(left.Count == 1 ? "was" : "were")} left out. Nothing was deleted:\n{string.Join('\n', left.Take(5))}");
         workspace.ChildCreated += child => Dispatcher.UIThread.Post(() => ShowCalled(child));
@@ -731,6 +732,27 @@ public sealed partial class MainViewModel : ObservableObject
         if (project == Loose) { Report("This needs a project. Add the repository as one first."); return; }
         var directory = await Workspace.CheckoutPullRequestAsync(project.Project, pr);
         Open(project, CreateThread(project, true, directory, $"#{pr.Number} {pr.Title}"));
+    }
+
+    /// <summary>Git checks a branch out in one folder at a time, so this offers to go to the one that has it.</summary>
+    async Task OfferWorktreeAsync(Branch branch, string root)
+    {
+        if (CurrentProject is not { } project) return;
+        var from = Selected;
+        var (folder, owner) = await Workspace.FindFolderAsync(project.Project, root);
+        if (Selected != from) return;
+        var isWorktree = owner is null && GitService.FindRepository(folder) is not null;
+        var place = owner == project.Project ? "the project folder" : owner is not null ? $"the folder of the project {owner.Name}" : isWorktree ? $"the worktree at {folder}" : folder;
+        if (owner is not null && Groups.FirstOrDefault(p => p.Project == owner) is { } owning) project = owning;
+        if (Workspace.FindThreadIn(project.Project, folder) is { } thread)
+            Ask($"{branch.LocalName} is already checked out in {place}. Open {(thread.Record.Archived ? "the archived thread" : "the thread")} “{thread.Record.Title}”, which works there?", "Open thread", () => { OpenCalled(thread.Record.Id); return Task.CompletedTask; });
+        else if (project == Loose) Report($"{branch.LocalName} is already checked out in {place}.");
+        else if (owner is null && !isWorktree) Report($"{branch.LocalName} is already checked out in {place}. To work there, add that folder as a project.");
+        else Ask($"{branch.LocalName} is already checked out in {place}. Start a thread there?", "Start thread", () =>
+        {
+            Open(project, isWorktree ? CreateThread(project, true, folder) : CreateThread(project, false));
+            return Task.CompletedTask;
+        });
     }
 
     void Ask(string text, string button, Func<Task> action) { ConfirmOption = null; ConfirmOptionChosen = false; ConfirmAction = button; ConfirmText = text; _confirmed = action; }

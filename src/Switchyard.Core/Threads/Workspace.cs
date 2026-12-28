@@ -495,6 +495,30 @@ public sealed class Workspace : IAsyncDisposable
         return found;
     }
 
+    /// <summary>
+    /// The same folder, spelled like the project, thread or unused worktree that has it, because git may spell it differently.
+    /// With the project whose own folder it is, the given one before others. Null for a worktree.
+    /// </summary>
+    public async Task<(string Folder, Project? Owner)> FindFolderAsync(Project project, string root)
+    {
+        foreach (var owner in Projects.Where(p => p != project).OrderByDescending(p => Path.GetFileName(p.Path) == Path.GetFileName(root)).Prepend(project))
+            if (await IsRootAsync(owner.Path)) return (owner.Path, owner);
+        var known = Threads.Select(t => t.WorkingDirectory).Concat(GetUnusedWorktrees().Select(w => w.Path)).Distinct().ToList();
+        foreach (var folder in known.Where(f => string.Equals(Path.GetFileName(f), Path.GetFileName(root), StringComparison.OrdinalIgnoreCase)))
+            if (await IsRootAsync(folder)) return (folder, null);
+        return (Path.GetFullPath(root), null);
+
+        async Task<bool> IsRootAsync(string folder) => await Git.IsRepositoryAsync(folder) && await Git.GetRootAsync(folder) == root;
+    }
+
+    /// <summary>
+    /// The thread to go back to for a folder: an open one before an archived one, then the one used last. Archived ones
+    /// only count for worktrees, because a project's own folder belongs to no thread in particular.
+    /// </summary>
+    public ThreadController? FindThreadIn(Project project, string folder) => Threads
+        .Where(t => t.WorkingDirectory == folder && (t.Record.WorktreePath is not null || t.Record is { UseWorktree: false, Archived: false }))
+        .OrderBy(t => t.Record.Archived).ThenBy(t => t.Record.ParentId is not null).ThenBy(t => t.Record.ProjectId != project.Id).ThenByDescending(t => t.Record.UpdatedAt).FirstOrDefault();
+
     /// <summary>How many worktrees stay behind when a project is removed.</summary>
     public int CountWorktrees(Project project) => !Directory.Exists(WorktreeHome) ? 0
         : Directory.GetDirectories(WorktreeHome, $"*-{project.Id[..6]}").Sum(home => Directory.GetDirectories(home).Count(path => File.Exists(Path.Combine(path, ".git"))));

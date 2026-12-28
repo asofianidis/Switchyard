@@ -152,6 +152,122 @@ public class WorktreeTests
     }
 
     [Fact]
+    public async Task Switching_to_a_branch_that_a_worktree_has_offers_to_open_it()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var (git, path) = (host.Workspace.Git, host.Project.Path);
+        var works = await StartAsync(host);
+        var folder = works.WorkingDirectory;
+        var main = host.Thread("codex");
+        var model = new MainViewModel(host.Workspace);
+        ThreadViewModel View(ThreadController thread) => model.Projects[0].Threads.Single(t => t.Controller == thread);
+        async Task PickAsync(string name)
+        {
+            await model.Repository.ShowAsync(model.Selected);
+            await model.Repository.CheckoutCommand.ExecuteAsync((await git.GetBranchesAsync(path)).Single(b => b.Name == name));
+            Assert.Null(model.Message);
+        }
+        var branch = (await git.GetStatusAsync(folder)).Branch!;
+
+        model.Select(View(main));
+        await PickAsync(branch);
+        Assert.Contains(folder, model.ConfirmText);
+        Assert.Equal(("Open thread", main), (model.ConfirmAction, model.Selected!.Controller));
+        await model.ConfirmCommand.ExecuteAsync(null);
+        Assert.Equal(works, model.Selected!.Controller);
+
+        // The other way round, the project folder has the branch.
+        await PickAsync("main");
+        Assert.Contains("the project folder", model.ConfirmText);
+        await model.ConfirmCommand.ExecuteAsync(null);
+        Assert.Equal(main, model.Selected!.Controller);
+
+        model.ArchiveThreadCommand.Execute(View(works));
+        await PickAsync(branch);
+        Assert.Contains("archived", model.ConfirmText);
+        await model.ConfirmCommand.ExecuteAsync(null);
+        Assert.Equal((works, false), (model.Selected!.Controller, works.Record.Archived));
+
+        // Without a thread, a new one starts there, under the same path, so that the worktree counts as used.
+        model.Select(View(main));
+        model.DeleteThreadCommand.Execute(View(works));
+        await model.ConfirmCommand.ExecuteAsync(null);
+        Assert.Single(host.Workspace.GetUnusedWorktrees());
+        await PickAsync(branch);
+        Assert.Equal("Start thread", model.ConfirmAction);
+        await model.ConfirmCommand.ExecuteAsync(null);
+        Assert.Equal(folder, model.Selected!.Controller.Record.WorktreePath);
+        Assert.Empty(host.Workspace.GetUnusedWorktrees());
+
+        // Other branches are still switched to.
+        model.Select(View(main));
+        await GitAsync(path, "branch", "free");
+        await PickAsync("free");
+        Assert.Null(model.ConfirmText);
+        Assert.Equal("free", (await git.GetStatusAsync(path)).Branch);
+    }
+
+    [Fact]
+    public async Task No_worktree_is_offered_once_another_thread_is_selected()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        await GitAsync(host.Project.Path, "worktree", "add", "-b", "feat", Path.Combine(host.Root, "feat"));
+        var (first, second) = (host.Thread("codex"), host.Thread("codex"));
+        var model = new MainViewModel(host.Workspace);
+        ThreadViewModel View(ThreadController thread) => model.Projects[0].Threads.Single(t => t.Controller == thread);
+        model.Select(View(first));
+        await model.Repository.ShowAsync(model.Selected);
+        var picked = model.Repository.CheckoutCommand.ExecuteAsync(new Branch("feat", false, false));
+        model.Select(View(second));
+        await picked;
+        Assert.Null(model.ConfirmText);
+        Assert.Null(model.Message);
+    }
+
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task The_main_checkout_is_not_taken_for_a_worktree(bool isProject)
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var linked = Path.Combine(host.Root, "linked");
+        await GitAsync(host.Project.Path, "worktree", "add", "-b", "feat", linked);
+        var project = host.Workspace.AddProject(linked);
+        var thread = host.Workspace.CreateThread(project.Id, "codex", null, null, PermissionMode.Ask, false);
+        if (!isProject) await host.Workspace.RemoveProjectAsync(host.Project.Id);
+        var model = new MainViewModel(host.Workspace);
+        model.Select(model.Projects.Single(p => p.Project == project).Threads.Single(t => t.Controller == thread));
+        await model.Repository.ShowAsync(model.Selected);
+        await model.Repository.CheckoutCommand.ExecuteAsync(new Branch("main", false, false));
+        if (!isProject)
+        {
+            Assert.Null(model.ConfirmText);
+            Assert.Contains("add that folder as a project", model.Message);
+            return;
+        }
+        Assert.Contains($"the folder of the project {host.Project.Name}", model.ConfirmText);
+        await model.ConfirmCommand.ExecuteAsync(null);
+        var started = model.Selected!.Controller;
+        Assert.Equal((host.Project.Id, null, host.Project.Path), (started.Record.ProjectId, started.Record.WorktreePath, started.WorkingDirectory));
+    }
+
+    [Fact]
+    public async Task What_is_left_of_a_worktree_inside_the_repository_is_not_offered()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var (git, path) = (host.Workspace.Git, host.Project.Path);
+        var (nested, other) = (Path.Combine(path, "nested"), Path.Combine(host.Root, "other"));
+        await GitAsync(path, "worktree", "add", "-b", "feat", nested);
+        await GitAsync(path, "worktree", "add", "-b", "other", other);
+        var feat = new Branch("feat", false, false);
+        Assert.Equal(await git.GetRootAsync(nested), await git.FindWorktreeAsync(other, feat));
+        File.Delete(Path.Combine(nested, ".git"));
+        Assert.Null(await git.FindWorktreeAsync(other, feat));
+    }
+
+    [Fact]
     public async Task A_project_that_was_moved_keeps_its_threads_and_worktrees()
     {
         await using var host = new TestHost();
