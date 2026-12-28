@@ -37,6 +37,11 @@ static class FakeClaude
         }
         if (question.StartsWith("Write the title and the description") && question.Contains("=== slow.txt")) Thread.Sleep(1500);
         if (question.StartsWith("Write a name for the git branch")) return question.Contains("no name please") ? "I am sorry, but I cannot think of any name for this" : "`feature/Written-name`";
+        if (question.StartsWith("Write a name for a new git branch"))
+        {
+            if (question.Contains("=== slow.txt")) Thread.Sleep(1500);
+            return question.Contains("=== unnamed.txt") ? "I cannot tell" : $"`{(question.Contains("=== bug.txt") ? "fix" : "feat")}/Change {string.Join(" ", question.Split('\n').Where(l => l.StartsWith("=== ")).Select(l => l[4..]))}`";
+        }
         return question.StartsWith("Write a title for a conversation") ? question.Contains("no title please") ? "" : "Written title"
         : question.StartsWith("Write the title and the description of a pull request") ? $"# Change {string.Join(" and ", question.Split('\n').Where(l => l.StartsWith("=== ")).Select(l => l[4..]))}{(question.Contains("=== short.txt") ? "" : "\n\nWith a description.")}"
         : null;

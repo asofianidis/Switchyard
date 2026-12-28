@@ -609,6 +609,14 @@ public sealed class Workspace : IAsyncDisposable
         return await WriteAsync(GetTextModel() ?? (thread.ProviderId, thread.Model, null), "a commit message", await AgentWriter.DescribeCommitAsync(Git, path, changes, amend));
     }
 
+    /// <summary>A name for a new branch with these uncommitted changes, such as fix/sidebar-flicker, that no other branch has.</summary>
+    public async Task<string> WriteChangesBranchNameAsync(ThreadRecord thread, string path, IReadOnlyList<(FileChange File, DiffPart? Part)> changes)
+    {
+        if (changes.Count == 0) throw new GitException("There are no changes to name a branch after.");
+        var answer = await WriteAsync(GetTextModel() ?? (thread.ProviderId, thread.Model, null), "a branch name", await AgentWriter.DescribeChangesBranchAsync(Git, path, changes));
+        return await Git.GetFreeBranchNameAsync(path, AgentWriter.KindAndBranchFrom(answer) ?? throw new AgentException("The agent did not answer with a usable branch name, so no branch was created. Try again."));
+    }
+
     /// <summary>A title and a description for a pull request with the commits that the base branch does not have.</summary>
     public async Task<(string Title, string Body)> WritePullRequestAsync(ThreadRecord thread, string path, string baseBranch, string? remote)
     {

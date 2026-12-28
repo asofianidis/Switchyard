@@ -79,6 +79,10 @@ public class WorktreeNameTests
         InlineData("I would name this branch fix-sidebar, because it jumps", null), InlineData("修复", null)]
     public void Only_a_name_is_taken_from_an_answer(string answer, string? name) => Assert.Equal(name, AgentWriter.BranchFrom(answer));
 
+    [Theory, InlineData("fix/sidebar-flicker", "fix/sidebar-flicker"), InlineData("`feat/Add CSV export`", "feature/add-csv-export"), InlineData("\"chore/update_packages\"\nBecause.", "chore/update-packages"),
+        InlineData("sidebar-flicker", null), InlineData("release/sidebar", null), InlineData("fix/", null), InlineData("fix", null)]
+    public void A_branch_for_changes_needs_a_kind(string answer, string? name) => Assert.Equal(name, AgentWriter.KindAndBranchFrom(answer));
+
     [Theory, InlineData("Don't crash on start", "dont-crash-on-start"), InlineData("...", "thread"), InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
     public void Names_keep_whole_words(string text, string name) => Assert.Equal(name, GitService.BranchSlug(text));
 }

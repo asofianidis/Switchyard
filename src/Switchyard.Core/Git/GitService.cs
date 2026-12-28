@@ -283,6 +283,18 @@ public sealed class GitService
         return found.Count == 0 || found.Contains(await GetRootAsync(path)) ? null : found[0];
     }
 
+    /// <summary>A name such as fix/flicker, with a number after it when a branch here or on a remote already has it. It becomes fix-flicker when there is a branch fix, because git cannot have both.</summary>
+    public async Task<string> GetFreeBranchNameAsync(string path, string name)
+    {
+        const StringComparison any = StringComparison.OrdinalIgnoreCase; // Some file systems do not tell case apart.
+        var branches = await GetBranchesAsync(path);
+        if (branches.Any(b => !b.IsRemote && name.StartsWith(b.Name + "/", any))) name = name.Replace('/', '-');
+        var free = name;
+        for (var i = 2; branches.Any(b => b.LocalName.Equals(free, any) || b.LocalName.StartsWith(free + "/", any)); i++) free = $"{name}-{i}";
+        return free;
+    }
+
+    /// <summary>Switches to a new branch from the current commit. Uncommitted changes come along.</summary>
     public async Task CreateBranchAsync(string path, string name)
     {
         await RunAsync(path, ["check-ref-format", "--branch", name]);

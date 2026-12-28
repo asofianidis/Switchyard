@@ -513,6 +513,29 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         if (!await GenerateCoreAsync(path, [.. Files.Where(f => f.Included)])) report("You changed the commit message in the meantime, so yours was kept.");
     });
 
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(NewBranchLabel))] public partial bool NamingBranch { get; set; }
+    public string NewBranchLabel => NamingBranch ? "Naming branch…" : "New branch";
+
+    /// <summary>Switches to a new branch that an agent names after the selected changes, or after all when none are selected. Nothing is committed, and every change comes along.</summary>
+    [RelayCommand]
+    Task BranchFromChanges() => RunAsync(async path =>
+    {
+        if (_thread is not { } thread) return;
+        var chosen = Files.Where(f => f.Included).ToList();
+        if (chosen.Count == 0) chosen = [.. Files];
+        var shown = (Status?.Branch, Status?.Head);
+        var before = await workspace.Git.GetHeadAsync(path);
+        if (before != shown) throw new GitException("The branch or its last commit has changed, so no new branch was created. Look at it again first.");
+        string name;
+        NamingBranch = true;
+        try { name = await workspace.WriteChangesBranchNameAsync(thread.Controller.Record, path, [.. chosen.Select(f => (f.Change, f.Part))]); }
+        finally { NamingBranch = false; }
+        if (thread != _thread) throw new GitException("You went to another thread while the branch was named, so it was not created.");
+        if (await workspace.Git.GetHeadAsync(path) != before) throw new GitException("The branch or its last commit changed while the new one was named, so it was not created.");
+        await workspace.Git.CreateBranchAsync(path, name);
+        await ClaimBranchAsync(thread, path, name);
+    }, true);
+
     async Task CommitCoreAsync(string path)
     {
         if (NeedsMessage) throw new GitException("Write a commit message first.");
