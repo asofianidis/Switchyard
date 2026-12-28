@@ -230,9 +230,10 @@ public sealed partial class MainViewModel : ObservableObject
         Repository = new RepositoryViewModel(workspace, Report, Ask, TerminalOutput);
         Schedule = new ScheduleViewModel(workspace, Projects, Loose, Report, ShowStarted);
         Usage = new UsageViewModel(workspace);
+        PullRequests = new PullRequestsViewModel(workspace, Projects, StartOnPullRequestAsync);
         Prompts = new PromptsViewModel(workspace, Report);
         TextModel = new TextModelViewModel(workspace);
-        Repository.StartOnPullRequest += StartOnPullRequestAsync;
+        Repository.StartOnPullRequest += pr => CurrentProject is { } project ? StartOnPullRequestAsync(project, pr) : Task.CompletedTask;
         workspace.SavingChanged += problem => Dispatcher.UIThread.Post(() => Report(problem is null ? "Everything is saved again." : $"Your threads and settings cannot be saved right now. {problem}\nSwitchyard keeps trying. Quitting before it works loses the latest messages."));
         if (workspace.Store.Unreadable is { Count: > 0 } left) Report($"{(left.Count == 1 ? "A file" : $"{left.Count} files")} could not be read and {(left.Count == 1 ? "was" : "were")} left out. Nothing was deleted:\n{string.Join('\n', left.Take(5))}");
         workspace.ChildCreated += child => Dispatcher.UIThread.Post(() => ShowCalled(child));
@@ -311,6 +312,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Called when the window comes back: the user may just have installed or signed in to something.</summary>
     public void RescanSoon()
     {
+        if (ShowPullRequests) _ = PullRequests.RefreshAsync(); // Always, because the user may just have reviewed one.
         if (DateTimeOffset.Now - _scannedAt < TimeSpan.FromSeconds(15)) return;
         _scannedAt = DateTimeOffset.Now;
         _ = Workspace.RescanAsync();
@@ -320,7 +322,13 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>The thread in the active pane. The side panel and the shortcuts follow it.</summary>
     [ObservableProperty] public partial ThreadViewModel? Selected { get; set; }
     [ObservableProperty] public partial bool HasProjects { get; set; }
-    [ObservableProperty] public partial bool ShowSettings { get; set; }
+    // Each of these pages takes the place of the threads.
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowThreads))] public partial bool ShowSettings { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowThreads))] public partial bool ShowPullRequests { get; set; }
+    public bool ShowThreads => !ShowSettings && !ShowPullRequests;
+    partial void OnShowSettingsChanged(bool value) { if (value) ShowPullRequests = false; }
+    partial void OnShowPullRequestsChanged(bool value) { if (value) { ShowSettings = false; _ = PullRequests.RefreshAsync(); } }
+    [RelayCommand] void TogglePullRequests() => ShowPullRequests = !ShowPullRequests;
     [ObservableProperty] public partial bool ShowPanel { get; set; } = true;
     [ObservableProperty] public partial string? Message { get; set; }
     [ObservableProperty] public partial string? ConfirmText { get; set; }
@@ -507,7 +515,7 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     public void Select(ThreadViewModel thread)
     {
-        ShowSettings = false;
+        ShowSettings = ShowPullRequests = false;
         if (Selected == thread) return;
         if (Panes.FirstOrDefault(p => p.Selected == thread) is { } pane) Activate(pane);
         else Put(thread, ActivePane);
@@ -553,7 +561,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (thread.IsShown || Selected is null) { Select(thread); return; }
         if (Panes.Count >= MostPanes) { Report($"Up to {MostPanes} threads fit side by side. Close one first."); return; }
-        ShowSettings = false;
+        ShowSettings = ShowPullRequests = false;
         var pane = new PaneViewModel(this) { Weight = Panes.Average(p => p.Weight) };
         Panes.Insert(Panes.IndexOf(ActivePane) + 1, pane);
         Put(thread, pane);
@@ -718,9 +726,8 @@ public sealed partial class MainViewModel : ObservableObject
         catch (Exception e) when (e is AgentException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { Report($"The conversation could not be opened. {e.Message}"); }
     }
 
-    async Task StartOnPullRequestAsync(PullRequest pr)
+    async Task StartOnPullRequestAsync(ProjectViewModel project, PullRequest pr)
     {
-        if (CurrentProject is not { } project) return;
         if (project == Loose) { Report("This needs a project. Add the repository as one first."); return; }
         var directory = await Workspace.CheckoutPullRequestAsync(project.Project, pr);
         Open(project, CreateThread(project, true, directory, $"#{pr.Number} {pr.Title}"));
@@ -881,6 +888,7 @@ public sealed partial class MainViewModel : ObservableObject
         foreach (var thread in project.Threads.ToList()) Remove(thread);
         Projects.Remove(project);
         HasProjects = Projects.Count > 0;
+        PullRequests.Show();
         foreach (var folder in folders) await CloseTerminalAsync(folder);
         await Workspace.RemoveProjectAsync(project.Project.Id);
         Schedule.Sync();
@@ -1072,6 +1080,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public ScheduleViewModel Schedule { get; }
     public UsageViewModel Usage { get; }
+    public PullRequestsViewModel PullRequests { get; }
     public PromptsViewModel Prompts { get; }
     public TextModelViewModel TextModel { get; }
 

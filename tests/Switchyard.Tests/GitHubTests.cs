@@ -57,6 +57,71 @@ public class GitHubTests
         Assert.Equal("me", choices.Me);
     }
 
+    static string Listed(params int[] numbers) => $"[{string.Join(',', numbers.Select(n => $$"""{"number":{{n}},"title":"T{{n}}","url":"https://github.com/o/r/pull/{{n}}","state":"OPEN","updatedAt":"2026-01-0{{n}}T00:00:00Z"}"""))}]";
+
+    static ProcessResult Answer(IReadOnlyList<string> args) => new(0, args.Contains("--author") ? Listed(1) : args.Contains("review-requested:@me") ? Listed(1, 2) : Listed(1, 2, 3, 4), "");
+
+    [Fact]
+    public async Task Open_pull_requests_are_sorted_by_what_they_are_to_the_user()
+    {
+        var sorted = await new GitHubService((_, args, _) => Task.FromResult(Answer(args))).ListSortedAsync("");
+        Assert.Equal([1], sorted!.Mine.Select(p => p.Number));
+        Assert.Equal([2], sorted.ToReview.Select(p => p.Number)); // Nobody reviews their own.
+        Assert.Equal([3, 4], sorted.Others.Select(p => p.Number));
+        Assert.False(sorted.More);
+        Assert.Null(await new GitHubService((_, _, _) => Task.FromResult(new ProcessResult(1, "", "no git remotes found"))).ListSortedAsync(""));
+    }
+
+    [Fact]
+    public async Task A_pull_request_no_longer_waits_once_the_user_has_reviewed_it()
+    {
+        var reviews = "";
+        string Pr(int number) => $$"""{"number":{{number}},"title":"T","url":"https://github.com/o/r/pull/{{number}}","state":"OPEN","latestReviews":[{{reviews}}]}""";
+        // The search still says that a review is requested.
+        var service = new GitHubService((_, args, _) => Task.FromResult(new ProcessResult(0, args[0] == "api" ? "me\n" : args.Contains("--author") ? "[]" : $"[{Pr(5)}]", "")));
+        async Task<(int ToReview, int Others)> Count() => await service.ListSortedAsync("") is { } sorted ? (sorted.ToReview.Count, sorted.Others.Count) : default;
+        Assert.Equal((1, 0), await Count());
+        reviews = """{"author":{"login":"sam"},"state":"APPROVED"}""";
+        Assert.Equal((1, 0), await Count()); // Someone else's.
+        reviews = """{"author":{"login":"me"},"state":"PENDING"}""";
+        Assert.Equal((1, 0), await Count()); // Begun, but not submitted.
+        foreach (var state in new[] { "APPROVED", "CHANGES_REQUESTED", "COMMENTED" })
+        {
+            reviews = $$"""{"author":{"login":"me"},"state":"{{state}}"}""";
+            Assert.Equal((0, 1), await Count());
+        }
+    }
+
+    [Fact]
+    public async Task Pull_requests_of_all_projects_are_listed_together()
+    {
+        await using var host = new TestHost();
+        var projects = new System.Collections.ObjectModel.ObservableCollection<ProjectViewModel>();
+        foreach (var name in new[] { "one", "same", "broken", "plain" })
+        {
+            var path = Directory.CreateDirectory(Path.Combine(host.Root, name)).FullName;
+            if (name != "plain") Directory.CreateDirectory(Path.Combine(path, ".git"));
+            projects.Add(new ProjectViewModel(host.Workspace.AddProject(path), host.Workspace));
+        }
+        var broken = true;
+        host.Workspace.GitHub = new GitHubService((path, args, _) => Task.FromResult(path.EndsWith("broken") && broken ? new ProcessResult(1, "", "no access") : Answer(args)));
+        var page = new PullRequestsViewModel(host.Workspace, projects, (_, _) => throw new GitHubException("cannot check out"));
+        await page.RefreshAsync();
+        Assert.Equal([1], page.Mine.Items.Select(p => p.Pr.Number)); // Once, though two folders have it.
+        Assert.Equal([2], page.ToReview.Items.Select(p => p.Pr.Number));
+        Assert.Equal([4, 3], page.Others.Items.Select(p => p.Pr.Number));
+        Assert.Equal("broken: no access", page.Problem);
+        await page.StartThreadCommand.ExecuteAsync(page.Mine.Items[0]);
+        Assert.Contains("cannot check out", page.Problem);
+        broken = false;
+        await page.RefreshAsync();
+        Assert.Null(page.Problem);
+        while (projects.Count > 1) projects.RemoveAt(0);
+        page.Show();
+        Assert.False(page.HasLists);
+        Assert.Equal("None of your projects has a repository on GitHub.", page.Status);
+    }
+
     [Fact]
     public void Names_are_picked_from_a_list_or_typed()
     {
