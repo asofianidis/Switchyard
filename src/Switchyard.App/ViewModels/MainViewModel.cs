@@ -312,11 +312,11 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Called when the window comes back: the user may just have installed or signed in to something.</summary>
     public void RescanSoon()
     {
+        if (ShowPullRequests) _ = PullRequests.RefreshAsync(); // Always, because the user may just have reviewed one.
         if (DateTimeOffset.Now - _scannedAt < TimeSpan.FromSeconds(15)) return;
         _scannedAt = DateTimeOffset.Now;
         _ = Workspace.RescanAsync();
         SettleMerged();
-        if (ShowPullRequests) _ = PullRequests.RefreshAsync();
     }
 
     /// <summary>The thread in the active pane. The side panel and the shortcuts follow it.</summary>

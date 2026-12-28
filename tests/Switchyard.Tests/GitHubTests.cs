@@ -73,6 +73,26 @@ public class GitHubTests
     }
 
     [Fact]
+    public async Task A_pull_request_no_longer_waits_once_the_user_has_reviewed_it()
+    {
+        var reviews = "";
+        string Pr(int number) => $$"""{"number":{{number}},"title":"T","url":"https://github.com/o/r/pull/{{number}}","state":"OPEN","latestReviews":[{{reviews}}]}""";
+        // The search still says that a review is requested.
+        var service = new GitHubService((_, args, _) => Task.FromResult(new ProcessResult(0, args[0] == "api" ? "me\n" : args.Contains("--author") ? "[]" : $"[{Pr(5)}]", "")));
+        async Task<(int ToReview, int Others)> Count() => await service.ListSortedAsync("") is { } sorted ? (sorted.ToReview.Count, sorted.Others.Count) : default;
+        Assert.Equal((1, 0), await Count());
+        reviews = """{"author":{"login":"sam"},"state":"APPROVED"}""";
+        Assert.Equal((1, 0), await Count()); // Someone else's.
+        reviews = """{"author":{"login":"me"},"state":"PENDING"}""";
+        Assert.Equal((1, 0), await Count()); // Begun, but not submitted.
+        foreach (var state in new[] { "APPROVED", "CHANGES_REQUESTED", "COMMENTED" })
+        {
+            reviews = $$"""{"author":{"login":"me"},"state":"{{state}}"}""";
+            Assert.Equal((0, 1), await Count());
+        }
+    }
+
+    [Fact]
     public async Task Pull_requests_of_all_projects_are_listed_together()
     {
         await using var host = new TestHost();
