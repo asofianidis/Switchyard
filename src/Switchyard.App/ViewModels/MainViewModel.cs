@@ -231,6 +231,7 @@ public sealed partial class MainViewModel : ObservableObject
         Schedule = new ScheduleViewModel(workspace, Projects, Loose, Report, ShowStarted);
         Usage = new UsageViewModel(workspace);
         PullRequests = new PullRequestsViewModel(workspace, Projects, StartOnPullRequestAsync);
+        Worktrees = new WorktreesViewModel(this);
         Prompts = new PromptsViewModel(workspace, Report);
         TextModel = new TextModelViewModel(workspace);
         Repository.StartOnPullRequest += pr => CurrentProject is { } project ? StartOnPullRequestAsync(project, pr) : Task.CompletedTask;
@@ -314,6 +315,7 @@ public sealed partial class MainViewModel : ObservableObject
     public void RescanSoon()
     {
         if (ShowPullRequests) _ = PullRequests.RefreshAsync(); // Always, because the user may just have reviewed one.
+        if (ShowWorktrees) _ = Worktrees.RefreshAsync();
         if (DateTimeOffset.Now - _scannedAt < TimeSpan.FromSeconds(15)) return;
         _scannedAt = DateTimeOffset.Now;
         _ = Workspace.RescanAsync();
@@ -326,10 +328,21 @@ public sealed partial class MainViewModel : ObservableObject
     // Each of these pages takes the place of the threads.
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowThreads))] public partial bool ShowSettings { get; set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowThreads))] public partial bool ShowPullRequests { get; set; }
-    public bool ShowThreads => !ShowSettings && !ShowPullRequests;
-    partial void OnShowSettingsChanged(bool value) { if (value) ShowPullRequests = false; }
-    partial void OnShowPullRequestsChanged(bool value) { if (value) { ShowSettings = false; _ = PullRequests.RefreshAsync(); } }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowThreads))] public partial bool ShowWorktrees { get; set; }
+    public bool ShowThreads => !ShowSettings && !ShowPullRequests && !ShowWorktrees;
+    partial void OnShowSettingsChanged(bool value) { if (value) ShowPullRequests = ShowWorktrees = false; }
+    partial void OnShowPullRequestsChanged(bool value) { if (value) { ShowSettings = ShowWorktrees = false; _ = PullRequests.RefreshAsync(); } }
+    partial void OnShowWorktreesChanged(bool value) { if (value) ShowSettings = ShowPullRequests = false; }
     [RelayCommand] void TogglePullRequests() => ShowPullRequests = !ShowPullRequests;
+    [RelayCommand] void ToggleWorktrees() { if (ShowWorktrees) ShowWorktrees = false; else ShowWorktreesOf(CurrentProject); }
+
+    /// <summary>Threads without a project have no worktrees, so then the page stays with the project it showed last.</summary>
+    [RelayCommand]
+    void ShowWorktreesOf(ProjectViewModel? project)
+    {
+        ShowWorktrees = true;
+        Worktrees.Open(project == Loose ? null : project);
+    }
     [ObservableProperty] public partial bool ShowPanel { get; set; } = true;
     [ObservableProperty] public partial string? Message { get; set; }
     [ObservableProperty] public partial string? ConfirmText { get; set; }
@@ -484,6 +497,7 @@ public sealed partial class MainViewModel : ObservableObject
             if (AllThreads.FirstOrDefault(t => t.Controller == controller) is { } view) { view.Sync(view.IsShown); changed = true; }
         }
         foreach (var thread in AllThreads) thread.SyncWorked();
+        if (ShowWorktrees) Worktrees.FollowThreads();
         if (changed) { Arrange(); FollowTerminal(); } // A worktree can have been made.
         if (_dirtyProviders.IsEmpty && !_otherProviders) return;
         if (_otherProviders) { _otherProviders = false; LoadProviders(); }
@@ -516,7 +530,7 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     public void Select(ThreadViewModel thread)
     {
-        ShowSettings = ShowPullRequests = false;
+        ShowSettings = ShowPullRequests = ShowWorktrees = false;
         if (Selected == thread) return;
         if (Panes.FirstOrDefault(p => p.Selected == thread) is { } pane) Activate(pane);
         else Put(thread, ActivePane);
@@ -562,7 +576,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (thread.IsShown || Selected is null) { Select(thread); return; }
         if (Panes.Count >= MostPanes) { Report($"Up to {MostPanes} threads fit side by side. Close one first."); return; }
-        ShowSettings = ShowPullRequests = false;
+        ShowSettings = ShowPullRequests = ShowWorktrees = false;
         var pane = new PaneViewModel(this) { Weight = Panes.Average(p => p.Weight) };
         Panes.Insert(Panes.IndexOf(ActivePane) + 1, pane);
         Put(thread, pane);
@@ -575,7 +589,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (CurrentProject is not { } project) return;
         if (Panes.Count >= MostPanes) { Report($"Up to {MostPanes} threads fit side by side. Close one first."); return; }
-        OpenBeside(project.Threads.FirstOrDefault(t => t is { IsEmpty: true, IsBusy: false, IsShown: false }) ?? Add(project, CreateThread(project)));
+        OpenBeside(project.Threads.FirstOrDefault(t => t is { IsEmpty: true, IsBusy: false, IsShown: false, Controller.Record.WorktreePath: null }) ?? Add(project, CreateThread(project)));
     }
 
     public void ClosePane(PaneViewModel pane)
@@ -601,7 +615,7 @@ public sealed partial class MainViewModel : ObservableObject
     public void NewThread(ProjectViewModel? project)
     {
         project ??= CurrentProject ?? Projects.FirstOrDefault() ?? Loose;
-        if (project.Threads.FirstOrDefault(t => t.IsEmpty && !t.IsBusy) is { } unused) { Select(unused); return; }
+        if (project.Threads.FirstOrDefault(t => t is { IsEmpty: true, IsBusy: false, Controller.Record.WorktreePath: null }) is { } unused) { Select(unused); return; }
         Open(project, CreateThread(project));
     }
 
@@ -755,7 +769,19 @@ public sealed partial class MainViewModel : ObservableObject
         });
     }
 
-    void Ask(string text, string button, Func<Task> action) { ConfirmOption = null; ConfirmOptionChosen = false; ConfirmAction = button; ConfirmText = text; _confirmed = action; }
+    /// <summary>A new thread in a worktree that is already there, or the unused one that waits in it.</summary>
+    public void StartIn(ProjectViewModel project, ProjectWorktree worktree)
+    {
+        // In the folder of a project, the thread is that project's, and what is checked out there is not its own.
+        if (worktree.Owner is { } owner && Projects.FirstOrDefault(p => p.Project == owner) is { } owning) project = owning;
+        var path = worktree.Owner is null ? worktree.Path : null;
+        if (project.Threads.FirstOrDefault(t => t is { IsEmpty: true, IsBusy: false } && t.Controller.Record is var r && r.WorktreePath == path && r.UseWorktree == path is not null) is { } unused) { Select(unused); return; }
+        Open(project, CreateThread(project, path is not null, path));
+    }
+
+    public ThreadViewModel? ViewOf(ThreadController thread) => AllThreads.FirstOrDefault(t => t.Controller == thread);
+
+    public void Ask(string text, string button, Func<Task> action) { ConfirmOption = null; ConfirmOptionChosen = false; ConfirmAction = button; ConfirmText = text; _confirmed = action; }
 
     bool _quitting;
 
@@ -818,11 +844,13 @@ public sealed partial class MainViewModel : ObservableObject
         if (removable) ConfirmOption = "Also remove its worktree folder, including ignored files such as .env. It stays if it has uncommitted changes.";
     }
 
-    async Task<bool> RemoveWorktreeAsync(string repository, string path)
+    public async Task<bool> RemoveWorktreeAsync(string repository, string path)
     {
         if (AllThreads.All(t => t.Controller.WorkingDirectory != path)) await CloseTerminalAsync(path);
-        try { await Workspace.Git.RemoveWorktreeAsync(repository, path); return true; }
+        try { await Workspace.Git.RemoveWorktreeAsync(repository, path); }
         catch (GitException e) { Report($"The worktree at {path} was kept. {e.Message}"); return false; }
+        if (ShowWorktrees) _ = Worktrees.RefreshAsync();
+        return true;
     }
 
     public ObservableCollection<UnusedWorktree> UnusedWorktrees { get; } = [];
@@ -1103,6 +1131,7 @@ public sealed partial class MainViewModel : ObservableObject
     public ScheduleViewModel Schedule { get; }
     public UsageViewModel Usage { get; }
     public PullRequestsViewModel PullRequests { get; }
+    public WorktreesViewModel Worktrees { get; }
     public PromptsViewModel Prompts { get; }
     public TextModelViewModel TextModel { get; }
 
@@ -1313,8 +1342,12 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     async Task OpenInEditor()
     {
-        if (Selected is null) return;
-        try { await Editors.OpenAsync(Workspace.Settings.Editor, Selected.Controller.WorkingDirectory); }
+        if (Selected is not null) await OpenInEditorAsync(Selected.Controller.WorkingDirectory);
+    }
+
+    public async Task OpenInEditorAsync(string folder)
+    {
+        try { await Editors.OpenAsync(Workspace.Settings.Editor, folder); }
         catch (FileNotFoundException e) { Report(e.Message); }
     }
 

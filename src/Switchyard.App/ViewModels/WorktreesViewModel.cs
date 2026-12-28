@@ -1,0 +1,158 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Switchyard.Core.Git;
+using Switchyard.Core.Threads;
+
+namespace Switchyard.App.ViewModels;
+
+/// <summary>A thread that works in a listed worktree. Archived ones have no view.</summary>
+public sealed record WorktreeThread(ThreadController Controller, ThreadViewModel? View)
+{
+    public string Title => Controller.Record.Title;
+    public bool IsArchived => Controller.Record.Archived;
+}
+
+public sealed partial class WorktreeViewModel(ProjectWorktree worktree, IReadOnlyList<WorktreeThread> threads, int more) : ObservableObject
+{
+    public ProjectWorktree Worktree { get; } = worktree;
+    public string Path => Worktree.Path;
+    public string Name => Worktree.Git.Branch ?? (Worktree.Git.Head is { Length: >= 7 } head ? $"No branch, at {head[..7]}" : "No branch");
+    public string? Note => string.Join(", ", new[] { Worktree.IsProjectFolder ? "Project folder" : Worktree.Git.IsMain ? "Repository folder" : null, Worktree.Git.IsLocked ? "Locked" : null }.OfType<string>()) is { Length: > 0 } note ? note : null;
+    public IReadOnlyList<WorktreeThread> Threads { get; } = threads;
+    public string? More { get; } = more > 0 ? $"and {more} more" : null;
+    public bool IsMissing { get; } = worktree.Git.IsMissing;
+    public bool IsThere { get; } = !worktree.Git.IsMissing && !worktree.Git.IsBroken;
+    public bool CanStart { get; } = worktree.CanStart;
+    public bool CanRemove => Worktree.Kept is null;
+    public bool OffersRemoval => !Worktree.IsProjectFolder && !Worktree.Git.IsMain;
+    public string RemoveTip => Worktree.Kept ?? (!IsMissing ? "Remove this worktree. It stays if it has uncommitted changes" : "Make git forget this worktree");
+
+    [ObservableProperty] public partial string Changes { get; set; } = "";
+    [ObservableProperty] public partial bool HasChanges { get; set; }
+
+    public void Show(RepoStatus status)
+    {
+        HasChanges = status.Files.Count > 0;
+        Changes = string.Join(", ", new[]
+        {
+            status.Files.Count switch { 0 => "No changes", 1 => "1 changed file", var n => $"{n} changed files" },
+            status.Ahead > 0 ? $"{status.Ahead} to push" : null, status.Behind > 0 ? $"{status.Behind} to pull" : null,
+        }.OfType<string>());
+    }
+}
+
+/// <summary>The worktrees of one project.</summary>
+public sealed partial class WorktreesViewModel(MainViewModel main) : ObservableObject
+{
+    const int AtOnce = 4, MostThreads = 5;
+    int _round;
+
+    public ObservableCollection<ProjectViewModel> Projects => main.Projects;
+    [ObservableProperty] public partial ProjectViewModel? Project { get; set; }
+    [ObservableProperty] public partial IReadOnlyList<WorktreeViewModel> Items { get; set; } = [];
+    [ObservableProperty] public partial bool Loading { get; set; }
+
+    /// <summary>Shown in place of the list while there is none.</summary>
+    [ObservableProperty] public partial string? Status { get; set; }
+    [ObservableProperty] public partial string? Problem { get; set; }
+
+    partial void OnProjectChanged(ProjectViewModel? value)
+    {
+        (Items, Problem) = ([], null);
+        if (main.ShowWorktrees) _ = RefreshAsync();
+    }
+
+    /// <summary>Without a project, it stays with the one it showed last.</summary>
+    public void Open(ProjectViewModel? project)
+    {
+        project ??= Project is { } last && Projects.Contains(last) ? last : Projects.FirstOrDefault();
+        if (Project == project) _ = RefreshAsync();
+        else Project = project;
+    }
+
+    /// <summary>The list comes first, and what changed in each follows. A later round takes over from this one.</summary>
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    public async Task RefreshAsync()
+    {
+        var round = ++_round;
+        _threads = ThreadsNow();
+        if (Project is not { } project) { (Items, Status, Problem, Loading) = ([], "Choose a project to see its worktrees.", null, false); return; }
+        Loading = true;
+        try
+        {
+            if (project.IsLost) { (Items, Status, Problem) = ([], null, "The folder of this project could not be found."); return; }
+            if (!GitService.LooksLikeRepository(project.Path)) { (Items, Status, Problem) = ([], "This project does not use git, so it has no worktrees.", null); return; }
+            if (Items.Count == 0) Status = "Looking for worktrees…";
+            var found = await main.Workspace.ListWorktreesAsync(project.Project);
+            if (round != _round) return;
+            var before = Items.DistinctBy(i => i.Path).ToDictionary(i => i.Path);
+            Items = [.. found.Select(w =>
+            {
+                var item = View(w);
+                if (item.IsThere && before.TryGetValue(item.Path, out var old)) (item.Changes, item.HasChanges) = (old.Changes, old.HasChanges);
+                return item;
+            })];
+            (Status, Problem) = (null, null);
+            using var turns = new SemaphoreSlim(AtOnce);
+            await Task.WhenAll(Items.Select(async item =>
+            {
+                await turns.WaitAsync();
+                try
+                {
+                    if (round != _round) return;
+                    if (!item.IsThere) item.Changes = item.IsMissing ? "The folder is gone" : "Its .git file is gone";
+                    else item.Show(await main.Workspace.Git.GetStatusAsync(item.Path));
+                }
+                catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException) { item.Changes = "Its changes could not be read"; }
+                finally { turns.Release(); }
+            }));
+        }
+        catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException)
+        {
+            if (round == _round) (Items, Status, Problem) = ([], null, e.Message.Trim());
+        }
+        finally { if (round == _round) Loading = false; }
+    }
+
+    int _threads;
+
+    /// <summary>Changes when threads come, go, move or get another name.</summary>
+    int ThreadsNow() => main.Workspace.Threads.Aggregate(0, (sum, t) => sum ^ HashCode.Combine(t.Record.Id, t.Record.Title, t.Record.Archived, t.Record.WorktreePath, t.Record.UseWorktree));
+
+    /// <summary>Lists again when the threads are not those of the last time.</summary>
+    public void FollowThreads() { if (ThreadsNow() != _threads) _ = RefreshAsync(); }
+
+    WorktreeViewModel View(ProjectWorktree worktree)
+    {
+        // Those of called agents are found below the thread that called them. Archived ones matter only where they are in the way of a removal.
+        var threads = worktree.Threads.Where(t => worktree.Threads.All(p => p.Record.Id != t.Record.ParentId))
+            .Where(t => !t.Record.Archived || !worktree.IsProjectFolder && !worktree.Git.IsMain).OrderBy(t => t.Record.Archived).ToList();
+        return new(worktree, [.. threads.Take(MostThreads).Select(t => new WorktreeThread(t, main.ViewOf(t)))], threads.Count - MostThreads);
+    }
+
+    [RelayCommand] void OpenThread(WorktreeThread thread) => main.OpenCalled(thread.Controller.Record.Id);
+    [RelayCommand] void StartThread(WorktreeViewModel item) { if (Project is { } project) main.StartIn(project, item.Worktree); }
+    [RelayCommand] void OpenFolder(WorktreeViewModel item) => Platform.OpenFolder(item.Path);
+    [RelayCommand] Task OpenInEditor(WorktreeViewModel item) => main.OpenInEditorAsync(item.Path);
+
+    [RelayCommand]
+    void Remove(WorktreeViewModel item)
+    {
+        if (Project is not { } project || !item.CanRemove) return;
+        main.Ask(!item.IsMissing ? $"Remove {item.Path}, including ignored files such as .env? It stays if it has uncommitted changes." : $"{item.Path} is gone. Remove the worktree from git's list too? If you moved the folder, or its drive is not connected, it stops working as a worktree.", "Remove", async () =>
+        {
+            try
+            {
+                // Looked at again, because a thread can have started there while the question was open.
+                if ((await main.Workspace.ListWorktreesAsync(project.Project)).FirstOrDefault(w => w.Path == item.Path) is { } now)
+                {
+                    if (now.Kept is { } why) main.Report($"The worktree at {item.Path} was kept. {why}.");
+                    else await main.RemoveWorktreeAsync(project.Path, item.Path);
+                }
+            }
+            catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException) { main.Report($"The worktree at {item.Path} was kept. {e.Message}"); }
+            await RefreshAsync();
+        });
+    }
+}
