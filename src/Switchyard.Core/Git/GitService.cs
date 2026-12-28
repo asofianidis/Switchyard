@@ -18,6 +18,8 @@ public sealed record Stash(string Id, string Name, string Text);
 
 public sealed record Branch(string Name, bool IsCurrent, bool IsRemote)
 {
+    /// <summary>What it is called on this computer once it is checked out.</summary>
+    public string LocalName => IsRemote ? Name[(Name.IndexOf('/') + 1)..] : Name;
     public string Reference => (IsRemote ? "refs/remotes/" : "refs/heads/") + Name;
 }
 
@@ -252,9 +254,24 @@ public sealed class GitService
     public async Task CheckoutAsync(string path, Branch branch)
     {
         if (!branch.IsRemote) { await RunAsync(path, ["switch", "--", branch.Name]); return; }
-        var local = branch.Name[(branch.Name.IndexOf('/') + 1)..];
+        var local = branch.LocalName;
         var exists = (await TryAsync(path, ["rev-parse", "--verify", "--quiet", $"refs/heads/{local}"])).Ok;
         await RunAsync(path, exists ? ["switch", "--", local] : ["switch", "--track", "-c", local, $"refs/remotes/{branch.Name}"]);
+    }
+
+    /// <summary>The other folder that has this branch checked out, for which git refuses to check it out here. Null when there is none, or it is gone.</summary>
+    public async Task<string?> FindWorktreeAsync(string path, Branch branch)
+    {
+        string? folder = null;
+        List<string> found = [];
+        foreach (var line in Lines(await RunAsync(path, ["worktree", "list", "--porcelain"])))
+        {
+            if (line.StartsWith("worktree ", StringComparison.Ordinal)) folder = line[9..];
+            else if (folder is not null && line == $"branch refs/heads/{branch.LocalName}"
+                && Path.Exists(Path.Combine(folder, ".git")) // Or git would answer for a repository around what is left of a worktree.
+                && await IsRepositoryAsync(folder)) found.Add(await GetRootAsync(folder));
+        }
+        return found.Count == 0 || found.Contains(await GetRootAsync(path)) ? null : found[0];
     }
 
     public async Task CreateBranchAsync(string path, string name)

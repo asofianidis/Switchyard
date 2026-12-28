@@ -116,6 +116,8 @@ A thread can work in a worktree of its own, on a new branch from the commit or b
 
 If new worktrees need preparing, give the project a command such as `npm install` in the settings, under Projects. It runs before the agent starts, but not for pull requests, whose code may not be yours.
 
+Git checks a branch out in one folder at a time. When you switch to a branch that a worktree already has, Switchyard offers to open the thread that works there, also an archived one, or to start a new thread in it.
+
 Worktrees that deleted threads and removed projects left behind are listed in the same place, where you can remove them.
 
 ## Shortcuts
