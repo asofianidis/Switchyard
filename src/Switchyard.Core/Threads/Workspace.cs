@@ -11,6 +11,16 @@ public sealed record UnusedWorktree(string ProjectName, string Repository, strin
     public string Name => $"{ProjectName}: {System.IO.Path.GetFileName(Path)}";
 }
 
+/// <summary>A worktree of a project's repository, and the threads that work in it, the latest used first.</summary>
+/// <param name="Path">Spelled as the threads do, where there are any.</param>
+/// <param name="Owner">The project whose own folder it is, if any.</param>
+/// <param name="Kept">Why it cannot be removed. Null when it can.</param>
+public sealed record ProjectWorktree(Worktree Git, string Path, bool IsProjectFolder, Project? Owner, IReadOnlyList<ThreadController> Threads, string? Kept)
+{
+    /// <summary>The repository's own folder belongs to no thread, so a thread there needs it to be a project.</summary>
+    public bool CanStart => !Git.IsMissing && !Git.IsBroken && (!Git.IsMain || Owner is not null);
+}
+
 /// <summary>The application without its interface: projects, threads, providers, git and GitHub.</summary>
 public sealed class Workspace : IAsyncDisposable
 {
@@ -518,6 +528,46 @@ public sealed class Workspace : IAsyncDisposable
     public ThreadController? FindThreadIn(Project project, string folder) => Threads
         .Where(t => t.WorkingDirectory == folder && (t.Record.WorktreePath is not null || t.Record is { UseWorktree: false, Archived: false }))
         .OrderBy(t => t.Record.Archived).ThenBy(t => t.Record.ParentId is not null).ThenBy(t => t.Record.ProjectId != project.Id).ThenByDescending(t => t.Record.UpdatedAt).FirstOrDefault();
+
+    /// <summary>Every worktree of the project's repository, also those that were made outside of Switchyard. The project's folder comes first, then the latest used.</summary>
+    /// <exception cref="GitException">Git could not list them.</exception>
+    public async Task<IReadOnlyList<ProjectWorktree>> ListWorktreesAsync(Project project)
+    {
+        var listed = await Git.ListWorktreesAsync(project.Path);
+        var projects = _projects.ToList();
+        // Without those that get a worktree of their own with their first message.
+        var threads = Threads.Where(t => FindProject(t.Record.ProjectId) is not null && t.Record is not { UseWorktree: true, WorktreePath: null }).OrderByDescending(t => t.Record.UpdatedAt).ToList();
+        return await Task.Run<IReadOnlyList<ProjectWorktree>>(() =>
+        {
+            var own = GitService.GetCheckoutKey(project.Path);
+            var working = threads.ToLookup(t => GitService.GetCheckoutKey(t.WorkingDirectory));
+            // A thread that starts in one has to spell its path like the others there, or they would not count as sharing it.
+            var spelled = new Dictionary<string, string>();
+            var homes = Directory.Exists(WorktreeHome) ? Directory.GetDirectories(WorktreeHome, $"*-{project.Id[..6]}").SelectMany(Directory.GetDirectories) : [];
+            foreach (var path in threads.Select(t => t.Record.WorktreePath).OfType<string>().Concat(homes)) spelled.TryAdd(GitService.GetCheckoutKey(path), path);
+            var places = projects.OrderByDescending(p => p == project).Select(p => (Project: p, Key: GitService.GetCheckoutKey(p.Path))).ToList();
+            string KeyOf(Worktree w) => w.IsBroken ? w.Path : GitService.GetCheckoutKey(w.Path);
+            var found = new List<ProjectWorktree>();
+            foreach (var worktree in listed)
+            {
+                var key = KeyOf(worktree);
+                // The main one has no file to go by. When the project is not in a linked one, it is in this one.
+                if (worktree.IsMain && listed.All(w => w.IsMain || KeyOf(w) != own)) key = own;
+                var here = working[key].ToList();
+                var inside = places.Where(p => p.Key == key).Select(p => p.Project).ToList();
+                var owner = key == own ? project : inside.Find(p => Path.Exists(Path.Combine(p.Path, ".git"))); // Not one that is a folder further down.
+                var kept = key == own ? "This is the project's folder"
+                    : worktree.IsMain ? "This is the repository's own folder"
+                    : inside.FirstOrDefault() is { } other ? $"This is the folder of the project {other.Name}"
+                    : worktree.IsLocked ? "It is locked. Unlock it with git worktree unlock first"
+                    : worktree.IsBroken ? "Its .git file is gone. Delete what is left of the folder first"
+                    : here.Count > 0 ? "Threads work here. Delete them first, also archived ones"
+                    : null;
+                found.Add(new ProjectWorktree(worktree, owner?.Path ?? spelled.GetValueOrDefault(key, worktree.Path), key == own, owner, here, kept));
+            }
+            return [.. found.OrderByDescending(w => w.IsProjectFolder).ThenByDescending(w => w.Git.IsMain).ThenByDescending(w => w.Threads.FirstOrDefault()?.Record.UpdatedAt).ThenBy(w => w.Git.Branch, StringComparer.OrdinalIgnoreCase)];
+        });
+    }
 
     /// <summary>How many worktrees stay behind when a project is removed.</summary>
     public int CountWorktrees(Project project) => !Directory.Exists(WorktreeHome) ? 0

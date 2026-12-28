@@ -105,6 +105,72 @@ public class WindowTests
     });
 
     [Fact]
+    public Task The_worktrees_of_a_project_have_a_page() => WindowHost.RunAsync(async w =>
+    {
+        async Task AddAsync(string name, string branch) => Assert.True((await ProcessRunner.RunAsync("git", ["worktree", "add", "-b", branch, Path.Combine(Path.GetDirectoryName(w.Repo)!, name)], w.Repo)).Ok);
+        await AddAsync("search", "add-search-box");
+        await AddAsync("rounding", "fix-rounding");
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(w.Repo)!, "rounding", "a.txt"), "changed\n");
+        await w.SendAsync("hello");
+        await w.UntilAsync(() => !w.Thread.IsBusy && w.Thread.Entries.Count == 2, "an answer");
+        var first = w.Thread;
+        var page = w.Model.Worktrees;
+        WorktreeViewModel Item(string branch) => page.Items.Single(i => i.Name == branch);
+
+        await w.ClickAsync(w.Named<Button>("WorktreesButton"));
+        await w.UntilAsync(() => page is { Loading: false, Items.Count: 3 }, "the list");
+        Assert.True(w.Model is { ShowWorktrees: true, ShowThreads: false });
+        Assert.Equal(["main", "add-search-box", "fix-rounding"], w.All<TextBlock>().Where(t => t.Name == "WorktreeName").Select(t => t.Text));
+        Assert.Equal(["No changes", "No changes", "1 changed file"], w.All<TextBlock>().Where(t => t.Name == "WorktreeChanges").Select(t => t.Text));
+
+        page.StartThreadCommand.Execute(Item("add-search-box"));
+        Assert.True(w.Model.ShowThreads);
+        var started = w.Thread;
+        Assert.Equal(Item("add-search-box").Path, started.Controller.WorkingDirectory);
+        page.StartThreadCommand.Execute(Item("add-search-box"));
+        Assert.Equal(started, w.Thread); // Not a second unused one.
+        await w.SendAsync("Try out the search box");
+        await w.UntilAsync(() => !started.IsBusy && started.Entries.Count == 2, "an answer in the worktree");
+
+        await w.ClickAsync(w.Named<Button>("WorktreesButton"));
+        await w.UntilAsync(() => !page.Loading && Item("add-search-box").Threads.Count == 1, "the thread");
+        Assert.False(Item("add-search-box").CanRemove);
+        w.Shot("worktrees");
+        w.Model.Theme = AppTheme.Dark;
+        try { await w.PumpAsync(); w.Shot("worktrees-dark"); }
+        finally { w.Model.Theme = AppTheme.System; }
+        w.Window.Width = 820;
+        await w.PumpAsync();
+        w.Shot("worktrees-narrow");
+        await w.ClickAsync(w.Button(first.Title));
+        Assert.True(w.Model.ShowThreads);
+        Assert.Equal(first, w.Thread);
+
+        w.Model.ShowWorktreesOfCommand.Execute(w.Model.Projects[0]);
+        await w.UntilAsync(() => !page.Loading, "the list again");
+        // The page follows threads that are deleted while it is open.
+        w.Model.DeleteThreadCommand.Execute(started);
+        await w.Model.ConfirmCommand.ExecuteAsync(null);
+        await w.UntilAsync(() => !page.Loading && Item("add-search-box") is { CanRemove: true, Threads.Count: 0 }, "the thread to go");
+        Assert.True(w.Model.ShowWorktrees);
+        var dirty = Item("fix-rounding");
+        page.RemoveCommand.Execute(dirty);
+        await w.Model.ConfirmCommand.ExecuteAsync(null);
+        Assert.True(Directory.Exists(dirty.Path)); // It has uncommitted changes.
+        Assert.Contains("was kept", w.Model.Message);
+        w.Model.DismissMessageCommand.Execute(null);
+        File.WriteAllText(Path.Combine(dirty.Path, "a.txt"), "one\ntwo\n");
+        page.RemoveCommand.Execute(dirty);
+        await w.Model.ConfirmCommand.ExecuteAsync(null);
+        Assert.False(Directory.Exists(dirty.Path));
+        Assert.Equal(["main", "add-search-box"], page.Items.Select(i => i.Name).OrderDescending());
+        Assert.Null(w.Model.Message);
+
+        w.Model.ToggleSettingsCommand.Execute(null);
+        Assert.False(w.Model.ShowWorktrees);
+    });
+
+    [Fact]
     public Task Threads_show_the_icon_of_their_project() => WindowHost.RunAsync(async w =>
     {
         ProjectBadge? Badge() => w.All<ProjectBadge>().FirstOrDefault(b => b.Name == "ThreadIcon" && b.DataContext == w.Thread);

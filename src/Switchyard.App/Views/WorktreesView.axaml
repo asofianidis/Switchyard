@@ -1,0 +1,77 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:c="using:Switchyard.App.Controls"
+             xmlns:vm="using:Switchyard.App.ViewModels" x:Class="Switchyard.App.Views.WorktreesView" x:DataType="vm:WorktreesViewModel" x:Name="Root">
+  <Border Classes="sheet">
+    <ScrollViewer>
+      <StackPanel MaxWidth="900" Margin="32,36,32,40" Spacing="24">
+        <DockPanel>
+          <Button DockPanel.Dock="Right" Classes="small" Content="Refresh" Command="{Binding RefreshCommand}" IsEnabled="{Binding !Loading}" />
+          <TextBlock DockPanel.Dock="Right" Text="Refreshing…" Classes="faint" VerticalAlignment="Center" Margin="0,0,10,0" IsVisible="{Binding Loading}" />
+          <TextBlock Text="Worktrees" FontSize="22" FontWeight="SemiBold" LetterSpacing="-0.3" />
+        </DockPanel>
+        <StackPanel Orientation="Horizontal" Spacing="10">
+          <ComboBox x:Name="WorktreeProject" ItemsSource="{Binding Projects}" SelectedItem="{Binding Project}" MinWidth="200" MaxWidth="420" AutomationProperties.Name="Project">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:ProjectViewModel">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <c:ProjectBadge Size="16" ProjectName="{Binding Name}" Picture="{Binding Picture}" VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                </StackPanel>
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <TextBlock Text="{Binding Items.Count}" Classes="faint" VerticalAlignment="Center" IsVisible="{Binding Items.Count}" />
+        </StackPanel>
+        <SelectableTextBlock x:Name="WorktreesProblem" Text="{Binding Problem}" TextWrapping="Wrap" Foreground="{DynamicResource Halt}" IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <TextBlock x:Name="WorktreesStatus" Text="{Binding Status}" Classes="faint" TextWrapping="Wrap" IsVisible="{Binding Status, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <ItemsControl ItemsSource="{Binding Items}">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="10" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:WorktreeViewModel">
+              <Border Classes="card" Padding="14,11,11,11">
+                <StackPanel Spacing="8">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Spacing="3">
+                      <DockPanel>
+                        <c:Icon DockPanel.Dock="Left" Kind="Branch" Size="14" Classes="faint" Margin="0,0,7,0" />
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Note}" Classes="faint" FontSize="11" Margin="9,0,0,0" VerticalAlignment="Center" IsVisible="{Binding Note, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                        <TextBlock x:Name="WorktreeName" Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" HorizontalAlignment="Left" />
+                      </DockPanel>
+                      <TextBlock Text="{Binding Path}" Classes="faint" FontSize="11" TextTrimming="PrefixCharacterEllipsis" ToolTip.Tip="{Binding Path}" />
+                      <StackPanel Orientation="Horizontal" Spacing="7">
+                        <Ellipse Classes="lamp caution" IsVisible="{Binding HasChanges}" />
+                        <TextBlock x:Name="WorktreeChanges" Text="{Binding Changes}" Classes="soft" FontSize="11" />
+                      </StackPanel>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" Margin="12,0,0,0" VerticalAlignment="Top">
+                      <Button Classes="small" Content="Start thread" Command="{Binding #Root.((vm:WorktreesViewModel)DataContext).StartThreadCommand}" CommandParameter="{Binding}" IsVisible="{Binding CanStart}" ToolTip.Tip="Start a thread in this folder" />
+                      <Button Classes="icon small" Command="{Binding #Root.((vm:WorktreesViewModel)DataContext).OpenInEditorCommand}" CommandParameter="{Binding}" IsVisible="{Binding IsThere}" ToolTip.Tip="Open in editor" AutomationProperties.Name="Open in editor"><c:Icon Kind="Code" Size="15" /></Button>
+                      <Button Classes="icon small" Command="{Binding #Root.((vm:WorktreesViewModel)DataContext).OpenFolderCommand}" CommandParameter="{Binding}" IsVisible="{Binding !IsMissing}" ToolTip.Tip="Open folder" AutomationProperties.Name="Open folder"><c:Icon Kind="Folder" Size="15" /></Button>
+                      <Button Classes="small" Content="Remove…" Command="{Binding #Root.((vm:WorktreesViewModel)DataContext).RemoveCommand}" CommandParameter="{Binding}" IsVisible="{Binding OffersRemoval}" IsEnabled="{Binding CanRemove}" ToolTip.Tip="{Binding RemoveTip}" ToolTip.ShowOnDisabled="True" />
+                    </StackPanel>
+                  </Grid>
+                  <StackPanel IsVisible="{Binding Threads.Count}">
+                    <ItemsControl ItemsSource="{Binding Threads}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:WorktreeThread">
+                          <Button Classes="row" Padding="8,4" MinHeight="28" Margin="-8,0,0,0" Command="{Binding #Root.((vm:WorktreesViewModel)DataContext).OpenThreadCommand}" CommandParameter="{Binding}" AutomationProperties.Name="{Binding Title}">
+                            <DockPanel>
+                              <c:Icon DockPanel.Dock="Left" Kind="Agent" Size="14" Classes="faint" Margin="0,0,7,0" />
+                              <TextBlock DockPanel.Dock="Right" Text="Archived" Classes="faint" FontSize="11" Margin="9,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsArchived}" ToolTip.Tip="Opening it takes it out of the archive" />
+                              <TextBlock DockPanel.Dock="Right" Text="{Binding View.StatusLabel, FallbackValue=''}" Classes="faint" FontSize="11" Margin="9,0,0,0" VerticalAlignment="Center" />
+                              <TextBlock Text="{Binding Title}" Classes="soft" TextTrimming="CharacterEllipsis" />
+                            </DockPanel>
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Text="{Binding More}" Classes="faint" FontSize="11" Margin="21,2,0,0" IsVisible="{Binding More, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </ScrollViewer>
+  </Border>
+</UserControl>

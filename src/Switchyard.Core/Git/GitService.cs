@@ -23,6 +23,15 @@ public sealed record Branch(string Name, bool IsCurrent, bool IsRemote)
     public string Reference => (IsRemote ? "refs/remotes/" : "refs/heads/") + Name;
 }
 
+/// <summary>A folder that a repository is checked out in. The main one is the repository's own.</summary>
+public sealed record Worktree(string Path, string? Branch, string? Head, bool IsMain, bool IsLocked)
+{
+    public bool IsMissing => !Directory.Exists(Path);
+
+    /// <summary>Some of the folder is left, but git cannot work in it, or would answer for a repository around it.</summary>
+    public bool IsBroken => !IsMissing && !IsMain && !System.IO.Path.Exists(System.IO.Path.Combine(Path, ".git"));
+}
+
 public sealed class GitException(string message) : Exception(message);
 
 /// <summary>Uses the user's own git, so their credentials, hooks and signing setup all apply.</summary>
@@ -583,6 +592,53 @@ public sealed class GitService
         }
     }
 
+    /// <summary>Every worktree of the repository, whoever made it, with the main one first. Paths are spelled as git does.</summary>
+    public async Task<IReadOnlyList<Worktree>> ListWorktreesAsync(string repository)
+    {
+        var found = new List<Worktree>();
+        var blocks = (await RunAsync(repository, ["worktree", "list", "--porcelain"])).ReplaceLineEndings("\n").Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i < blocks.Length; i++)
+        {
+            var lines = blocks[i].Split('\n');
+            string? Value(string name) => lines.FirstOrDefault(l => l == name || l.StartsWith(name + " ", StringComparison.Ordinal)) is { } line ? line[name.Length..].TrimStart(' ') : null;
+            if (Value("worktree") is not { Length: > 0 } path || Value("bare") is not null) continue; // Nothing is checked out in a bare one.
+            var branch = Value("branch");
+            found.Add(new Worktree(Path.GetFullPath(path), branch?.StartsWith("refs/heads/", StringComparison.Ordinal) == true ? branch[11..] : branch, Value("HEAD"), i == 0, Value("locked") is not null));
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// Tells whether two paths lead to the same checkout, even when they are spelled differently: what the .git file of a
+    /// worktree names, which is its own, and otherwise the folder that has the .git entry.
+    /// </summary>
+    public static string GetCheckoutKey(string path)
+    {
+        if (!Directory.Exists(path)) return path;
+        for (var folder = new DirectoryInfo(path); folder is not null && !ShellEnvironment.IsCeiling(folder.FullName); folder = folder.Parent)
+        {
+            var entry = Path.Combine(folder.FullName, ".git");
+            if (Directory.Exists(entry)) return WithoutLinks(folder.FullName);
+            if (!File.Exists(entry)) continue;
+            try
+            {
+                // The path can be relative, as in submodules, and then says nothing without the folder.
+                if (File.ReadAllText(entry).Trim() is ['g', 'i', 't', 'd', 'i', 'r', ':', .. var named]) return WithoutLinks(Path.GetFullPath(named.Trim(), folder.FullName));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
+            return WithoutLinks(folder.FullName);
+        }
+        return path;
+    }
+
+    static string WithoutLinks(string folder)
+    {
+        if (Path.GetDirectoryName(folder) is not { } parent) return folder;
+        var path = Path.Combine(WithoutLinks(parent), Path.GetFileName(folder));
+        try { return Directory.ResolveLinkTarget(path, returnFinalTarget: true) is { } target ? WithoutLinks(target.FullName) : path; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return path; }
+    }
+
     /// <summary>Connects worktrees with a repository that was moved.</summary>
     public Task RepairWorktreesAsync(string repository, IReadOnlyList<string> worktrees) => LockedAsync(repository, () => RunAsync(repository, ["worktree", "repair", .. worktrees]));
 
@@ -615,6 +671,13 @@ public sealed class GitService
             branch = (await TryAsync(directory, ["symbolic-ref", "--quiet", "--short", "HEAD"])) is { Ok: true } head ? head.Output.Trim() : null;
             if (branch is null && (await RunAsync(directory, ["for-each-ref", "--count=1", "--contains", "HEAD"])).Trim().Length == 0)
                 throw new GitException("The worktree has commits that are on no branch.");
+        }
+        else
+        {
+            // Git's entry is then the last thing that holds the commits. Our path can be spelled differently than git's, so the name has to do.
+            foreach (var gone in (await ListWorktreesAsync(repository)).Where(w => w is { IsMissing: true, Branch: null, Head: not null } && Path.GetFileName(w.Path) == Path.GetFileName(directory)))
+                if ((await TryAsync(repository, ["cat-file", "-e", $"{gone.Head}^{{commit}}"])).Ok && (await RunAsync(repository, ["for-each-ref", "--count=1", "--contains", gone.Head!])).Trim().Length == 0)
+                    throw new GitException($"It has commits that are on no branch. To keep them, run: git branch <name> {gone.Head![..10]}");
         }
         await RemoveFolderAsync(repository, directory);
         if (branch?.StartsWith("switchyard/", StringComparison.Ordinal) == true) await TryAsync(repository, ["branch", "-d", "--", branch]);

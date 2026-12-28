@@ -59,6 +59,7 @@ dotnet run --project src/Switchyard.App
 - **Written for you.** An agent can write the commit message, and commit and push in one step. It can also write the title and description of a pull request. To have one model write all of these, the thread titles and the branch names of new worktrees, choose it in the settings, under General.
 - **Pull requests.** Open, check, review and merge them, now or once checks and reviews pass. Choose the reviewers, assignees and labels of a new one. Comment on single lines, answer and resolve review threads, and run failed checks again. Ask the agent to fix checks, address a review or resolve merge conflicts.
 - **All pull requests.** One page, opened from the bottom of the sidebar, lists the open pull requests of every project: yours, those that wait for your review, and the others. Open them on GitHub, or start a thread on one.
+- **All worktrees.** One page, opened from the bottom of the sidebar, lists the worktrees of a project: their branches, changes and threads. See [worktrees](#worktrees).
 - **Start from GitHub.** Begin a thread on an open pull request or an issue.
 
 ### Around the conversation
@@ -118,7 +119,9 @@ If new worktrees need preparing, give the project a command such as `npm install
 
 Git checks a branch out in one folder at a time. When you switch to a branch that a worktree already has, Switchyard offers to open the thread that works there, also an archived one, or to start a new thread in it.
 
-Worktrees that deleted threads and removed projects left behind are listed in the same place, where you can remove them.
+To see every worktree of a project, choose Worktrees at the bottom of the sidebar, or in the menu of the project. The list comes from git, so it also has those you made yourself. Each shows its branch, its uncommitted changes and the threads that work in it. You can start another thread there, open the folder, or remove the worktree once no thread uses it. One with uncommitted changes, or with commits that are on no branch, is never removed.
+
+Worktrees that deleted threads and removed projects left behind are also listed in the settings, under Projects.
 
 ## Shortcuts
 

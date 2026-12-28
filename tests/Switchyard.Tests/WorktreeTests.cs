@@ -268,6 +268,158 @@ public class WorktreeTests
     }
 
     [Fact]
+    public async Task All_worktrees_of_a_project_are_listed_with_their_threads()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var (workspace, path) = (host.Workspace, host.Project.Path);
+        var thread = await StartAsync(host);
+        var waiting = host.Thread("codex", worktree: true); // Has no folder yet.
+        var inFolder = host.Thread("codex");
+        string Made(string name) => Path.Combine(host.Root, name);
+        await GitAsync(path, "worktree", "add", "-b", "by-hand", Made("by hand"));
+        await GitAsync(path, "worktree", "add", "--detach", Made("detached"));
+        await GitAsync(path, "worktree", "add", "-b", "locked", Made("locked"));
+        await GitAsync(path, "worktree", "lock", "--reason", "on a disk", Made("locked"));
+        await GitAsync(path, "worktree", "add", "-b", "gone", Made("gone"));
+        await Workspace.DeleteAsync(Made("gone"));
+        await GitAsync(path, "worktree", "add", "-b", "other-project", Made("other"));
+        var other = workspace.AddProject(Made("other"));
+
+        var all = await workspace.ListWorktreesAsync(host.Project);
+        Assert.Equal(7, all.Count);
+        Assert.Equal((path, "main", true), (all[0].Path, all[0].Git.Branch, all[0].IsProjectFolder));
+        Assert.Equal([inFolder], all[0].Threads);
+        Assert.DoesNotContain(all, w => w.Threads.Contains(waiting));
+        var own = Assert.Single(all, w => w.Threads.Contains(thread));
+        Assert.Equal(thread.Record.WorktreePath, own.Path); // Not as git spells it, or a second thread there would not count as sharing it.
+        Assert.Contains("Threads work here", own.Kept);
+        ProjectWorktree Named(string? branch) => Assert.Single(all, w => w.Git.Branch == branch);
+        Assert.Null(Named("by-hand").Kept);
+        Assert.Null(Named(null).Kept);
+        Assert.NotNull(Named(null).Git.Head);
+        Assert.Contains("locked", Named("locked").Kept);
+        Assert.True(Named("gone") is { Kept: null, Git.IsMissing: true });
+        Assert.Contains(other.Name, Named("other-project").Kept);
+
+        // From a project that is a linked worktree itself.
+        var there = await workspace.ListWorktreesAsync(other);
+        Assert.Equal((other.Path, true), (there[0].Path, there[0].IsProjectFolder));
+        Assert.True(there[1] is { Git.IsMain: true, IsProjectFolder: false, Kept: not null });
+        Assert.Contains(inFolder, there[1].Threads);
+
+        await workspace.DeleteThreadAsync(thread);
+        foreach (var left in (await workspace.ListWorktreesAsync(host.Project)).Where(w => w.Kept is null)) await workspace.Git.RemoveWorktreeAsync(path, left.Path);
+        Assert.Equal(["locked", "main", "other-project"], (await workspace.ListWorktreesAsync(host.Project)).Select(w => w.Git.Branch).Order());
+    }
+
+    [Fact]
+    public async Task What_is_left_of_a_worktree_is_not_taken_for_the_project_folder()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var (workspace, path) = (host.Workspace, host.Project.Path);
+        var nested = Path.Combine(path, "nested");
+        await GitAsync(path, "worktree", "add", "-b", "feat", nested);
+        File.Delete(Path.Combine(nested, ".git"));
+        var left = Assert.Single(await workspace.ListWorktreesAsync(host.Project), w => w.Git.Branch == "feat");
+        Assert.True(left is { IsProjectFolder: false, CanStart: false, Git.IsBroken: true });
+        Assert.Contains(".git file is gone", left.Kept);
+
+        var model = new MainViewModel(workspace);
+        model.ShowWorktreesOfCommand.Execute(model.Projects[0]);
+        for (var i = 0; i < 2; i++) await model.Worktrees.RefreshAsync();
+        Assert.Equal(["main", "feat"], model.Worktrees.Items.Select(i => i.Name));
+
+        await Workspace.DeleteAsync(nested);
+        Assert.Null(Assert.Single(await workspace.ListWorktreesAsync(host.Project), w => w.Git.Branch == "feat").Kept);
+        await workspace.Git.RemoveWorktreeAsync(path, left.Path);
+        Assert.Single(await workspace.ListWorktreesAsync(host.Project));
+    }
+
+    [Fact]
+    public async Task Commits_of_a_missing_worktree_are_not_lost()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var (git, path) = (host.Workspace.Git, host.Project.Path);
+        var folder = Path.Combine(host.Root, "detached");
+        await git.CreateDetachedWorktreeAsync(path, folder);
+        await File.WriteAllTextAsync(Path.Combine(folder, "new.txt"), "x");
+        await git.CommitAsync(folder, (await git.GetStatusAsync(folder)).Files, "on no branch");
+        var commit = (await git.GetHeadAsync(folder)).Commit!;
+        await Workspace.DeleteAsync(folder);
+        Assert.Contains(commit[..10], (await Assert.ThrowsAsync<GitException>(() => git.RemoveWorktreeAsync(path, folder))).Message);
+        Assert.Equal(2, (await git.ListWorktreesAsync(path)).Count);
+        await GitAsync(path, "branch", "kept", commit);
+        await git.RemoveWorktreeAsync(path, folder);
+        Assert.Single(await git.ListWorktreesAsync(path));
+    }
+
+    [Fact]
+    public void Checkouts_with_the_same_relative_path_are_told_apart()
+    {
+        var root = Directory.CreateTempSubdirectory("switchyard-").FullName;
+        try
+        {
+            string Make(string name)
+            {
+                var folder = Directory.CreateDirectory(Path.Combine(root, name, "lib")).FullName;
+                File.WriteAllText(Path.Combine(folder, ".git"), "gitdir: ../.git/modules/lib\n");
+                return folder;
+            }
+            var (one, other) = (Make("one"), Make("other"));
+            Assert.NotEqual(GitService.GetCheckoutKey(one), GitService.GetCheckoutKey(other));
+            Assert.Equal(GitService.GetCheckoutKey(one), GitService.GetCheckoutKey(Directory.CreateDirectory(Path.Combine(one, "src")).FullName));
+            if (OperatingSystem.IsWindows()) return; // Links need a permission there.
+            Directory.CreateSymbolicLink(Path.Combine(root, "link"), Path.Combine(root, "one"));
+            Assert.Equal(GitService.GetCheckoutKey(one), GitService.GetCheckoutKey(Path.Combine(root, "link", "lib")));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task A_thread_in_the_folder_of_another_project_belongs_to_that_project()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var linked = Path.Combine(host.Root, "linked");
+        await GitAsync(host.Project.Path, "worktree", "add", "-b", "feat", linked);
+        var project = host.Workspace.AddProject(linked);
+        var model = new MainViewModel(host.Workspace);
+        var view = model.Projects.Single(p => p.Project == project);
+        async Task<ProjectWorktree> MainAsync() => (await host.Workspace.ListWorktreesAsync(project)).Single(w => w.Git.IsMain);
+
+        var main = await MainAsync();
+        Assert.True(main.CanStart);
+        model.StartIn(view, main);
+        var started = model.Selected!.Controller.Record;
+        // Without a worktree of its own, so the branch there is not taken for the thread's.
+        Assert.Equal((host.Project.Id, null, host.Project.Path), (started.ProjectId, started.WorktreePath, model.Selected.Controller.WorkingDirectory));
+
+        await host.Workspace.RemoveProjectAsync(host.Project.Id);
+        Assert.True(await MainAsync() is { CanStart: false, Owner: null });
+    }
+
+    [Fact]
+    public async Task A_new_thread_does_not_start_in_a_worktree_that_waits_for_another()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        await GitAsync(host.Project.Path, "worktree", "add", "-b", "feat", Path.Combine(host.Root, "feat"));
+        var model = new MainViewModel(host.Workspace);
+        var project = model.Projects[0];
+        model.StartIn(project, (await host.Workspace.ListWorktreesAsync(host.Project)).Single(w => w.Git.Branch == "feat"));
+        var waiting = model.Selected!;
+        Assert.NotNull(waiting.Controller.Record.WorktreePath);
+        model.NewThreadCommand.Execute(project);
+        Assert.NotEqual(waiting, model.Selected);
+        Assert.Null(model.Selected!.Controller.Record.WorktreePath);
+        model.SplitCommand.Execute(null);
+        Assert.All(model.Panes, p => Assert.Null(p.Selected!.Controller.Record.WorktreePath));
+    }
+
+    [Fact]
     public async Task A_project_that_was_moved_keeps_its_threads_and_worktrees()
     {
         await using var host = new TestHost();
