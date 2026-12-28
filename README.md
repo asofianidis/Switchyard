@@ -119,7 +119,7 @@ If new worktrees need preparing, give the project a command such as `npm install
 
 Git checks a branch out in one folder at a time. When you switch to a branch that a worktree already has, Switchyard offers to open the thread that works there, also an archived one, or to start a new thread in it.
 
-To see every worktree of a project, choose Worktrees at the bottom of the sidebar, or in the menu of the project. The list comes from git, so it also has those you made yourself. Each shows its branch, its uncommitted changes and the threads that work in it. You can start another thread there, open the folder, or remove the worktree once no thread uses it. One with uncommitted changes, or with commits that are on no branch, is never removed.
+To see every worktree of a project, choose Worktrees at the bottom of the sidebar, or in the menu of the project. The list comes from git, so it also has those you made yourself. Each shows its branch, its uncommitted changes and the threads that work in it. You can start another thread there, open the folder, or remove the worktree. Threads that work in it stay readable but cannot go on, unless you choose to delete them too. One with uncommitted changes, or with commits that are on no branch, is never removed.
 
 Worktrees that deleted threads and removed projects left behind are also listed in the settings, under Projects.
 

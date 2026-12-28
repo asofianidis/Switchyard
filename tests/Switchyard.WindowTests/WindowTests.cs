@@ -134,8 +134,12 @@ public class WindowTests
 
         await w.ClickAsync(w.Named<Button>("WorktreesButton"));
         await w.UntilAsync(() => !page.Loading && Item("add-search-box").Threads.Count == 1, "the thread");
-        Assert.False(Item("add-search-box").CanRemove);
+        Assert.True(Item("add-search-box").CanRemove);
         w.Shot("worktrees");
+        page.RemoveCommand.Execute(Item("add-search-box"));
+        await w.PumpAsync();
+        w.Shot("worktrees-remove");
+        w.Model.CancelConfirmCommand.Execute(null);
         w.Model.Theme = AppTheme.Dark;
         try { await w.PumpAsync(); w.Shot("worktrees-dark"); }
         finally { w.Model.Theme = AppTheme.System; }
@@ -168,6 +172,54 @@ public class WindowTests
 
         w.Model.ToggleSettingsCommand.Execute(null);
         Assert.False(w.Model.ShowWorktrees);
+    });
+
+    [Fact]
+    public Task Removing_a_worktree_minds_unsaved_files_and_running_programs() => WindowHost.RunAsync(async w =>
+    {
+        var folder = Path.Combine(Path.GetDirectoryName(w.Repo)!, "search");
+        Assert.True((await ProcessRunner.RunAsync("git", ["worktree", "add", "-b", "search", folder], w.Repo)).Ok);
+        var page = w.Model.Worktrees;
+        WorktreeViewModel Item() => page.Items.Single(i => i.Name == "search");
+        async Task ListAsync()
+        {
+            w.Model.ShowWorktreesOfCommand.Execute(w.Model.Projects[0]);
+            await w.UntilAsync(() => page is { Loading: false, Items.Count: 2 }, "the list");
+        }
+        await ListAsync();
+        page.StartThreadCommand.Execute(Item());
+        var browser = w.Model.Repository.Browser;
+        w.Model.Repository.Tab = RepositoryViewModel.FilesTab;
+        await w.UntilAsync(() => browser.Rows.Any(r => r.Name == "a.txt"), "the files");
+        browser.OpenCommand.Execute(browser.Rows.Single(r => r.Name == "a.txt"));
+        browser.Current!.Document.Insert(0, "mine ");
+        if (!OperatingSystem.IsWindows())
+        {
+            w.Model.ShowTerminal = true;
+            var terminal = w.Model.Terminal!;
+            terminal.Fit(80, 24);
+            await w.UntilAsync(() => { lock (terminal.Screen.Gate) return terminal.Screen.ToString().Trim().Length > 0; }, "the shell");
+            terminal.Send("sleep 60\r");
+            await w.UntilAsync(() => terminal.IsBusy, "the program");
+        }
+
+        await ListAsync();
+        await w.UntilAsync(() => Item().ThreadCount == 1, "the thread");
+        page.RemoveCommand.Execute(Item());
+        if (!OperatingSystem.IsWindows()) Assert.Contains("A program is still running in a terminal there", w.Model.ConfirmText);
+        await w.Model.ConfirmCommand.ExecuteAsync(null);
+        Assert.Contains("Your changes to a.txt are not saved", w.Model.Message);
+        Assert.True(Directory.Exists(folder));
+        if (!OperatingSystem.IsWindows()) Assert.True(w.Model.Terminal!.IsBusy); // Not ended for nothing.
+        w.Model.DismissMessageCommand.Execute(null);
+
+        browser.Current!.Reload();
+        page.RemoveCommand.Execute(Item());
+        await w.Model.ConfirmCommand.ExecuteAsync(null);
+        Assert.Null(w.Model.Message);
+        Assert.False(Directory.Exists(folder));
+        Assert.Null(w.Model.Terminal);
+        w.Model.ShowTerminal = false;
     });
 
     [Fact]

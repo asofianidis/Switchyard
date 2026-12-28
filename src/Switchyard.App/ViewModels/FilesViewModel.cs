@@ -90,7 +90,9 @@ public sealed partial class FilesViewModel(Workspace workspace, Action<string> r
     partial void OnFilterChanged(string value) => Arrange();
 
     /// <summary>Names of files with changes that would be lost now. A worktree that was deleted took its files along.</summary>
-    public IReadOnlyList<string> Unsaved => [.. _unsaved.Values.Append(Current).OfType<OpenFile>().Distinct().Where(f => f.Unsaved && Directory.Exists(f.Folder)).Select(f => f.Name)];
+    public IReadOnlyList<string> Unsaved => [.. UnsavedFiles.Select(f => f.Name)];
+    public IReadOnlyList<string> UnsavedIn(IReadOnlyCollection<string> folders) => [.. UnsavedFiles.Where(f => folders.Contains(f.Folder)).Select(f => f.Name)];
+    IEnumerable<OpenFile> UnsavedFiles => _unsaved.Values.Append(Current).OfType<OpenFile>().Distinct().Where(f => f.Unsaved && Directory.Exists(f.Folder));
 
     Place Here => _places.TryGetValue(_folder ?? "", out var place) ? place : _places[_folder ?? ""] = new();
 

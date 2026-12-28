@@ -20,6 +20,8 @@ public sealed partial class WorktreeViewModel(ProjectWorktree worktree, IReadOnl
     public string Name => Worktree.Git.Branch ?? (Worktree.Git.Head is { Length: >= 7 } head ? $"No branch, at {head[..7]}" : "No branch");
     public string? Note => string.Join(", ", new[] { Worktree.IsProjectFolder ? "Project folder" : Worktree.Git.IsMain ? "Repository folder" : null, Worktree.Git.IsLocked ? "Locked" : null }.OfType<string>()) is { Length: > 0 } note ? note : null;
     public IReadOnlyList<WorktreeThread> Threads { get; } = threads;
+    /// <summary>Without those of called agents, like the list.</summary>
+    public int ThreadCount { get; } = threads.Count + Math.Max(more, 0);
     public string? More { get; } = more > 0 ? $"and {more} more" : null;
     public bool IsMissing { get; } = worktree.Git.IsMissing;
     public bool IsThere { get; } = !worktree.Git.IsMissing && !worktree.Git.IsBroken;
@@ -140,19 +142,32 @@ public sealed partial class WorktreesViewModel(MainViewModel main) : ObservableO
     void Remove(WorktreeViewModel item)
     {
         if (Project is not { } project || !item.CanRemove) return;
-        main.Ask(!item.IsMissing ? $"Remove {item.Path}, including ignored files such as .env? It stays if it has uncommitted changes." : $"{item.Path} is gone. Remove the worktree from git's list too? If you moved the folder, or its drive is not connected, it stops working as a worktree.", "Remove", async () =>
+        var threads = item.Worktree.Threads;
+        main.Ask((!item.IsMissing ? $"Remove {item.Path}, including ignored files such as .env? It stays if it has uncommitted changes." : $"{item.Path} is gone. Remove the worktree from git's list too? If you moved the folder, or its drive is not connected, it stops working as a worktree.") + About(item), "Remove", async () =>
         {
+            var delete = main.ConfirmOptionChosen;
             try
             {
                 // Looked at again, because a thread can have started there while the question was open.
                 if ((await main.Workspace.ListWorktreesAsync(project.Project)).FirstOrDefault(w => w.Path == item.Path) is { } now)
                 {
                     if (now.Kept is { } why) main.Report($"The worktree at {item.Path} was kept. {why}.");
-                    else await main.RemoveWorktreeAsync(project.Path, item.Path);
+                    else if (now.Threads.Except(threads).FirstOrDefault() is { } started) main.Report($"The worktree at {item.Path} was kept. “{started.Record.Title}” started there in the meantime.");
+                    else await main.RemoveWorktreeAsync(project.Path, item.Path, now.Threads, delete);
                 }
             }
             catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException) { main.Report($"The worktree at {item.Path} was kept. {e.Message}"); }
             await RefreshAsync();
         });
+        if (item.ThreadCount > 0) main.ConfirmOption = $"Also delete {(item.ThreadCount == 1 ? "the thread" : $"the {item.ThreadCount} threads")}, with those of the agents that {(item.ThreadCount == 1 ? "it" : "they")} called. This cannot be undone.{(main.Workspace.CalledBy(threads).Except(threads).Count(t => t.IsBusy) switch { 0 => "", 1 => " One of those agents is still working in another folder, and is stopped.", var n => $" {n} of those agents are still working in other folders, and are stopped." })}";
+    }
+
+    string About(WorktreeViewModel item)
+    {
+        var programs = main.CountPrograms(item.Path, item.Worktree.Threads) switch { 0 => "", 1 => "A program is still running in a terminal there, and is ended.", var n => $"Programs are still running in {n} terminals there, and are ended." };
+        if (item.ThreadCount == 0) return programs.Length > 0 ? $"\n\n{programs}" : "";
+        var one = item.ThreadCount == 1;
+        var working = (item.Worktree.Threads.Any(t => t.IsBusy) ? " Agents that are still working there are stopped, with those that they called." : "") + (programs.Length > 0 ? $" {programs}" : "");
+        return $"\n\n{(one ? "A thread works" : $"{item.ThreadCount} threads work")} there.{working} You can still read {(one ? "it" : "them")} afterwards, but not continue {(one ? "it" : "them")}.";
     }
 }
