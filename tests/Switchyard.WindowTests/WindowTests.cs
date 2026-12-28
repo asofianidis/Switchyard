@@ -1202,6 +1202,21 @@ public class WindowTests
     });
 
     [Fact]
+    public Task Changes_move_to_a_new_branch() => WindowHost.RunAsync(async w =>
+    {
+        await w.SendAsync("hello");
+        await w.UntilAsync(() => w.Thread is { IsBusy: false, Entries.Count: 2 }, "an answer");
+        File.WriteAllText(Path.Combine(w.Repo, "a.txt"), "changed\n");
+        var panel = w.Model.Repository;
+        await panel.RefreshAsync(force: true);
+        await w.PumpAsync();
+        await w.ClickAsync(w.Button("New branch from changes"));
+        await w.UntilAsync(() => panel is { Working: false, BranchName: "feature/change-a-txt" }, "the new branch");
+        w.Shot("branch-from-changes");
+        Assert.True(panel.HasChanges);
+    });
+
+    [Fact]
     public Task A_terminal_opens_in_the_threads_folder() => WindowHost.RunAsync(async w =>
     {
         await w.ClickAsync(w.Button("Terminal"));
