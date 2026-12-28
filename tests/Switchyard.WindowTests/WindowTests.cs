@@ -50,6 +50,60 @@ public class WindowTests
         Assert.DoesNotContain(w.All<TextBlock>(), t => t.Name is "Worked" or "ListedWorked");
     });
 
+    /// <summary>Made-up pull requests, by the folder of their project.</summary>
+    static readonly (string Project, string List, int Number, string Title, string Author, double Hours, string More)[] MockPullRequests =
+    [
+        ("web-shop", "mine", 214, "Add a search box to the product list", "alex-doe", 0.4, """ "reviewDecision":"APPROVED","statusCheckRollup":[{"name":"build","conclusion":"SUCCESS"},{"name":"test","conclusion":"SUCCESS"}] """),
+        ("payments-api", "mine", 87, "Retry payments that time out", "alex-doe", 5, """ "reviewDecision":"CHANGES_REQUESTED","statusCheckRollup":[{"name":"build","conclusion":"SUCCESS"},{"name":"test","conclusion":"FAILURE"}] """),
+        ("mobile-app", "mine", 42, "Try out the new navigation", "alex-doe", 50, """ "isDraft":true,"mergeable":"CONFLICTING" """),
+        ("payments-api", "asked", 91, "Fix rounding of refunds in other currencies", "sam-lee", 1, """ "reviewDecision":"REVIEW_REQUIRED","statusCheckRollup":[{"name":"build","conclusion":"SUCCESS"},{"name":"test","status":"IN_PROGRESS"}] """),
+        ("web-shop", "asked", 209, "Show delivery dates in the basket", "robin-k", 26, """ "reviewDecision":"REVIEW_REQUIRED","statusCheckRollup":[{"name":"build","conclusion":"SUCCESS"}] """),
+        ("web-shop", "other", 215, "Update the packages", "dana-m", 3, """ "statusCheckRollup":[{"name":"build","conclusion":"SUCCESS"}] """),
+        ("mobile-app", "other", 45, "Remember the last open tab", "sam-lee", 8, """ "reviewDecision":"APPROVED","statusCheckRollup":[{"name":"build","conclusion":"SUCCESS"}] """),
+        ("payments-api", "other", 79, "Move the logs to a structured format", "robin-k", 120, """ "isDraft":true,"statusCheckRollup":[{"name":"build","conclusion":"FAILURE"}] """),
+    ];
+
+    static ProcessResult MockGitHub(string path, IReadOnlyList<string> args)
+    {
+        if (args is not ["pr", "list", ..]) return new(1, "", "no pull requests found");
+        var list = args.Contains("--author") ? "mine" : args.Contains("review-requested:@me") ? "asked" : args.Contains("--head") ? "none" : null;
+        var project = Path.GetFileName(path);
+        return new(0, $"[{string.Join(',', MockPullRequests.Where(p => p.Project == project && (list is null || p.List == list)).Select(p => $$"""{"number":{{p.Number}},"title":"{{p.Title}}","url":"https://github.com/example/{{project}}/pull/{{p.Number}}","state":"OPEN","headRefName":"feature","baseRefName":"main","author":{"login":"{{p.Author}}"},"updatedAt":"{{DateTimeOffset.UtcNow.AddHours(-p.Hours):O}}",{{p.More}}}"""))}]", "");
+    }
+
+    [Fact]
+    public Task The_pull_requests_of_all_projects_have_a_page() => WindowHost.RunAsync(async w =>
+    {
+        w.Workspace.GitHub = new GitHubService((path, args, _) => Task.FromResult(MockGitHub(path, args)));
+        foreach (var name in new[] { "web-shop", "payments-api", "mobile-app" })
+        {
+            var path = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(w.Repo)!, name)).FullName;
+            Assert.True((await ProcessRunner.RunAsync("git", ["init", "-b", "main"], path)).Ok);
+            w.Model.AddProject(path);
+        }
+        await w.ClickAsync(w.Named<Button>("PullRequestsButton"));
+        await w.UntilAsync(() => w.Model.PullRequests is { Loading: false, HasLists: true }, "the lists");
+        Assert.False(w.Model.ShowThreads);
+        Assert.Null(w.Model.PullRequests.Problem);
+        List<string> inOrder = ["Yours", .. Titles("mine"), "Waiting for your review", .. Titles("asked"), "Others", .. Titles("other")];
+        Assert.Equal(inOrder, w.All<TextBlock>().Select(t => t.Text!).Where(inOrder.Contains));
+        w.Shot("pull-requests");
+        w.Model.Theme = AppTheme.Dark;
+        try { await w.PumpAsync(); w.Shot("pull-requests-dark"); }
+        finally { w.Model.Theme = AppTheme.System; }
+        w.Model.ToggleSettingsCommand.Execute(null);
+        Assert.False(w.Model.ShowPullRequests);
+        await w.ClickAsync(w.Named<Button>("PullRequestsButton"));
+        Assert.True(w.Model is { ShowPullRequests: true, ShowSettings: false });
+        w.Window.Width = 820;
+        await w.PumpAsync();
+        w.Shot("pull-requests-narrow");
+        w.Model.SelectCommand.Execute(w.Thread); // Also goes back when it was selected already.
+        Assert.True(w.Model.ShowThreads);
+
+        static IEnumerable<string> Titles(string list) => MockPullRequests.Where(p => p.List == list).OrderBy(p => p.Hours).Select(p => p.Title);
+    });
+
     [Fact]
     public Task Threads_show_the_icon_of_their_project() => WindowHost.RunAsync(async w =>
     {

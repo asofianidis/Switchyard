@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <InternalsVisibleTo Include="Switchyard.Tests" />
+    <InternalsVisibleTo Include="Switchyard.WindowTests" />
   </ItemGroup>
 </Project>

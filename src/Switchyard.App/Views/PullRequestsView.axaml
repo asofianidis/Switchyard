@@ -1,0 +1,59 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:c="using:Switchyard.App.Controls"
+             xmlns:vm="using:Switchyard.App.ViewModels" x:Class="Switchyard.App.Views.PullRequestsView" x:DataType="vm:PullRequestsViewModel" x:Name="Root">
+  <Border Classes="sheet">
+    <ScrollViewer>
+      <StackPanel MaxWidth="900" Margin="32,36,32,40" Spacing="24">
+        <DockPanel>
+          <Button DockPanel.Dock="Right" Classes="small" Content="Refresh" Command="{Binding RefreshCommand}" IsEnabled="{Binding !Loading}" />
+          <TextBlock DockPanel.Dock="Right" Text="Refreshing…" Classes="faint" VerticalAlignment="Center" Margin="0,0,10,0" IsVisible="{Binding Loading}" />
+          <TextBlock Text="Pull requests" FontSize="22" FontWeight="SemiBold" LetterSpacing="-0.3" />
+        </DockPanel>
+        <SelectableTextBlock x:Name="PullRequestsProblem" Text="{Binding Problem}" TextWrapping="Wrap" Foreground="{DynamicResource Halt}" IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <TextBlock x:Name="PullRequestsStatus" Text="{Binding Status}" Classes="faint" IsVisible="{Binding Status, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <ItemsControl ItemsSource="{Binding Sections}" IsVisible="{Binding HasLists}">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="26" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:PullRequestSection">
+              <StackPanel Spacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <TextBlock Text="{Binding Name}" Classes="section" />
+                  <TextBlock Text="{Binding Items.Count}" Classes="faint" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Text="{Binding Empty}" Classes="faint" IsVisible="{Binding !Items.Count}" />
+                <Border Classes="card" Padding="5" IsVisible="{Binding Items.Count}">
+                  <ItemsControl ItemsSource="{Binding Items}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:ListedPullRequest">
+                        <Grid ColumnDefinitions="*,Auto">
+                          <Button Classes="row" Padding="9,7" Command="{Binding #Root.((vm:PullRequestsViewModel)DataContext).OpenCommand}" CommandParameter="{Binding}" ToolTip.Tip="{Binding View.Branches, StringFormat='Open on GitHub: {0}'}" AutomationProperties.Name="{Binding Pr.Title}">
+                            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto">
+                              <c:ProjectBadge Grid.RowSpan="2" Size="20" ProjectName="{Binding Project.Name}" Picture="{Binding Project.Picture}" Margin="0,0,11,0" VerticalAlignment="Center" />
+                              <DockPanel Grid.Column="1">
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding Age}" Classes="faint" FontSize="11" Margin="12,0,0,0" />
+                                <TextBlock Text="{Binding Pr.Title}" TextTrimming="CharacterEllipsis" />
+                              </DockPanel>
+                              <DockPanel Grid.Row="1" Grid.Column="1" Margin="0,2,0,0">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="7" Margin="12,0,0,0">
+                                  <TextBlock Text="{Binding Note}" Classes="faint" FontSize="11" IsVisible="{Binding Note, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                  <Ellipse Classes="lamp" Classes.go="{Binding View.ChecksPassed}" Classes.halt="{Binding View.ChecksFailed}" Classes.caution="{Binding View.ChecksPending}" />
+                                  <TextBlock Text="{Binding View.ChecksLabel}" Classes="faint" FontSize="11" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding Detail}" Classes="faint" FontSize="11" TextTrimming="CharacterEllipsis" />
+                              </DockPanel>
+                            </Grid>
+                          </Button>
+                          <Button Grid.Column="1" Classes="small" Content="Start thread" Margin="8,0,5,0" VerticalAlignment="Center" Command="{Binding #Root.((vm:PullRequestsViewModel)DataContext).StartThreadCommand}" CommandParameter="{Binding}" ToolTip.Tip="Check it out in its own worktree" />
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </Border>
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock Text="{Binding LeftOut}" Classes="faint" TextWrapping="Wrap" IsVisible="{Binding LeftOut, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      </StackPanel>
+    </ScrollViewer>
+  </Border>
+</UserControl>

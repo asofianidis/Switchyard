@@ -23,6 +23,7 @@ public sealed partial record PullRequest(int Number, string Title, string Url, s
     public IReadOnlyList<ReviewThread> Threads { get; init; } = [];
     public bool AutoMerge { get; init; }
     public DateTimeOffset? MergedAt { get; init; }
+    public DateTimeOffset UpdatedAt { get; init; }
     public int Additions { get; init; }
     public int Deletions { get; init; }
     public IReadOnlyList<PullRequestCheck> Checks { get; init; } = [];
@@ -57,6 +58,11 @@ public sealed record PullRequestExtras(IReadOnlyList<string> Reviewers, IReadOnl
     public static PullRequestExtras None { get; } = new([], [], []);
 }
 
+/// <summary>The open pull requests of a repository, by what they are to the user. Each is in one list only.</summary>
+/// <param name="ToReview">The user, or a team of theirs, was asked for a review and has not given it.</param>
+/// <param name="More">Whether there are others that were left out.</param>
+public sealed record SortedPullRequests(IReadOnlyList<PullRequest> Mine, IReadOnlyList<PullRequest> ToReview, IReadOnlyList<PullRequest> Others, bool More);
+
 public sealed record Issue(int Number, string Title, string Author, DateTimeOffset UpdatedAt);
 
 /// <summary>Lines of a pull request's diff. Removed ones are numbered as in the old file.</summary>
@@ -69,7 +75,7 @@ public sealed class GitHubException(string message) : Exception(message);
 /// <summary>GitHub through the user's signed-in `gh`, so Switchyard never holds a token.</summary>
 public sealed class GitHubService(Func<string, IReadOnlyList<string>, string?, Task<ProcessResult>>? run = null)
 {
-    const string Summary = "number,title,url,state,isDraft,headRefName,baseRefName,author,reviewDecision,mergeable,additions,deletions,statusCheckRollup,isCrossRepository,headRefOid,autoMergeRequest,mergedAt,id";
+    const string Summary = "number,title,url,state,isDraft,headRefName,baseRefName,author,reviewDecision,mergeable,additions,deletions,statusCheckRollup,isCrossRepository,headRefOid,autoMergeRequest,mergedAt,updatedAt,id";
     static readonly Dictionary<string, string> Quiet = new() { ["GH_PROMPT_DISABLED"] = "1", ["GH_NO_UPDATE_NOTIFIER"] = "1", ["NO_COLOR"] = "1", ["GIT_TERMINAL_PROMPT"] = "0" };
 
     string? _me;
@@ -145,6 +151,26 @@ public sealed class GitHubService(Func<string, IReadOnlyList<string>, string?, T
 
     public async Task<IReadOnlyList<PullRequest>> ListOpenAsync(string path) =>
         (Parse(await RunAsync(path, ["pr", "list", "--limit", "50", "--json", Summary])) as JsonArray)?.OfType<JsonObject>().Select(Read).ToList() ?? [];
+
+    const int MostListed = 100;
+
+    /// <summary>Null when the repository has no remote. GitHub decides whose they are, so this also works where the user has another name, as on GitHub Enterprise.</summary>
+    public async Task<SortedPullRequests?> ListSortedAsync(string path)
+    {
+        async Task<List<PullRequest>> List(params string[] which) =>
+            (Parse(await RunAsync(path, ["pr", "list", .. which, "--limit", $"{MostListed}", "--json", Summary])) as JsonArray)?.OfType<JsonObject>().Select(Read).Where(p => p.IsOpen).ToList() ?? [];
+        try
+        {
+            // A request goes away once the review is submitted, and comes back when the author asks again.
+            var (all, mine, asked) = (List(), List("--author", "@me"), List("--search", "review-requested:@me"));
+            await Task.WhenAll(all, mine, asked);
+            var own = mine.Result.Select(p => p.Number).ToHashSet();
+            var toReview = asked.Result.Where(p => !own.Contains(p.Number)).ToList();
+            var known = own.Concat(toReview.Select(p => p.Number)).ToHashSet();
+            return new(mine.Result, toReview, [.. all.Result.Where(p => !known.Contains(p.Number))], all.Result.Count == MostListed);
+        }
+        catch (GitHubException e) when (e.Message.Contains("no git remotes found", StringComparison.OrdinalIgnoreCase)) { return null; }
+    }
 
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _defaults = new();
 
@@ -241,6 +267,7 @@ public sealed class GitHubService(Func<string, IReadOnlyList<string>, string?, T
         HeadCommit = p.Str("headRefOid"),
         NodeId = p.Str("id"),
         MergedAt = p.Str("mergedAt") is { Length: > 0 } merged ? Date(merged) : null,
+        UpdatedAt = Date(p.Str("updatedAt")),
         AutoMerge = p.Obj("autoMergeRequest") is not null,
         Additions = (int)(p.Long("additions") ?? 0),
         Deletions = (int)(p.Long("deletions") ?? 0),

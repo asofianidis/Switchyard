@@ -52,7 +52,7 @@ public sealed partial class MainWindow : Window
         base.OnDataContextChanged(e);
         if (Model is not { } model) return;
         ShowPanel(model);
-        model.PropertyChanged += (_, change) => { if (change.PropertyName is nameof(MainViewModel.ShowPanel) or nameof(MainViewModel.Selected) or nameof(MainViewModel.ShowSettings)) ShowPanel(model); };
+        model.PropertyChanged += (_, change) => { if (change.PropertyName is nameof(MainViewModel.ShowPanel) or nameof(MainViewModel.Selected) or nameof(MainViewModel.ShowThreads)) ShowPanel(model); };
         ShowTerminal(model);
         model.PropertyChanged += (_, change) => { if (change.PropertyName == nameof(MainViewModel.Terminal)) ShowTerminal(model); };
         model.PropertyChanged += (_, change) => { if (change.PropertyName == nameof(MainViewModel.Picker)) Dispatcher.UIThread.Post(() => { if (model.Picker is null) model.ActivePane.Focus(); else PickerFilter.Focus(); }, DispatcherPriority.Background); };
@@ -68,7 +68,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Messages stay clear of the panel, where a web page would cover them.</summary>
-    void MoveMessages() => Away.Margin = Alert.Margin = new Thickness(20, 58, 20 + (Model?.ShowSettings == true ? 0 : Layout.ColumnDefinitions[2].Width.Value), 20);
+    void MoveMessages() => Away.Margin = Alert.Margin = new Thickness(20, 58, 20 + (Model?.ShowThreads == false ? 0 : Layout.ColumnDefinitions[2].Width.Value), 20);
 
     void ShowTerminal(MainViewModel model)
     {
@@ -105,7 +105,7 @@ public sealed partial class MainWindow : Window
         var command = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         if (Model is { Comparison: not null, ConfirmText: null } comparing && e.Key == Key.Escape) { comparing.Comparison = null; e.Handled = true; }
         if (Model is not { Picker: null, Comparison: null } model) return;
-        if (e is { KeyModifiers: KeyModifiers.Control, Key: Key.OemTilde } && !model.ShowSettings)
+        if (e is { KeyModifiers: KeyModifiers.Control, Key: Key.OemTilde } && model.ShowThreads)
         {
             model.ToggleTerminalCommand.Execute(null);
             if (model.ShowTerminal) Dispatcher.UIThread.Post(() => Shell.Focus(), DispatcherPriority.Background);
@@ -121,11 +121,11 @@ public sealed partial class MainWindow : Window
             case Key.S when Panel.IsEditing: model.Repository.Browser.SaveCommand.Execute(null); break;
             case Key.N: model.NewThread(null); break;
             case Key.K: SearchBox.Focus(); SearchBox.SelectAll(); break;
-            case Key.L when !model.ShowSettings: model.ActivePane.ChooseModel(); break;
-            case Key.F when !model.ShowSettings: model.ActivePane.Find(); break;
-            case Key.D when !model.ShowSettings: model.Split(); break;
-            case Key.W when model.Panes.Count > 1 && !model.ShowSettings: model.ClosePane(model.ActivePane); break;
-            case >= Key.D1 and <= Key.D4 when !model.ShowSettings && e.Key - Key.D1 < model.Panes.Count: model.Activate(model.Panes[e.Key - Key.D1]); model.ActivePane.Focus(); break;
+            case Key.L when model.ShowThreads: model.ActivePane.ChooseModel(); break;
+            case Key.F when model.ShowThreads: model.ActivePane.Find(); break;
+            case Key.D when model.ShowThreads: model.Split(); break;
+            case Key.W when model.Panes.Count > 1 && model.ShowThreads: model.ClosePane(model.ActivePane); break;
+            case >= Key.D1 and <= Key.D4 when model.ShowThreads && e.Key - Key.D1 < model.Panes.Count: model.Activate(model.Panes[e.Key - Key.D1]); model.ActivePane.Focus(); break;
             case Key.E: model.OpenInEditorCommand.Execute(null); break;
             case Key.OemPlus or Key.Add: model.ZoomInCommand.Execute(null); break;
             case Key.OemMinus or Key.Subtract: model.ZoomOutCommand.Execute(null); break;

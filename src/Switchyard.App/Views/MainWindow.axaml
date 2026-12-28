@@ -180,6 +180,7 @@
         </ScrollViewer>
         <StackPanel Grid.Row="3" Margin="10,8,8,10" Spacing="1">
           <Button Classes="row" Padding="8,6" Command="{Binding OpenUpdateCommand}" IsVisible="{Binding Update, Converter={x:Static ObjectConverters.IsNotNull}}" ToolTip.Tip="Opens the download page"><StackPanel Orientation="Horizontal" Spacing="9"><c:Icon Kind="ArrowDown" Classes="accent" /><TextBlock Text="{Binding Update.Name, StringFormat='Version {0} is available', FallbackValue=''}" Foreground="{DynamicResource Link}" /></StackPanel></Button>
+          <Button x:Name="PullRequestsButton" Classes="row" Padding="8,6" Classes.selected="{Binding ShowPullRequests}" Command="{Binding TogglePullRequestsCommand}" ToolTip.Tip="Open pull requests of all projects"><StackPanel Orientation="Horizontal" Spacing="9"><c:Icon Kind="PullRequest" Classes="faint" /><TextBlock Text="Pull requests" Classes="soft" /></StackPanel></Button>
           <Button Classes="row" Padding="8,6" Click="AddProject_Click"><StackPanel Orientation="Horizontal" Spacing="9"><c:Icon Kind="FolderPlus" Classes="faint" /><TextBlock Text="Add project" Classes="soft" /></StackPanel></Button>
           <Button Classes="row" Padding="8,6" Classes.selected="{Binding ShowSettings}" Command="{Binding ToggleSettingsCommand}" HotKey="{OnPlatform 'Ctrl+OemComma', macOS='Meta+OemComma'}"><StackPanel Orientation="Horizontal" Spacing="9"><c:Icon Kind="Settings" Classes="faint" /><TextBlock Text="Settings" Classes="soft" /></StackPanel></Button>
         </StackPanel>
@@ -187,7 +188,7 @@
     </Border>
 
     <Panel Grid.Column="1" Margin="0,8,8,8">
-      <Grid x:Name="Layout" ColumnDefinitions="*,Auto,Auto" RowDefinitions="*,Auto,Auto" IsVisible="{Binding !ShowSettings}">
+      <Grid x:Name="Layout" ColumnDefinitions="*,Auto,Auto" RowDefinitions="*,Auto,Auto" IsVisible="{Binding ShowThreads}">
         <ItemsControl ItemsSource="{Binding Panes}">
           <ItemsControl.ItemsPanel><ItemsPanelTemplate><c:PaneGrid /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
@@ -232,6 +233,7 @@
         </Panel>
       </Grid>
       <v:SettingsView IsVisible="{Binding ShowSettings}" />
+      <v:PullRequestsView DataContext="{Binding PullRequests}" IsVisible="{Binding #Root.((vm:MainViewModel)DataContext).ShowPullRequests}" />
       <Border x:Name="Away" Classes="floating" IsVisible="{Binding AwayText, Converter={x:Static ObjectConverters.IsNotNull}}" VerticalAlignment="Top" HorizontalAlignment="Center" MaxWidth="620" Margin="20,58" Padding="16,9,9,9">
         <DockPanel>
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4" Margin="12,0,0,0" VerticalAlignment="Center">
