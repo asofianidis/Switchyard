@@ -293,7 +293,7 @@ public class WorktreeTests
         Assert.DoesNotContain(all, w => w.Threads.Contains(waiting));
         var own = Assert.Single(all, w => w.Threads.Contains(thread));
         Assert.Equal(thread.Record.WorktreePath, own.Path); // Not as git spells it, or a second thread there would not count as sharing it.
-        Assert.Contains("Threads work here", own.Kept);
+        Assert.Null(own.Kept);
         ProjectWorktree Named(string? branch) => Assert.Single(all, w => w.Git.Branch == branch);
         Assert.Null(Named("by-hand").Kept);
         Assert.Null(Named(null).Kept);
@@ -311,6 +311,147 @@ public class WorktreeTests
         await workspace.DeleteThreadAsync(thread);
         foreach (var left in (await workspace.ListWorktreesAsync(host.Project)).Where(w => w.Kept is null)) await workspace.Git.RemoveWorktreeAsync(path, left.Path);
         Assert.Equal(["locked", "main", "other-project"], (await workspace.ListWorktreesAsync(host.Project)).Select(w => w.Git.Branch).Order());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_worktree_can_be_removed_while_threads_work_in_it(bool delete)
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var first = await StartAsync(host);
+        var path = first.WorkingDirectory;
+        ThreadController Join() => host.Workspace.CreateThread(host.Project.Id, "codex", null, null, PermissionMode.Ask, true, path);
+        var (archived, busy) = (Join(), Join());
+        archived.SetArchived(true);
+        busy.Send(new Prompt("slow", []));
+        await WaitAsync(() => Said(busy).Contains("working"));
+        var model = new MainViewModel(host.Workspace);
+        model.Select(model.ViewOf(first)!);
+        model.ShowWorktreesOfCommand.Execute(model.Projects[0]);
+        await model.Worktrees.RefreshAsync();
+        WorktreeViewModel Item() => model.Worktrees.Items.Single(i => i.Path == path);
+        async Task RemoveAsync()
+        {
+            model.Worktrees.RemoveCommand.Execute(Item());
+            Assert.Contains("3 threads", model.ConfirmText);
+            Assert.NotNull(model.ConfirmOption);
+            model.ConfirmOptionChosen = delete;
+            await model.ConfirmCommand.ExecuteAsync(null);
+        }
+
+        // Nothing is stopped or deleted for a worktree that stays.
+        var file = Path.Combine(path, "new.txt");
+        await File.WriteAllTextAsync(file, "x");
+        await RemoveAsync();
+        Assert.Contains("uncommitted changes", model.Message);
+        Assert.True(busy.IsBusy);
+        Assert.Equal(3, host.Workspace.Threads.Count());
+        File.Delete(file);
+        model.DismissMessageCommand.Execute(null);
+
+        // One that started while the question was open was not part of it.
+        model.Worktrees.RemoveCommand.Execute(Item());
+        var late = Join();
+        await model.ConfirmCommand.ExecuteAsync(null);
+        Assert.Contains("in the meantime", model.Message);
+        Assert.True(Directory.Exists(path));
+        await host.Workspace.DeleteThreadAsync(late);
+        await model.Worktrees.RefreshAsync();
+        model.DismissMessageCommand.Execute(null);
+
+        await RemoveAsync();
+        Assert.Null(model.Message);
+        Assert.False(Directory.Exists(path));
+        Assert.False(busy.IsBusy);
+        Assert.True(model.ShowWorktrees);
+        Assert.DoesNotContain(model.Worktrees.Items, i => i.Path == path);
+        Assert.Equal(delete ? 0 : 3, host.Workspace.Threads.Count());
+        Assert.Equal(delete, model.ViewOf(first) is null);
+        if (!delete) Assert.False(host.Workspace.CanRemoveWorktree(first.Record)); // There is nothing left to offer.
+    }
+
+    [Fact]
+    public async Task A_thread_that_starts_during_the_removal_keeps_the_worktree()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var first = await StartAsync(host);
+        var path = first.WorkingDirectory;
+        var late = host.Workspace.CreateThread(host.Project.Id, "codex", null, null, PermissionMode.Ask, true, path);
+        var model = new MainViewModel(host.Workspace);
+        await model.RemoveWorktreeAsync(host.Project.Path, path, [first], true); // As it was before the other one started.
+        Assert.Contains("in the meantime", model.Message);
+        Assert.True(Directory.Exists(path));
+        Assert.Equal([first, late], host.Workspace.Threads.OrderBy(t => t.Record.CreatedAt));
+    }
+
+    [Theory]
+    [InlineData("commits")]
+    [InlineData("submodule")]
+    public async Task Agents_go_on_when_git_would_keep_the_worktree(string reason)
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var thread = await StartAsync(host);
+        var path = thread.WorkingDirectory;
+        if (reason == "commits")
+        {
+            await GitAsync(path, "checkout", "--detach");
+            await GitAsync(path, "commit", "--allow-empty", "-m", "on no branch");
+        }
+        else
+        {
+            await GitAsync(path, "update-index", "--add", "--cacheinfo", $"160000,{await GitAsync(path, "rev-parse", "HEAD")},lib");
+            Directory.CreateDirectory(Path.Combine(path, "lib"));
+            await GitAsync(path, "commit", "-m", "a submodule");
+        }
+        thread.Send(new Prompt("slow", []));
+        await WaitAsync(() => Said(thread).Contains("working"));
+        var model = new MainViewModel(host.Workspace);
+        await model.RemoveWorktreeAsync(host.Project.Path, path, [thread], true);
+        Assert.Contains(reason, model.Message);
+        Assert.True(thread.IsBusy);
+        Assert.True(Directory.Exists(path));
+        await thread.StopAsync();
+    }
+
+    [Fact]
+    public async Task Deleting_a_thread_can_clear_the_entry_of_its_missing_worktree()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var thread = await StartAsync(host);
+        await Workspace.DeleteAsync(thread.WorkingDirectory);
+        Assert.True(host.Workspace.CanRemoveWorktree(thread.Record));
+        var model = new MainViewModel(host.Workspace);
+        model.DeleteThreadCommand.Execute(model.ViewOf(thread)!);
+        Assert.Contains("already gone", model.ConfirmOption);
+        model.ConfirmOptionChosen = true;
+        await model.ConfirmCommand.ExecuteAsync(null);
+        Assert.Null(model.Message);
+        Assert.Single(await host.Workspace.Git.ListWorktreesAsync(host.Project.Path));
+        Assert.False(host.Workspace.CanRemoveWorktree(thread.Record));
+    }
+
+    [Fact]
+    public async Task The_question_tells_of_called_agents_that_work_elsewhere()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var thread = await StartAsync(host);
+        var called = host.Thread("codex");
+        called.Record.ParentId = thread.Record.Id;
+        called.Send(new Prompt("slow", []));
+        await WaitAsync(() => Said(called).Contains("working"));
+        var model = new MainViewModel(host.Workspace);
+        model.ShowWorktreesOfCommand.Execute(model.Projects[0]);
+        await model.Worktrees.RefreshAsync();
+        model.Worktrees.RemoveCommand.Execute(model.Worktrees.Items.Single(i => i.Path == thread.WorkingDirectory));
+        Assert.DoesNotContain("still working", model.ConfirmText);
+        Assert.Contains("still working in another folder", model.ConfirmOption);
+        await called.StopAsync();
     }
 
     [Fact]

@@ -43,7 +43,8 @@ public class WorktreeNameTests
     {
         await using var host = new TestHost();
         await host.InitRepoAsync();
-        if (!stop) host.Workspace.BranchNamePatience = TimeSpan.FromSeconds(3);
+        // Without the stop, it would go on for the whole minute that the agent hangs.
+        host.Workspace.BranchNamePatience = stop ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(3);
         // The thread's own title comes from another agent, which would hang as well.
         host.Workspace.SetTextModel("claude", null);
         var thread = host.Thread("acp", worktree: true);
@@ -54,7 +55,7 @@ public class WorktreeNameTests
         thread.Send(new Prompt(text, []));
         await WaitAsync(() => File.Exists(file) && new FileInfo(file).Length > 0);
         await thread.StopAsync();
-        await WaitAsync(() => !thread.IsBusy, 10);
+        await WaitAsync(() => !thread.IsBusy, 45); // The worktree is still made, which takes many programs, and Windows can be slow to start them.
         Assert.Equal(TurnOutcome.Interrupted, thread.LastOutcome);
     }
 

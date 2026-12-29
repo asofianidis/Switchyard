@@ -14,7 +14,7 @@ public sealed record UnusedWorktree(string ProjectName, string Repository, strin
 /// <summary>A worktree of a project's repository, and the threads that work in it, the latest used first.</summary>
 /// <param name="Path">Spelled as the threads do, where there are any.</param>
 /// <param name="Owner">The project whose own folder it is, if any.</param>
-/// <param name="Kept">Why it cannot be removed. Null when it can.</param>
+/// <param name="Kept">Why it cannot be removed. Null when it can, also while threads work in it.</param>
 public sealed record ProjectWorktree(Worktree Git, string Path, bool IsProjectFolder, Project? Owner, IReadOnlyList<ThreadController> Threads, string? Kept)
 {
     /// <summary>The repository's own folder belongs to no thread, so a thread there needs it to be a project.</summary>
@@ -168,6 +168,15 @@ public sealed class Workspace : IAsyncDisposable
 
     /// <summary>An agent started a thread. Raised from any thread, before its first message.</summary>
     public event Action<ThreadController>? ChildCreated;
+
+    /// <summary>Those that the threads' agents called, and that these called in turn.</summary>
+    public IReadOnlyList<ThreadController> CalledBy(IEnumerable<ThreadController> threads)
+    {
+        var found = new List<ThreadController>();
+        void Add(ThreadController thread) { foreach (var child in ChildrenOf(thread.Record.Id)) if (!found.Contains(child)) { found.Add(child); Add(child); } }
+        foreach (var thread in threads) Add(thread);
+        return found;
+    }
 
     public ThreadController? FindThread(string id) => _threads.GetValueOrDefault(id);
     public IEnumerable<ThreadController> ChildrenOf(string threadId) => Threads.Where(t => t.Record.ParentId == threadId).OrderBy(t => t.Record.CreatedAt);
@@ -480,8 +489,10 @@ public sealed class Workspace : IAsyncDisposable
         return Git.CreateWorktreeAsync(project.Path, WorktreeDirectory(project, name), $"switchyard/{name}", record.WorktreeBase);
     }
 
-    /// <summary>Only folders that Switchyard made, and that no other thread works in.</summary>
-    public bool CanRemoveWorktree(ThreadRecord record) => record.WorktreePath is { } path && IsOurs(path) && Threads.All(t => t.Record == record || t.Record.ParentId == record.Id || t.Record.WorktreePath != path);
+    /// <summary>Only folders that Switchyard made, that are still there or that git still lists, and that no other thread works in.</summary>
+    public bool CanRemoveWorktree(ThreadRecord record) => record.WorktreePath is { } path && IsOurs(path)
+        && Threads.All(t => t.Record == record || t.Record.ParentId == record.Id || t.Record.WorktreePath != path)
+        && (Directory.Exists(path) || FindProject(record.ProjectId) is { } project && GitService.HasWorktreeEntry(project.Path, path));
 
     string WorktreeHome => Path.Combine(Store.Home, "worktrees");
     bool IsOurs(string path) => path.StartsWith(WorktreeHome + Path.DirectorySeparatorChar, StringComparison.Ordinal);
@@ -561,7 +572,6 @@ public sealed class Workspace : IAsyncDisposable
                     : inside.FirstOrDefault() is { } other ? $"This is the folder of the project {other.Name}"
                     : worktree.IsLocked ? "It is locked. Unlock it with git worktree unlock first"
                     : worktree.IsBroken ? "Its .git file is gone. Delete what is left of the folder first"
-                    : here.Count > 0 ? "Threads work here. Delete them first, also archived ones"
                     : null;
                 found.Add(new ProjectWorktree(worktree, owner?.Path ?? spelled.GetValueOrDefault(key, worktree.Path), key == own, owner, here, kept));
             }

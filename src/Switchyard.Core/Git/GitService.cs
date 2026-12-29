@@ -671,6 +671,41 @@ public sealed class GitService
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
     }
 
+    /// <summary>Tells early whether a worktree would be kept, before anything that works in it is ended for the removal.</summary>
+    /// <exception cref="GitException">Why it would be kept.</exception>
+    public async Task CheckRemovableAsync(string directory)
+    {
+        if (!Directory.Exists(directory)) return;
+        if ((await GetStatusAsync(directory)).Files.Count > 0) throw new GitException("It has uncommitted changes.");
+        if (Lines(await RunAsync(directory, ["ls-files", "--stage"])).Any(l => l.StartsWith("160000 ", StringComparison.Ordinal))) throw new GitException("It has submodules, and git does not remove worktrees that do.");
+        await CheckCommitsAsync(directory);
+    }
+
+    /// <summary>Returns the branch of a worktree. Without one, some branch or tag has to hold its commits.</summary>
+    async Task<string?> CheckCommitsAsync(string directory)
+    {
+        if (await TryAsync(directory, ["symbolic-ref", "--quiet", "--short", "HEAD"]) is { Ok: true } head) return head.Output.Trim();
+        if ((await RunAsync(directory, ["for-each-ref", "--count=1", "--contains", "HEAD"])).Trim().Length == 0)
+            throw new GitException("The worktree has commits that are on no branch.");
+        return null;
+    }
+
+    /// <summary>Whether the repository still has an entry for a worktree, also when the worktree's folder is gone. Does not start git.</summary>
+    public static bool HasWorktreeEntry(string repository, string worktree)
+    {
+        try
+        {
+            var key = GetCheckoutKey(repository); // The folder with .git in it, or what the .git file of a linked worktree names.
+            var shared = Path.Combine(key, ".git");
+            if (!Directory.Exists(shared)) shared = File.Exists(Path.Combine(key, "commondir")) ? Path.GetFullPath(File.ReadAllText(Path.Combine(key, "commondir")).Trim(), key) : key;
+            var entries = Path.Combine(shared, "worktrees");
+            var wanted = WithoutLinks(Path.GetFullPath(worktree));
+            return Directory.Exists(entries) && Directory.GetDirectories(entries).Select(e => (Entry: e, File: Path.Combine(e, "gitdir"))).Where(e => File.Exists(e.File))
+                .Any(e => Path.GetDirectoryName(Path.GetFullPath(File.ReadAllText(e.File).Trim(), e.Entry)) is { } folder && WithoutLinks(folder) == wanted);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return false; }
+    }
+
     /// <summary>
     /// Refuses when that would lose work: git itself checks for uncommitted files, and commits that no
     /// branch or tag holds are checked here. The branch goes too, but only once it is fully merged.
@@ -680,9 +715,7 @@ public sealed class GitService
         string? branch = null;
         if (Directory.Exists(directory))
         {
-            branch = (await TryAsync(directory, ["symbolic-ref", "--quiet", "--short", "HEAD"])) is { Ok: true } head ? head.Output.Trim() : null;
-            if (branch is null && (await RunAsync(directory, ["for-each-ref", "--count=1", "--contains", "HEAD"])).Trim().Length == 0)
-                throw new GitException("The worktree has commits that are on no branch.");
+            branch = await CheckCommitsAsync(directory);
         }
         else
         {
