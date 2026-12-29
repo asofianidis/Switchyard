@@ -212,7 +212,12 @@ sealed class CodexSession : IAgentSession
         var parameters = new JsonObject { ["cwd"] = _options.WorkingDirectory, ["approvalPolicy"] = Policy.Approval, ["sandbox"] = Policy.Sandbox };
         parameters["approvalsReviewer"] = _mode == PermissionMode.Auto ? "auto_review" : "user"; // Always named, because Codex may pick its own reviewer otherwise.
         if (Model is { } model) parameters["model"] = model;
-        if (_options.OneQuestion) parameters["ephemeral"] = true;
+        if (_options.OneQuestion)
+        {
+            parameters["ephemeral"] = true;
+            parameters["baseInstructions"] = SessionOptions.WriterInstructions;
+            parameters["config"] = WithoutExtras();
+        }
         else if (Policy.Approval == "on-request") parameters["developerInstructions"] = $"{await OwnInstructionsAsync(ct)}\n\n{AskFirst}".Trim();
         if (_options.Tools is { } tools)
             parameters["config"] = new JsonObject
@@ -239,6 +244,14 @@ sealed class CodexSession : IAgentSession
         catch (AgentException) { /* The picker keeps its earlier list. */ }
         _ = LoadSkillsAsync();
     }
+
+    /// <summary>Leaves out what one question has no use for. AGENTS.md is still sent, as it can say how to write commits. Codex ignores settings that it does not know.</summary>
+    static JsonObject WithoutExtras() => new()
+    {
+        ["include_permissions_instructions"] = false, ["include_apps_instructions"] = false, ["include_environment_context"] = false, ["skills.include_instructions"] = false,
+        ["agents.enabled"] = false, ["web_search"] = "disabled",
+        ["features.shell_tool"] = false, ["features.apps"] = false, ["features.goals"] = false, ["features.image_generation"] = false, ["features.sleep_tool"] = false,
+    };
 
     /// <summary>What the user's settings for Codex tell it, which Switchyard's own words would replace.</summary>
     async Task<string?> OwnInstructionsAsync(CancellationToken ct)

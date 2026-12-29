@@ -8,6 +8,9 @@ public sealed record AcpLaunch(IReadOnlyList<string> Commands, IReadOnlyList<str
 {
     /// <summary>The agent can tell its models before a conversation starts, when it says hello.</summary>
     public bool ListsModels { get; init; }
+
+    /// <summary>What the vendor takes as "_meta" of a new session, to leave out what one question has no use for.</summary>
+    public Func<JsonObject>? ForOneQuestion { get; init; }
 }
 
 /// <summary>
@@ -245,6 +248,7 @@ sealed partial class AcpSession : IAgentSession
             try { return await _peer.RequestAsync(method, parameters, TimeSpan.FromMinutes(2), ct); }
             finally { _replaying = false; }
         }
+        if (_options.OneQuestion && _launch.ForOneQuestion is { } brief) parameters["_meta"] = brief();
         var result = await _peer.RequestAsync("session/new", parameters, TimeSpan.FromMinutes(2), ct);
         _sessionId = result.Str("sessionId") ?? throw new AgentException($"{_info.Name} did not return a session id.");
         return result;

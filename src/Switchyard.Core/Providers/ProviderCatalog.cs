@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+
 namespace Switchyard.Core.Providers;
 
 public sealed class ProviderCatalog
@@ -24,11 +26,21 @@ public sealed class ProviderCatalog
                 LoginCommand = "grok login",
                 InstallHint = "Install the Grok CLI; see https://docs.grok.com",
                 DocsUrl = "https://docs.grok.com/build/cli/headless-scripting",
-            }, new AcpLaunch(["grok"], ["agent", "stdio"], "cached_token", ["XAI_API_KEY"]) { ListsModels = true }, settings),
+            }, new AcpLaunch(["grok"], ["agent", "stdio"], "cached_token", ["XAI_API_KEY"]) { ListsModels = true, ForOneQuestion = GrokAsWriter }, settings),
             .. settings.CustomAgents.Select(a => new AcpDriver(new DriverInfo(a.Id, a.Name, "Custom ACP agent", "#7A8CA3"),
                 new AcpLaunch([a.Command], a.Arguments, null, []), settings)),
         ];
     }
+
+    /// <summary>
+    /// Grok takes an empty list of tools for its usual ones, and ignores names it does not know. So one tool is allowed, and then taken away.
+    /// AGENTS.md is still sent, as it can say how to write commits.
+    /// </summary>
+    static JsonObject GrokAsWriter() => new()
+    {
+        ["systemPromptOverride"] = SessionOptions.WriterInstructions,
+        ["agentProfile"] = new JsonObject { ["name"] = "writer", ["description"] = "Writes a short text", ["tools"] = new JsonArray("todo_write"), ["disallowedTools"] = new JsonArray("todo_write") },
+    };
 
     public ProviderCatalog(IReadOnlyList<IAgentDriver> drivers) => Drivers = drivers;
 

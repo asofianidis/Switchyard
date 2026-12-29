@@ -26,6 +26,8 @@ string[] skills = [];
 var turns = 0;
 var settings = "";
 var told = "";
+var extras = "";
+var brief = false; // Only asked to write, without the instructions and tools for work on code.
 var asks = false;
 var reviewer = "";
 long next = 100;
@@ -187,11 +189,12 @@ async Task<string> Turn(string text)
         }
         // Asks for something first, as an agent might that ignores the request. Only a refusal gets a message.
         if (!codex && (await Ask("session/request_permission", new JsonObject { ["sessionId"] = "s1", ["toolCall"] = new JsonObject { ["toolCallId"] = "c1", ["title"] = "Look" }, ["options"] = new JsonArray(new JsonObject { ["optionId"] = "yes", ["name"] = "Allow", ["kind"] = "allow_once" }) }))!["outcome"]!["optionId"] is not null) return "refusal";
-        Say(FakeClaude.CommitMessage(text));
+        Say(codex && !brief ? "It has long instructions" : FakeClaude.CommitMessage(text));
         return "end_turn";
     }
     if (FakeClaude.Written(text) is { } written) { Say(written); return "end_turn"; }
     if (text.StartsWith("$tidy")) { Say(string.Join(" ", skills)); return "end_turn"; }
+    if (text.EndsWith("which extras")) { Say(extras.Length > 0 ? extras : "none"); return "end_turn"; }
     if (text.EndsWith("which model")) { Say(string.Join(",", chosen)); return "end_turn"; }
     if (text == "plan" && codex)
     {
@@ -252,6 +255,9 @@ while (Console.In.ReadLine() is { } line)
             asks = p!["clientCapabilities"]?["elicitation"]?["form"] is not null;
             Reply(new JsonObject { ["protocolVersion"] = 1, ["agentCapabilities"] = new JsonObject { ["loadSession"] = true, ["sessionCapabilities"] = new JsonObject { ["list"] = new JsonObject() } }, ["authMethods"] = new JsonArray() });
             break;
+        case "session/new" when p!["_meta"] is { } meta && extras.Length == 0:
+            extras = meta.ToJsonString();
+            goto case "session/new";
         case "session/new" when p!["mcpServers"] is JsonArray { Count: > 0 } given && FakeTools.Server is null:
             FakeTools.Use(given[0], given[0]!["env"]);
             goto case "session/new";
@@ -280,7 +286,7 @@ while (Console.In.ReadLine() is { } line)
         case "session/prompt":
             _ = Task.Run(async () => Reply(new JsonObject { ["stopReason"] = await Turn(TextOf(p!["prompt"]!)) }));
             break;
-        case "thread/start" or "thread/resume": if (p!["config"]?["mcp_servers.switchyard"] is { } own) FakeTools.Use(own, own["env"]); told = p["developerInstructions"]?.GetValue<string>() ?? ""; reviewer = p["approvalsReviewer"]?.GetValue<string>() ?? ""; Reply(new JsonObject { ["model"] = "h", ["thread"] = new JsonObject { ["id"] = "t1" } }); break;
+        case "thread/start" or "thread/resume": if (p!["config"]?["mcp_servers.switchyard"] is { } own) FakeTools.Use(own, own["env"]); told = p["developerInstructions"]?.GetValue<string>() ?? ""; brief = p["baseInstructions"] is not null && p["config"]?["agents.enabled"]?.GetValue<bool>() == false; reviewer = p["approvalsReviewer"]?.GetValue<string>() ?? ""; Reply(new JsonObject { ["model"] = "h", ["thread"] = new JsonObject { ["id"] = "t1" } }); break;
         case "model/list": Reply(new JsonObject { ["data"] = new JsonArray(new JsonObject { ["id"] = "g", ["model"] = "g", ["displayName"] = "G", ["defaultReasoningEffort"] = "low", ["supportedReasoningEfforts"] = new JsonArray(new JsonObject { ["reasoningEffort"] = "low" }) },
             new JsonObject { ["id"] = "h", ["model"] = "h", ["displayName"] = "H", ["isDefault"] = true, ["defaultReasoningEffort"] = "low", ["supportedReasoningEfforts"] = new JsonArray(new JsonObject { ["reasoningEffort"] = "low" }, new JsonObject { ["reasoningEffort"] = "high" }) }) }); break;
         case "config/read": Reply(new JsonObject { ["config"] = new JsonObject { ["model"] = null, ["developer_instructions"] = "Be brief.", ["model_reasoning_effort"] = "high" } }); break;

@@ -51,6 +51,9 @@ public sealed class ClaudeDriver(AppSettings settings, ProviderInstance? instanc
     /// <summary>Leaves out hooks, unless the user's own command names settings: only one such option counts, and theirs can hold the account.</summary>
     static string[] WithoutHooks(Tool tool) => tool.Text?.Contains("--settings", StringComparison.Ordinal) == true ? [] : ["--settings", """{"disableAllHooks":true}"""];
 
+    /// <summary>The user's CLAUDE.md is still sent, as it can say how to write commits. A script with instructions of its own keeps them.</summary>
+    static string[] AsWriter(Tool tool) => tool.Text?.Contains("--system-prompt", StringComparison.Ordinal) == true ? [] : ["--system-prompt", SessionOptions.WriterInstructions];
+
     /// <summary>Asks for the models without starting a conversation, so hooks and MCP servers are left out. Null when there is no answer.</summary>
     static async Task<IReadOnlyList<ModelOption>?> ListModelsAsync(Tool tool, Dictionary<string, string> env, CancellationToken ct)
     {
@@ -141,7 +144,7 @@ public sealed class ClaudeDriver(AppSettings settings, ProviderInstance? instanc
             args.AddRange(["--mcp-config", new JsonObject { ["mcpServers"] = new JsonObject { [AgentTools.Server] = server } }.ToJsonString(),
                 "--allowedTools", string.Join(',', AgentTools.Harmless.Select(t => $"mcp__{AgentTools.Server}__{t}"))]);
         }
-        if (options.OneQuestion) args.AddRange(["--no-session-persistence", "--strict-mcp-config", "--tools", "", .. WithoutHooks(tool)]);
+        if (options.OneQuestion) args.AddRange(["--no-session-persistence", "--strict-mcp-config", "--tools", "", .. WithoutHooks(tool), .. AsWriter(tool)]);
 
         var process = AgentProcess.Create(tool.File, tool.With(args), options.WorkingDirectory, env);
         var session = new ClaudeSession(process, emit, env) { Mode = options.Mode, MustAsk = !onlyAsks && options is { OneQuestion: false, Mode: not PermissionMode.FullAccess } };

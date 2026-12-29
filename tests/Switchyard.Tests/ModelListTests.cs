@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Switchyard.Core;
 using Switchyard.Core.Providers;
 using Switchyard.Core.Threads;
@@ -58,5 +59,22 @@ public class ModelListTests
         var older = await ProbeAsync("acp");
         Assert.Equal((true, AuthState.Unknown, null, null), (older.Installed, older.Auth, older.Problem, older.Models));
         Assert.Equal(AuthState.SignedOut, (await ProbeAsync("signed-out")).Auth);
+    }
+
+    [Fact]
+    public async Task Grok_leaves_out_what_a_short_text_has_no_use_for()
+    {
+        await using var host = new TestHost();
+        await using var workspace = Open(host);
+        Task<string> AskAsync(string agent) => AgentWriter.AskAsync(workspace.Catalog.Get(agent), null, null, "a title", "which extras", TestContext.Current.CancellationToken);
+        var meta = JsonNode.Parse(await AskAsync("grok"))!;
+        Assert.Equal(SessionOptions.WriterInstructions, meta["systemPromptOverride"]!.GetValue<string>());
+        Assert.Equal("""["todo_write"]["todo_write"]""", meta["agentProfile"]!["tools"]!.ToJsonString() + meta["agentProfile"]!["disallowedTools"]!.ToJsonString());
+        Assert.Equal("none", await AskAsync("options")); // Others may not know what it means.
+
+        var thread = workspace.CreateThread(workspace.AddProject(host.Project.Path).Id, "grok", null, null, PermissionMode.Ask, false);
+        thread.Send(new Prompt("which extras", []));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Equal("none", thread.Snapshot().Entries.Last(e => e.Kind == EntryKind.Assistant).Text); // A conversation keeps all of it.
     }
 }
