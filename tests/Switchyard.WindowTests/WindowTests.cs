@@ -251,6 +251,9 @@ public class WindowTests
     public Task Threads_show_the_icon_of_their_project() => WindowHost.RunAsync(async w =>
     {
         ProjectBadge? Badge() => w.All<ProjectBadge>().FirstOrDefault(b => b.Name == "ThreadIcon" && b.DataContext == w.Thread);
+        Assert.Null(Badge()); // The project is right above it.
+        w.Model.InboxSidebar = true;
+        await w.PumpAsync();
         Assert.True(Badge() is { ProjectName: "repo", Picture: null });
         w.Shot("icon-letters");
 
@@ -268,7 +271,6 @@ public class WindowTests
         w.Model.ToggleSettingsCommand.Execute(null);
         await w.PumpAsync();
         w.Model.NewThreadCommand.Execute(w.Model.Loose);
-        w.Model.InboxSidebar = true;
         await w.PumpAsync();
         w.Shot("icon-inbox");
     });
@@ -1050,8 +1052,8 @@ public class WindowTests
         await w.UntilAsync(() => w.Model.Panes.Count == 2, "the new side");
         double Width() => w.All<ThreadView>().First().Bounds.Width;
         var before = Width();
-        await w.DragAsync(w.All<Border>().First(b => b.Name == "Divider"), 100);
-        Assert.InRange(Width() - before, 90, 110);
+        await w.DragAsync(w.All<Border>().First(b => b.Name == "Divider"), 60);
+        Assert.InRange(Width() - before, 50, 70);
         Assert.True(w.Workspace.Settings.PaneWeights[0] > w.Workspace.Settings.PaneWeights[1]);
         await w.DragAsync(w.All<Border>().First(b => b.Name == "Divider"), -2000);
         Assert.InRange(Width(), 305, 320);

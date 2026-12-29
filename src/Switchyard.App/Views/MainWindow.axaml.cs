@@ -81,7 +81,7 @@ public sealed partial class MainWindow : Window
     void FitPanel()
     {
         if (Model is not { } model || Bounds.Width == 0) return;
-        var fits = ClientSize.Width / model.Scale.ScaleX >= 1080 + (model.Panes.Count - 1) * 360;
+        var fits = ClientSize.Width / model.Scale.ScaleX >= 1108 + (model.Panes.Count - 1) * 360;
         if (!fits && model.ShowPanel) { model.ShowPanel = false; _panelHidden = true; }
         else if (fits && _panelHidden) { model.ShowPanel = true; _panelHidden = false; }
     }
