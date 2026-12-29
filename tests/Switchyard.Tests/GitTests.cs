@@ -40,6 +40,80 @@ public class GitTests
         Assert.Equal(["a.txt", "gone.txt"], (await git.GetStatusAsync(path)).Files.Select(f => f.Path));
     }
 
+    /// <summary>A program that fails to start tells which thread tried, because the first exception is thrown there.</summary>
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task Programs_start_away_from_the_caller(bool missingProgram)
+    {
+        var name = $"switchyard-{Guid.NewGuid():N}";
+        var env = await ShellEnvironment.GetAsync();
+        int? caller = null, starter = null;
+        void Look(object? sender, System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs e)
+        {
+            if (e.Exception.Message.Contains(name)) starter ??= Environment.CurrentManagedThreadId;
+        }
+        AppDomain.CurrentDomain.FirstChanceException += Look;
+        try
+        {
+            var started = new TaskCompletionSource<Task>();
+            new Thread(() => // Not one of the pool, which could turn out to be the same.
+            {
+                caller = Environment.CurrentManagedThreadId;
+                started.SetResult(missingProgram ? ProcessRunner.RunAsync(name, [], baseEnv: env) : ProcessRunner.RunAsync("git", ["version"], Path.Combine(Path.GetTempPath(), name), baseEnv: env));
+            }).Start();
+            var run = await started.Task;
+            if (missingProgram) await Assert.ThrowsAsync<FileNotFoundException>(() => run);
+            else await Assert.ThrowsAsync<System.ComponentModel.Win32Exception>(() => run);
+        }
+        finally { AppDomain.CurrentDomain.FirstChanceException -= Look; }
+        Assert.NotNull(starter);
+        Assert.NotEqual(caller, starter);
+    }
+
+    [Fact]
+    public async Task Status_follows_what_happens_outside_the_app()
+    {
+        await using var host = new TestHost();
+        var (git, path) = (host.Workspace.Git, host.Project.Path);
+        async Task<string> Git(params string[] args)
+        {
+            var result = await ProcessRunner.RunAsync("git", args, path);
+            Assert.True(result.Ok, result.Message);
+            return result.Output.Trim();
+        }
+        async Task<RepoStatus> Status() => await git.FindStatusAsync(path) ?? throw new InvalidOperationException("Not a repository.");
+
+        Assert.Null(await git.FindStatusAsync(path));
+        await host.InitRepoAsync();
+        Assert.Equal(("main", null, "main", false), ((await Status()).Branch, (await Status()).Remote, (await Status()).DefaultBranch, (await Status()).MayHaveStashes));
+        Assert.Null(await git.FindStatusAsync(Path.Combine(path, ".git"))); // In a repository, but not where its files are.
+
+        await Git("remote", "add", "origin", path);
+        await Git("update-ref", "refs/remotes/origin/trunk", "HEAD");
+        await Git("remote", "set-head", "origin", "trunk");
+        Assert.Equal(("origin", "trunk"), ((await Status()).Remote, (await Status()).DefaultBranch));
+        await Git("remote", "remove", "origin");
+        await Git("branch", "-m", "main", "master");
+        Assert.Equal((null, "master"), ((await Status()).Remote, (await Status()).DefaultBranch));
+        await Git("branch", "-m", "master", "main/x"); // Not the branch main.
+        Assert.Null((await Status()).DefaultBranch);
+
+        await File.WriteAllTextAsync(Path.Combine(path, "a.txt"), "changed\n");
+        await Git("stash");
+        Assert.True((await Status()).MayHaveStashes);
+        var worktree = Path.Combine(host.Root, "linked");
+        await Git("worktree", "add", worktree);
+        Assert.True((await git.FindStatusAsync(worktree))!.MayHaveStashes);
+
+        // Paths are those of the repository, also when a folder in it is open.
+        var folder = Directory.CreateDirectory(Path.Combine(path, "sub")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(folder, "new.txt"), "1\n2\n");
+        Assert.Equal(new FileChange("sub/new.txt", null, ChangeKind.Untracked, 2, 0), Assert.Single((await git.FindStatusAsync(folder))!.Files));
+
+        Directory.Move(Path.Combine(path, ".git"), Path.Combine(host.Root, "gone"));
+        Assert.Null(await git.FindStatusAsync(path));
+        Assert.Null(await git.FindStatusAsync(Path.Combine(host.Root, "nowhere")));
+    }
+
     [Fact]
     public async Task Threads_in_worktrees_do_not_touch_the_open_folder()
     {
