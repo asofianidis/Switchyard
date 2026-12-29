@@ -20,6 +20,19 @@
   <Style Selector="Border.sheet"><Setter Property="Background" Value="{DynamicResource Ground}" /><Setter Property="BorderBrush" Value="{DynamicResource Line}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="12" /><Setter Property="ClipToBounds" Value="True" /></Style>
   <Style Selector="Border.card"><Setter Property="Background" Value="{DynamicResource Raised}" /><Setter Property="BorderBrush" Value="{DynamicResource Line}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="12" /></Style>
   <Style Selector="Border.floating"><Setter Property="Background" Value="{DynamicResource Popover}" /><Setter Property="BorderBrush" Value="{DynamicResource LineStrong}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="12" /><Setter Property="BoxShadow" Value="0 8 28 0 #38000000" /></Style>
+  <Style Selector="Border.count"><Setter Property="CornerRadius" Value="9" /><Setter Property="MinWidth" Value="18" /><Setter Property="Padding" Value="5,1" /><Setter Property="VerticalAlignment" Value="Center" /><Setter Property="Background" Value="{DynamicResource AccentWash}" /></Style>
+  <Style Selector="Border.count TextBlock"><Setter Property="FontSize" Value="11" /><Setter Property="HorizontalAlignment" Value="Center" /><Setter Property="Foreground" Value="{DynamicResource Link}" /></Style>
+  <!-- A state in a word, such as that of a pull request. -->
+  <Style Selector="Border.state"><Setter Property="CornerRadius" Value="10" /><Setter Property="Padding" Value="8,2" /><Setter Property="Background" Value="{DynamicResource Active}" /></Style>
+  <Style Selector="Border.state TextBlock"><Setter Property="FontSize" Value="11.5" /><Setter Property="FontWeight" Value="Medium" /></Style>
+  <Style Selector="Border.state.go"><Setter Property="Background" Value="{DynamicResource AddedWash}" /></Style>
+  <Style Selector="Border.state.go TextBlock"><Setter Property="Foreground" Value="{DynamicResource Go}" /></Style>
+  <Style Selector="Border.state.halt"><Setter Property="Background" Value="{DynamicResource RemovedWash}" /></Style>
+  <Style Selector="Border.state.halt TextBlock"><Setter Property="Foreground" Value="{DynamicResource Halt}" /></Style>
+  <Style Selector="Border.state.merged"><Setter Property="Background" Value="{DynamicResource AccentWash}" /></Style>
+  <Style Selector="Border.state.merged TextBlock"><Setter Property="Foreground" Value="{DynamicResource Merged}" /></Style>
+  <Style Selector="TextBlock.added"><Setter Property="Foreground" Value="{DynamicResource Go}" /></Style>
+  <Style Selector="TextBlock.removed"><Setter Property="Foreground" Value="{DynamicResource Halt}" /></Style>
   <Style Selector="Border.divider"><Setter Property="Height" Value="1" /><Setter Property="Background" Value="{DynamicResource Line}" /></Style>
   <Style Selector="FlyoutPresenter.popover"><Setter Property="Padding" Value="0" /><Setter Property="MaxWidth" Value="480" /></Style>
 

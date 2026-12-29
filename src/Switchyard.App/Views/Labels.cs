@@ -14,6 +14,7 @@ public static class Labels
     /// <summary>The line below a thread's title. Its project comes first, but only where the list is not by project.</summary>
     public static FuncMultiValueConverter<object?, string> ThreadDetail { get; } = new(values => values.ToList() is [var byInbox, var project, .. var rest]
         ? string.Join(" · ", rest.Prepend(byInbox is true ? project : null).OfType<string>().Where(t => t.Length > 0)) : "");
+    public static FuncValueConverter<bool, Avalonia.Media.FontWeight> Emphasis { get; } = new(on => on ? Avalonia.Media.FontWeight.Medium : Avalonia.Media.FontWeight.Normal);
     public static FuncValueConverter<int, double> Shown { get; } = new(count => count > 0 ? 1 : 0);
     public static FuncValueConverter<string?, string?> OneLine { get; } = new(text => text?.ReplaceLineEndings(" ") is { } t ? t.Length > 200 ? t[..200] : t : null);
 }

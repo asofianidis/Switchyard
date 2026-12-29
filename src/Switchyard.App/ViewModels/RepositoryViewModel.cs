@@ -105,7 +105,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
     [ObservableProperty] public partial RepoStatus? Status { get; set; }
     [ObservableProperty] public partial string BranchName { get; set; } = "";
     [ObservableProperty] public partial string? SyncLabel { get; set; }
-    [ObservableProperty] public partial string ChangesLabel { get; set; } = "Changes";
+    [ObservableProperty] public partial int ChangeCount { get; set; }
     [ObservableProperty] public partial bool HasChanges { get; set; }
     [ObservableProperty] public partial bool CanPush { get; set; }
     [ObservableProperty] public partial bool CanPull { get; set; }
@@ -277,7 +277,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         _refreshing = path;
         try
         {
-            if (!await workspace.Git.IsRepositoryAsync(path)) { if (path == _path) { IsRepository = false; Status = null; BranchName = ""; HasChanges = false; ChangesLabel = "Changes"; } return; }
+            if (!await workspace.Git.IsRepositoryAsync(path)) { if (path == _path) { IsRepository = false; Status = null; BranchName = ""; HasChanges = false; ChangeCount = 0; } return; }
             var status = await workspace.Git.GetStatusAsync(path);
             if (path != _path) return;
             IsRepository = true;
@@ -323,7 +323,7 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
             SelectedFile = selected is null ? null : Files.FirstOrDefault(f => f.Change.Path == selected.Change.Path);
         }
         HasChanges = Files.Count > 0;
-        ChangesLabel = Files.Count == 0 ? "Changes" : $"Changes {Files.Count}";
+        ChangeCount = Files.Count;
     }
 
     /// <summary>The branch this one is compared with: the one its pull request goes into, or the default one.</summary>

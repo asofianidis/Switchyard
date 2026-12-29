@@ -1,9 +1,21 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:vm="using:Switchyard.App.ViewModels" xmlns:c="using:Switchyard.App.Controls" xmlns:git="using:Switchyard.Core.Git"
+             xmlns:vm="using:Switchyard.App.ViewModels" xmlns:v="using:Switchyard.App.Views" xmlns:c="using:Switchyard.App.Controls" xmlns:git="using:Switchyard.Core.Git"
              x:Class="Switchyard.App.Views.RepositoryView" x:DataType="vm:RepositoryViewModel" x:Name="Root">
+  <UserControl.Styles>
+    <Style Selector="TabItem"><Setter Property="FontSize" Value="12.5" /><Setter Property="Padding" Value="10,5" /><Setter Property="Margin" Value="0,0,2,0" /></Style>
+    <Style Selector="TextBlock.letter"><Setter Property="Foreground" Value="{DynamicResource Caution}" /><Setter Property="FontWeight" Value="Bold" /><Setter Property="FontSize" Value="11" /></Style>
+    <Style Selector="TextBlock.letter.added"><Setter Property="Foreground" Value="{DynamicResource Go}" /></Style>
+    <Style Selector="TextBlock.letter.removed"><Setter Property="Foreground" Value="{DynamicResource Halt}" /></Style>
+  </UserControl.Styles>
   <Border Classes="sheet">
     <TabControl SelectedIndex="{Binding Tab}">
-      <TabItem Header="{Binding ChangesLabel}">
+      <TabItem>
+        <TabItem.Header>
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <TextBlock Text="Changes" VerticalAlignment="Center" />
+            <Border Classes="count" IsVisible="{Binding ChangeCount, Converter={x:Static v:Is.Some}}"><TextBlock Text="{Binding ChangeCount}" /></Border>
+          </StackPanel>
+        </TabItem.Header>
         <Panel>
           <StackPanel Margin="20" Spacing="12" IsVisible="{Binding !IsRepository}">
             <TextBlock Classes="soft" TextWrapping="Wrap" LineHeight="20" Text="This folder is not a git repository yet. With git you can review changes, use worktrees and open pull requests." />
@@ -11,7 +23,9 @@
           </StackPanel>
           <Grid RowDefinitions="Auto,Auto,*,Auto" IsVisible="{Binding IsRepository}">
             <StackPanel>
-              <ComboBox ItemsSource="{Binding Sources}" SelectedItem="{Binding Source}" HorizontalAlignment="Stretch" Margin="12,2,12,2" AutomationProperties.Name="Changes to show">
+             <DockPanel Margin="12,2,10,2">
+              <Button DockPanel.Dock="Right" Classes="icon" Margin="4,0,0,0" Command="{Binding RefreshCommand}" ToolTip.Tip="Refresh" AutomationProperties.Name="Refresh"><c:Icon Kind="Refresh" /></Button>
+              <ComboBox ItemsSource="{Binding Sources}" SelectedItem="{Binding Source}" HorizontalAlignment="Stretch" AutomationProperties.Name="Changes to show">
                 <ComboBox.ItemTemplate>
                   <DataTemplate x:DataType="vm:ChangeSource">
                     <StackPanel MaxWidth="320" HorizontalAlignment="Left">
@@ -21,9 +35,13 @@
                   </DataTemplate>
                 </ComboBox.ItemTemplate>
               </ComboBox>
-              <TextBlock Text="No uncommitted changes" Classes="faint" Margin="20,12">
-                <TextBlock.IsVisible><MultiBinding Converter="{x:Static BoolConverters.And}"><Binding Path="!HasChanges" /><Binding Path="ShowsUncommitted" /></MultiBinding></TextBlock.IsVisible>
-              </TextBlock>
+             </DockPanel>
+              <StackPanel Spacing="8" Margin="20,72,20,0">
+                <StackPanel.IsVisible><MultiBinding Converter="{x:Static BoolConverters.And}"><Binding Path="!HasChanges" /><Binding Path="ShowsUncommitted" /></MultiBinding></StackPanel.IsVisible>
+                <c:Icon Kind="Check" Size="22" Classes="faint" HorizontalAlignment="Center" />
+                <TextBlock Text="No uncommitted changes" Classes="soft" HorizontalAlignment="Center" />
+                <TextBlock Text="What the agent edits shows up here, to review and commit." Classes="faint" TextWrapping="Wrap" TextAlignment="Center" />
+              </StackPanel>
             </StackPanel>
             <ListBox Grid.Row="1" ItemsSource="{Binding CommittedFiles}" SelectedItem="{Binding SelectedCommittedFile}" MaxHeight="280" Background="Transparent" IsVisible="{Binding !ShowsUncommitted}" Margin="6,6,6,0">
               <ListBox.Styles><Style Selector="ListBoxItem"><Setter Property="Padding" Value="8,4" /><Setter Property="CornerRadius" Value="8" /></Style></ListBox.Styles>
@@ -31,12 +49,12 @@
                 <DataTemplate x:DataType="vm:FileViewModel">
                   <Grid ColumnDefinitions="Auto,16,Auto,*,Auto" ToolTip.Tip="{Binding Change.Path}" Background="Transparent">
                     <Grid.ContextFlyout><MenuFlyout><MenuItem Header="Open in editor" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).OpenFileCommand}" CommandParameter="{Binding}" /></MenuFlyout></Grid.ContextFlyout>
-                    <TextBlock Grid.Column="1" Text="{Binding Letter}" Classes="mono faint" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding Letter}" Classes="mono letter" Classes.added="{Binding Change.Kind, Converter={x:Static v:Is.Added}}" Classes.removed="{Binding Change.Kind, Converter={x:Static v:Is.Removed}}" VerticalAlignment="Center" />
                     <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center" MaxWidth="190" TextTrimming="CharacterEllipsis" />
                     <TextBlock Grid.Column="3" Text="{Binding Folder}" Classes="faint" FontSize="11" Margin="8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                     <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                      <TextBlock Classes="mono" FontSize="11" Foreground="{DynamicResource Go}" Text="{Binding Change.Added, StringFormat='+{0}'}" />
-                      <TextBlock Classes="mono" FontSize="11" Foreground="{DynamicResource Halt}" Text="{Binding Change.Removed, StringFormat='−{0}'}" />
+                      <TextBlock Classes="mono" FontSize="11" Foreground="{DynamicResource Go}" Text="{Binding Change.Added, StringFormat='+{0}'}" IsVisible="{Binding Change.Added, Converter={x:Static v:Is.Some}}" />
+                      <TextBlock Classes="mono" FontSize="11" Foreground="{DynamicResource Halt}" Text="{Binding Change.Removed, StringFormat='−{0}'}" IsVisible="{Binding Change.Removed, Converter={x:Static v:Is.Some}}" />
                     </StackPanel>
                   </Grid>
                 </DataTemplate>
@@ -50,13 +68,13 @@
                   <Grid ColumnDefinitions="Auto,16,Auto,*,Auto" ToolTip.Tip="{Binding Change.Path}" Background="Transparent">
                     <Grid.ContextFlyout><MenuFlyout><MenuItem Header="Open in editor" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).OpenFileCommand}" CommandParameter="{Binding}" /><MenuItem Header="Discard changes…" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).DiscardCommand}" CommandParameter="{Binding}" /></MenuFlyout></Grid.ContextFlyout>
                     <CheckBox IsChecked="{Binding Included}" MinWidth="0" Margin="0,0,6,0" AutomationProperties.Name="Include in commit" />
-                    <TextBlock Grid.Column="1" Text="{Binding Letter}" Classes="mono faint" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding Letter}" Classes="mono letter" Classes.added="{Binding Change.Kind, Converter={x:Static v:Is.Added}}" Classes.removed="{Binding Change.Kind, Converter={x:Static v:Is.Removed}}" VerticalAlignment="Center" />
                     <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center" MaxWidth="190" TextTrimming="CharacterEllipsis" />
                     <TextBlock Grid.Column="3" Text="{Binding Folder}" Classes="faint" FontSize="11" Margin="8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                     <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                       <Button Classes="small" Padding="6,0" FontSize="11" Content="{Binding PartLabel}" Command="{Binding WholeFileCommand}" IsVisible="{Binding PartLabel, Converter={x:Static ObjectConverters.IsNotNull}}" ToolTip.Tip="Only these lines will be committed. Click to commit the whole file" />
-                      <TextBlock Classes="mono" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource Go}" Text="{Binding Change.Added, StringFormat='+{0}'}" />
-                      <TextBlock Classes="mono" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource Halt}" Text="{Binding Change.Removed, StringFormat='−{0}'}" />
+                      <TextBlock Classes="mono" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource Go}" Text="{Binding Change.Added, StringFormat='+{0}'}" IsVisible="{Binding Change.Added, Converter={x:Static v:Is.Some}}" />
+                      <TextBlock Classes="mono" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource Halt}" Text="{Binding Change.Removed, StringFormat='−{0}'}" IsVisible="{Binding Change.Removed, Converter={x:Static v:Is.Some}}" />
                     </StackPanel>
                   </Grid>
                 </DataTemplate>
@@ -79,17 +97,17 @@
               </ScrollViewer>
               </DockPanel>
             </Border>
-            <StackPanel Grid.Row="3" Margin="12" Spacing="10" IsVisible="{Binding ShowsUncommitted}">
-              <TextBox Text="{Binding CommitMessage}" PlaceholderText="Commit message" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="120" IsVisible="{Binding HasChanges}" />
-              <WrapPanel ItemSpacing="8" LineSpacing="8" IsVisible="{Binding HasChanges}" IsEnabled="{Binding !Working}">
-                <Button Classes="small" Command="{Binding GenerateMessageCommand}" AutomationProperties.Name="Generate message" ToolTip.Tip="Writes a message for the selected files, without committing">
+            <StackPanel Grid.Row="3" Margin="12" Spacing="8" IsVisible="{Binding ShowsUncommitted}">
+              <TextBox Text="{Binding CommitMessage}" PlaceholderText="Commit message" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="54" MaxHeight="120" IsVisible="{Binding HasChanges}" />
+              <WrapPanel ItemSpacing="2" LineSpacing="2" Margin="-4,0,0,2" IsVisible="{Binding HasChanges}" IsEnabled="{Binding !Working}">
+                <Button Classes="quiet small" Command="{Binding GenerateMessageCommand}" AutomationProperties.Name="Generate message" ToolTip.Tip="Writes a message for the selected files, without committing">
                   <StackPanel Orientation="Horizontal" Spacing="6"><c:Icon Kind="Agent" Size="13" /><TextBlock Text="{Binding GenerateLabel}" /></StackPanel>
                 </Button>
-                <Button Classes="small" Command="{Binding BranchFromChangesCommand}" AutomationProperties.Name="New branch from changes" ToolTip.Tip="Switches to a new feature, fix or chore branch, named after the selected files. All uncommitted changes come along, and nothing is committed">
+                <Button Classes="quiet small" Command="{Binding BranchFromChangesCommand}" AutomationProperties.Name="New branch from changes" ToolTip.Tip="Switches to a new feature, fix or chore branch, named after the selected files. All uncommitted changes come along, and nothing is committed">
                   <StackPanel Orientation="Horizontal" Spacing="6"><c:Icon Kind="Branch" Size="13" /><TextBlock Text="{Binding NewBranchLabel}" /></StackPanel>
                 </Button>
+                <CheckBox Content="Amend" FontSize="12" MinHeight="26" MinWidth="0" Margin="6,0,0,0" Foreground="{DynamicResource InkSoft}" IsChecked="{Binding Amend}" ToolTip.Tip="Add to the last commit. Only while that commit is on this branch alone. An empty message keeps the old one." />
               </WrapPanel>
-              <CheckBox Content="Add to the last commit (amend)" FontSize="12" IsChecked="{Binding Amend}" IsVisible="{Binding HasChanges}" ToolTip.Tip="Only while that commit is on this branch alone. An empty message keeps the old one." />
               <WrapPanel ItemSpacing="8" LineSpacing="8" IsEnabled="{Binding !Working}">
                 <Button Classes="primary" Content="Commit" Command="{Binding CommitCommand}" IsVisible="{Binding HasChanges}" />
                 <Button Content="{Binding PushLabel}" Command="{Binding CommitAndPushCommand}" ToolTip.Tip="Commits the selected files and pushes the branch. Without a message, one is written first">
@@ -122,7 +140,6 @@
                   </Button.Flyout>
                 </Button>
                 <Button Content="Copy to project folder" Command="{Binding CopyToProjectCommand}" IsVisible="{Binding IsWorktree}" ToolTip.Tip="Bring what this thread changed in its worktree into the project's own folder" />
-                <Button Classes="icon" Height="32" Command="{Binding RefreshCommand}" ToolTip.Tip="Refresh" AutomationProperties.Name="Refresh"><c:Icon Kind="Refresh" /></Button>
               </WrapPanel>
             </StackPanel>
           </Grid>
@@ -141,28 +158,28 @@
                 <DataTemplate x:DataType="vm:PullRequestViewModel">
                   <StackPanel Spacing="14">
                     <StackPanel Spacing="6">
-                      <StackPanel Orientation="Horizontal" Spacing="7">
-                        <Ellipse Classes="lamp" Classes.go="{Binding IsReady}" Classes.merged="{Binding IsMerged}" Classes.halt="{Binding IsClosed}" />
-                        <TextBlock Classes="soft"><Run Text="{Binding State, Mode=OneWay}" /><Run Text=" " /><Run Text="{Binding Number, Mode=OneWay}" /></TextBlock>
-                        <TextBlock Text="{Binding Review}" Classes="faint" VerticalAlignment="Center" />
-                      </StackPanel>
-                      <TextBlock Text="{Binding Pr.Title}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
-                      <TextBlock Text="{Binding Branches}" Classes="mono faint" TextWrapping="Wrap" />
-                      <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBlock Classes="mono" Foreground="{DynamicResource Go}" Text="{Binding Pr.Additions, StringFormat='+{0}'}" />
-                        <TextBlock Classes="mono" Foreground="{DynamicResource Halt}" Text="{Binding Pr.Deletions, StringFormat='−{0}'}" />
-                      </StackPanel>
+                      <WrapPanel ItemSpacing="8" LineSpacing="4">
+                        <Border Classes="state" Classes.go="{Binding IsReady}" Classes.merged="{Binding IsMerged}" Classes.halt="{Binding IsClosed}"><TextBlock Text="{Binding State}" /></Border>
+                        <TextBlock Text="{Binding Number}" Classes="soft" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding Review}" Classes="faint" VerticalAlignment="Center" IsVisible="{Binding Review, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                      </WrapPanel>
+                      <TextBlock Text="{Binding Pr.Title}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,3,0,0" />
+                      <WrapPanel ItemSpacing="10" LineSpacing="4">
+                        <TextBlock Text="{Binding Branches}" Classes="mono faint" FontSize="11.5" TextWrapping="Wrap" />
+                        <TextBlock Classes="mono added" FontSize="11.5" Text="{Binding Pr.Additions, StringFormat='+{0}'}" />
+                        <TextBlock Classes="mono removed" FontSize="11.5" Text="{Binding Pr.Deletions, StringFormat='−{0}'}" />
+                      </WrapPanel>
                     </StackPanel>
                     <DockPanel IsVisible="{Binding HasConflict}">
                       <Button DockPanel.Dock="Right" Classes="small" Margin="8,0,0,0" Content="Ask agent to resolve" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).ResolveConflictCommand}" ToolTip.Tip="Puts the request into the message box. Nothing is sent yet" />
                       <TextBlock Text="This branch conflicts with its base branch." Foreground="{DynamicResource Halt}" TextWrapping="Wrap" VerticalAlignment="Center" />
                     </DockPanel>
                     <WrapPanel ItemSpacing="8" LineSpacing="8">
+                      <Button Classes.primary="{Binding !ChecksFailed}" Content="Merge…" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).AskMergeCommand}" IsVisible="{Binding CanMerge}" />
                       <Button Content="Open on GitHub" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).OpenPullRequestCommand}" CommandParameter="{Binding}" />
                       <Button Content="Mark ready" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).MarkReadyCommand}">
                         <Button.IsVisible><MultiBinding Converter="{x:Static BoolConverters.And}"><Binding Path="Pr.IsOpen" /><Binding Path="Pr.IsDraft" /></MultiBinding></Button.IsVisible>
                       </Button>
-                      <Button Content="Merge…" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).AskMergeCommand}" IsVisible="{Binding CanMerge}" />
                       <Button Content="Turn off auto-merge" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).CancelAutoMergeCommand}" IsVisible="{Binding Pr.AutoMerge}" />
                       <Button Content="Close" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).CloseCommand}" IsVisible="{Binding Pr.IsOpen}" ToolTip.Tip="Close without merging. You can reopen it." />
                       <Button Content="Reopen" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).ReopenCommand}" IsVisible="{Binding IsClosed}" />
@@ -181,16 +198,16 @@
                       </StackPanel>
                     </Border>
 
-                    <StackPanel Spacing="4">
+                    <StackPanel Spacing="8">
                       <DockPanel Margin="0,0,0,2">
                         <Button DockPanel.Dock="Right" Classes="small" Margin="6,0,0,0" Content="Run again" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).RerunChecksCommand}" IsVisible="{Binding CanRerun}" ToolTip.Tip="Run the failed GitHub Actions jobs once more" />
                         <Button DockPanel.Dock="Right" Classes="small" Content="Ask agent to fix" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).FixChecksCommand}" IsVisible="{Binding ChecksFailed}" />
                         <TextBlock Text="{Binding ChecksLabel}" Classes="title" VerticalAlignment="Center" />
                       </DockPanel>
-                      <ItemsControl ItemsSource="{Binding Checks}">
+                      <Border Classes="card" Padding="4" IsVisible="{Binding !!Checks.Count}"><ItemsControl ItemsSource="{Binding Checks}">
                         <ItemsControl.ItemTemplate>
                           <DataTemplate x:DataType="vm:CheckViewModel">
-                            <Button Classes="row" Padding="6,4" MinHeight="26" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).OpenCheckCommand}" CommandParameter="{Binding}">
+                            <Button Classes="row" Padding="9,4" MinHeight="28" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).OpenCheckCommand}" CommandParameter="{Binding}">
                               <StackPanel Orientation="Horizontal" Spacing="9">
                                 <Ellipse Classes="lamp" Classes.go="{Binding Passed}" Classes.halt="{Binding Failed}" Classes.caution="{Binding Pending}" />
                                 <TextBlock Text="{Binding Check.Name}" TextTrimming="CharacterEllipsis" MaxWidth="290" />
@@ -198,7 +215,7 @@
                             </Button>
                           </DataTemplate>
                         </ItemsControl.ItemTemplate>
-                      </ItemsControl>
+                      </ItemsControl></Border>
                     </StackPanel>
 
                     <Button Classes="small" Content="Ask agent to address the review" HorizontalAlignment="Left" Command="{Binding #Root.((vm:RepositoryViewModel)DataContext).AddressReviewCommand}" IsVisible="{Binding HasReview}" />
