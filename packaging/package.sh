@@ -9,7 +9,8 @@ name="Switchyard-$version-$rid"
 work=artifacts/work/$rid
 rm -rf "$work"
 mkdir -p "$work"
-dotnet publish src/Switchyard.App -c Release -r "$rid" --self-contained -p:Version="$version" -p:DebugType=none -o "$work/app"
+# ReadyToRun compiles ahead of time, so that the app starts faster. The files get larger.
+dotnet publish src/Switchyard.App -c Release -r "$rid" --self-contained -p:PublishReadyToRun=true -p:Version="$version" -p:DebugType=none -o "$work/app"
 
 case $rid in
 osx-*)
