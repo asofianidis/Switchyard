@@ -73,6 +73,8 @@ public sealed partial class ToolEntry : EntryViewModel
     [ObservableProperty] public partial bool IsRunning { get; set; }
     [ObservableProperty] public partial bool IsFailed { get; set; }
     [ObservableProperty] public partial string? Counts { get; set; }
+    [ObservableProperty] public partial int Added { get; set; }
+    [ObservableProperty] public partial int Removed { get; set; }
     [ObservableProperty] public partial bool Expanded { get; set; }
     [ObservableProperty] public partial string StatusText { get; set; } = "";
 
@@ -104,14 +106,14 @@ public sealed partial class ToolEntry : EntryViewModel
         if (tool.Diff is { } diff)
         {
             var lines = diff.Split('\n');
-            Counts = $"+{lines.Count(l => l.StartsWith('+'))} −{lines.Count(l => l.StartsWith('-'))}";
+            (Added, Removed) = (lines.Count(l => l.StartsWith('+')), lines.Count(l => l.StartsWith('-')));
         }
     }
 }
 
 public sealed record StepViewModel(string Text, bool Done, bool Current)
 {
-    public string Mark => Done ? "✓" : Current ? "▸" : "○";
+    public bool Ahead => !Done && !Current;
 }
 
 public sealed partial class PlanEntry : EntryViewModel

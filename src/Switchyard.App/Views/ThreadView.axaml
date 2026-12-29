@@ -28,7 +28,7 @@
   </UserControl.Resources>
   <UserControl.DataTemplates>
     <DataTemplate DataType="vm:UserEntry">
-     <StackPanel Classes="message" Background="Transparent" Margin="60,14,0,0">
+     <StackPanel Classes="message" Background="Transparent" Margin="60,18,0,0">
       <Border Background="{DynamicResource Bubble}" CornerRadius="16" Padding="15,10" HorizontalAlignment="Right" MaxWidth="600">
         <StackPanel Spacing="8">
           <ItemsControl ItemsSource="{Binding Images}" IsVisible="{Binding Images.Count}">
@@ -47,7 +47,7 @@
           <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" LineHeight="21" IsVisible="{Binding Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
         </StackPanel>
       </Border>
-      <StackPanel Classes="actions" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,2,0,0">
+      <StackPanel Classes="actions" Orientation="Horizontal" HorizontalAlignment="Right">
         <Button Classes="quiet small" Content="View changes" Click="ShowChanges_Click" IsVisible="{Binding HasChanges}" ToolTip.Tip="Show what this turn changed on disk" />
         <Button Classes="quiet small" Content="{Binding ChangesAction}" Click="Changes_Click" ToolTip.Tip="{Binding ChangesTip}" IsVisible="{Binding ChangesAction, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <Button Classes="quiet small" Content="Use again" Click="UseAgain_Click" ToolTip.Tip="Copy it into the message box" />
@@ -58,8 +58,11 @@
     </DataTemplate>
     <DataTemplate DataType="vm:AssistantEntry">
       <StackPanel Classes="message" Background="Transparent">
-        <c:MarkdownView Text="{Binding Text}" Margin="0,6,0,0" />
-        <StackPanel Classes="actions" Orientation="Horizontal" Margin="-5,2,0,0"><Button Classes="icon small" Click="CopyMessage_Click" ToolTip.Tip="Copy this message as Markdown" AutomationProperties.Name="Copy"><c:Icon Kind="Copy" Size="14" /></Button></StackPanel>
+       <!-- The button is beside the text, so that it takes no room between messages. The margin of the transcript has room for it and the scroll bar. -->
+       <Panel>
+        <c:MarkdownView Text="{Binding Text}" Margin="0,6,0,8" />
+        <StackPanel Classes="actions" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,5,-20,0"><Button Classes="icon small" Width="20" Click="CopyMessage_Click" ToolTip.Tip="Copy this message as Markdown" AutomationProperties.Name="Copy"><c:Icon Kind="Copy" Size="14" /></Button></StackPanel>
+       </Panel>
       </StackPanel>
     </DataTemplate>
     <DataTemplate DataType="vm:ReasoningEntry">
@@ -76,21 +79,23 @@
       </StackPanel>
     </DataTemplate>
     <DataTemplate DataType="vm:ToolEntry">
-      <Border Classes="tool" Classes.open="{Binding Expanded}" BorderThickness="1" CornerRadius="10" Margin="0,1" ClipToBounds="True">
+      <Border Classes="tool" Classes.open="{Binding Expanded}" BorderThickness="1" CornerRadius="10" Margin="-9,0" ClipToBounds="True">
         <Border.Styles>
           <Style Selector="Border.tool"><Setter Property="BorderBrush" Value="Transparent" /></Style>
-          <Style Selector="Border.tool.open"><Setter Property="BorderBrush" Value="{DynamicResource Line}" /></Style>
+          <Style Selector="Border.tool.open"><Setter Property="BorderBrush" Value="{DynamicResource Line}" /><Setter Property="Margin" Value="-9,4" /></Style>
         </Border.Styles>
         <StackPanel>
-          <Button Classes="row" CornerRadius="9" MinHeight="30" Padding="9,4" Command="{Binding ToggleCommand}">
+          <Button Classes="row" CornerRadius="9" MinHeight="28" Padding="8,3" Command="{Binding ToggleCommand}">
             <Grid ColumnDefinitions="25,Auto,*,Auto,Auto">
               <c:Icon Kind="{Binding Icon}" Size="15" Classes="faint" HorizontalAlignment="Left" />
-              <TextBlock Grid.Column="1" Text="{Binding Title}" MaxWidth="380" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-              <TextBlock Grid.Column="2" Text="{Binding Detail, Converter={x:Static v:Labels.OneLine}}" Classes="mono faint" TextTrimming="CharacterEllipsis" Margin="12,0" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1" Text="{Binding Title}" Classes="soft" MaxWidth="380" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="2" Text="{Binding Detail, Converter={x:Static v:Labels.OneLine}}" Classes="mono faint" FontSize="11.5" TextTrimming="CharacterEllipsis" Margin="10,0" VerticalAlignment="Center" />
               <TextBlock Grid.Column="3" Text="{Binding Counts}" Classes="mono faint" Margin="0,0,10,0" VerticalAlignment="Center" IsVisible="{Binding Counts, Converter={x:Static ObjectConverters.IsNotNull}}" />
               <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="{Binding Added, StringFormat='+{0}'}" Classes="mono added" FontSize="11.5" VerticalAlignment="Center" IsVisible="{Binding Added, Converter={x:Static v:Is.Some}}" />
+                <TextBlock Text="{Binding Removed, StringFormat='−{0}'}" Classes="mono removed" FontSize="11.5" VerticalAlignment="Center" IsVisible="{Binding Removed, Converter={x:Static v:Is.Some}}" />
                 <Button Classes="quiet small" Content="Open thread" Margin="0,-4" Click="OpenCalled_Click" IsVisible="{Binding ThreadId, Converter={x:Static ObjectConverters.IsNotNull}}" ToolTip.Tip="Go to the thread of this agent" />
-                <TextBlock Text="{Binding StatusText}" Classes="faint" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding StatusText}" Classes="faint" Classes.removed="{Binding IsFailed}" VerticalAlignment="Center" IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 <Ellipse Classes="lamp" Classes.go="{Binding IsRunning}" Classes.caution="{Binding NeedsUser}" Classes.halt="{Binding IsFailed}" IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
               </StackPanel>
             </Grid>
@@ -129,9 +134,13 @@
           <ItemsControl ItemsSource="{Binding Steps}">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:StepViewModel">
-                <Grid ColumnDefinitions="22,*" Margin="0,3">
-                  <TextBlock Text="{Binding Mark}" Classes="soft" />
-                  <TextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap" Classes.faint="{Binding Done}" FontSize="13" />
+                <Grid ColumnDefinitions="24,*" Margin="0,3">
+                  <Panel Width="16" Height="18" HorizontalAlignment="Left" VerticalAlignment="Top">
+                    <c:Icon Kind="Check" Size="14" IsVisible="{Binding Done}" Foreground="{DynamicResource Go}" />
+                    <Ellipse Width="9" Height="9" Fill="{DynamicResource Accent}" IsVisible="{Binding Current}" />
+                    <Ellipse Width="9" Height="9" Stroke="{DynamicResource InkFaint}" StrokeThickness="1.5" IsVisible="{Binding Ahead}" />
+                  </Panel>
+                  <TextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap" Classes.faint="{Binding Done}" FontWeight="{Binding Current, Converter={x:Static v:Labels.Emphasis}}" FontSize="13" />
                 </Grid>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
@@ -180,6 +189,7 @@
                       ToolTip.Tip="{Binding Selected.ParentTitle, StringFormat='Its agent was called from “{0}”. Go back there', FallbackValue={x:Null}}" AutomationProperties.Name="Back to the thread that called this one">
                 <StackPanel Orientation="Horizontal" Spacing="5"><c:Icon Kind="ArrowLeft" Size="14" /><TextBlock Text="{Binding Selected.ParentTitle, FallbackValue=''}" MaxWidth="160" TextTrimming="CharacterEllipsis" /></StackPanel>
               </Button>
+             <c:ProjectBadge DockPanel.Dock="Left" Size="18" Margin="0,0,9,0" ProjectName="{Binding Selected.Project.Name, FallbackValue={x:Null}}" Picture="{Binding Selected.Project.Picture, FallbackValue={x:Null}}" IsVisible="{Binding Selected.InProject, FallbackValue=False}" />
              <Panel VerticalAlignment="Center">
               <TextBlock Text="{Binding Selected.Title}" Classes="title" TextTrimming="CharacterEllipsis" IsVisible="{Binding !Selected.IsRenaming, FallbackValue=False}" Classes.soft="{Binding !IsActive}" DoubleTapped="Title_DoubleTapped" ToolTip.Tip="Double-click to rename" />
               <TextBox x:Name="TitleBox" Text="{Binding Selected.RenameText}" IsVisible="{Binding Selected.IsRenaming, FallbackValue=False}" LostFocus="Title_LostFocus" KeyDown="Title_KeyDown" MaxWidth="420" HorizontalAlignment="Left" MinWidth="280" />
@@ -225,12 +235,13 @@
                   <TextBlock Text="{Binding Main.Repository.SyncLabel}" Classes="faint" IsVisible="{Binding Main.Repository.SyncLabel, Converter={x:Static ObjectConverters.IsNotNull}}" />
                 </StackPanel>
               </Button>
+              <Border Width="1" Height="16" Margin="5,0" Background="{DynamicResource LineStrong}" IsVisible="{Binding Main.Repository.IsRepository}" />
               <Button Classes="icon" IsVisible="{Binding !IsSplit}" Command="{Binding Main.OpenInEditorCommand}" ToolTip.Tip="Open in editor" AutomationProperties.Name="Open in editor"><c:Icon Kind="Code" /></Button>
               <Button Classes="icon" Command="{Binding Main.SplitCommand}" IsVisible="{Binding !IsSplit}" ToolTip.Tip="Start another thread beside this one" AutomationProperties.Name="Split"><c:Icon Kind="Columns" /></Button>
               <Button Classes="icon" Classes.on="{Binding Main.ShowTerminal}" Command="{Binding Main.ToggleTerminalCommand}" ToolTip.Tip="Show or hide a terminal in this thread's folder" AutomationProperties.Name="Terminal"><c:Icon Kind="Terminal" /></Button>
               <Button Classes="icon" Classes.on="{Binding Main.ShowPanel}" Command="{Binding Main.TogglePanelCommand}" ToolTip.Tip="Show or hide changes, the pull request and a preview" AutomationProperties.Name="Panel"><c:Icon Kind="Panel" /></Button>
              </StackPanel>
-              <Panel IsVisible="{Binding Main.InboxSidebar}"><Button Classes="quiet small" Content="{Binding Selected.SettleLabel, FallbackValue=''}" Command="{Binding Selected.ToggleSettledCommand}" IsVisible="{Binding Selected.CanSettle, FallbackValue=False}" ToolTip.Tip="{Binding Selected.SettleTip, FallbackValue={x:Null}}" /></Panel>
+              <Panel IsVisible="{Binding Main.InboxSidebar}"><Button Classes="small" Margin="5,0,3,0" Content="{Binding Selected.SettleLabel, FallbackValue=''}" Command="{Binding Selected.ToggleSettledCommand}" IsVisible="{Binding Selected.CanSettle, FallbackValue=False}" ToolTip.Tip="{Binding Selected.SettleTip, FallbackValue={x:Null}}" /></Panel>
               <Button Classes="icon" ToolTip.Tip="More" AutomationProperties.Name="More">
                 <Button.Flyout>
                   <MenuFlyout Placement="BottomEdgeAlignedRight">
@@ -253,9 +264,10 @@
 
         <!-- Transcript -->
         <ScrollViewer Grid.Row="1" x:Name="Scroller" HorizontalScrollBarVisibility="Disabled">
-          <StackPanel MaxWidth="780" Margin="28,14,28,24">
+          <StackPanel MaxWidth="780" Margin="36,14,36,24">
             <Button Classes="quiet small" Content="Show earlier messages" HorizontalAlignment="Center" Command="{Binding Selected.ShowEarlierCommand}" IsVisible="{Binding Selected.HasEarlier, FallbackValue=False}" />
             <StackPanel IsVisible="{Binding Selected.IsEmpty, FallbackValue=False}" Margin="0,120,0,0" Spacing="10">
+              <c:ProjectBadge Size="40" HorizontalAlignment="Left" Margin="0,0,0,6" ProjectName="{Binding Selected.Project.Name, FallbackValue={x:Null}}" Picture="{Binding Selected.Project.Picture, FallbackValue={x:Null}}" IsVisible="{Binding Selected.InProject, FallbackValue=False}" />
               <TextBlock Text="What should we work on?" FontSize="26" FontWeight="SemiBold" LetterSpacing="-0.4" TextWrapping="Wrap" />
               <TextBlock Text="This thread has no project. The agent starts in a folder of its own:" Classes="soft" TextWrapping="Wrap" IsVisible="{Binding !Selected.InProject, FallbackValue=False}" />
               <TextBlock Text="{Binding Selected.Controller.WorkingDirectory, FallbackValue=''}" Classes="mono faint" TextWrapping="Wrap" />
@@ -268,7 +280,7 @@
                 </Button>
               </WrapPanel>
             </StackPanel>
-            <ItemsControl x:Name="Transcript" ItemsSource="{Binding Selected.Entries}" c:MarkdownView.Folder="{Binding Selected.Folder}" />
+            <ItemsControl x:Name="Transcript" ClipToBounds="False" ItemsSource="{Binding Selected.Entries}" c:MarkdownView.Folder="{Binding Selected.Folder}" />
             <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,6" IsVisible="{Binding Selected.LastChangesLabel, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}">
               <TextBlock Text="{Binding Selected.LastChangesLabel, FallbackValue=''}" Classes="faint" VerticalAlignment="Center" />
               <Button Classes="quiet small" Content="View" Click="ShowChanges_Click" ToolTip.Tip="Show what this turn changed on disk" />
@@ -298,7 +310,7 @@
         </Border>
 
         <!-- Requests and composer -->
-        <StackPanel Grid.Row="2" MaxWidth="780" Margin="28,0,28,16" Spacing="8">
+        <StackPanel Grid.Row="2" MaxWidth="780" Margin="36,0,36,16" Spacing="8">
           <Border x:Name="BackgroundTasks" Background="{DynamicResource AccentWash}" CornerRadius="12" Padding="14,10" IsVisible="{Binding Selected.HasBackground, FallbackValue=False}">
             <StackPanel Spacing="6">
               <StackPanel Orientation="Horizontal" Spacing="8">
@@ -324,12 +336,15 @@
             <ItemsControl c:MarkdownView.Folder="{Binding Selected.Folder}" ItemsSource="{Binding Selected.Requests}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:RequestViewModel">
-                  <Border Background="{DynamicResource CautionWash}" BorderBrush="{DynamicResource CautionLine}" BorderThickness="1" CornerRadius="14" Padding="16,14" Margin="0,0,0,6">
+                  <Border Background="{DynamicResource Raised}" BorderBrush="{DynamicResource CautionLine}" BorderThickness="1" CornerRadius="16" Padding="16,14" Margin="0,0,0,6">
                     <StackPanel Spacing="10">
-                      <StackPanel Spacing="3">
-                        <TextBlock Text="{Binding Heading}" Classes="title" />
-                        <TextBlock Text="{Binding Request.Title}" TextWrapping="Wrap" Classes="soft" IsVisible="{Binding !HasQuestions}" />
-                      </StackPanel>
+                      <Grid ColumnDefinitions="Auto,*">
+                        <Border Width="32" Height="32" CornerRadius="9" Background="{DynamicResource CautionWash}" Margin="0,0,11,0" VerticalAlignment="Top"><c:Icon Kind="Shield" Size="17" Foreground="{DynamicResource Caution}" /></Border>
+                        <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding Heading}" Classes="title" TextWrapping="Wrap" />
+                          <TextBlock Text="{Binding Request.Title}" TextWrapping="Wrap" Classes="soft" IsVisible="{Binding !HasQuestions}" />
+                        </StackPanel>
+                      </Grid>
                       <Border Background="{DynamicResource Sunken}" CornerRadius="9" IsVisible="{Binding ShowCode}">
                         <SelectableTextBlock Text="{Binding Request.Detail}" Classes="mono" TextWrapping="Wrap" Margin="12,9" />
                       </Border>
@@ -339,7 +354,7 @@
                           <c:DiffView FilePath="{Binding Request.Detail}" Text="{Binding Request.Diff}" FontFamily="{StaticResource Mono}" Added="{DynamicResource AddedWash}" Removed="{DynamicResource RemovedWash}" Muted="{DynamicResource InkFaint}" />
                         </ScrollViewer>
                       </Border>
-                      <ItemsControl ItemsSource="{Binding Questions}">
+                      <ItemsControl ItemsSource="{Binding Questions}" IsVisible="{Binding HasQuestions}">
                         <ItemsControl.ItemTemplate>
                           <DataTemplate x:DataType="vm:QuestionViewModel">
                             <StackPanel Spacing="6" Margin="0,0,0,10" x:Name="QuestionPanel">
@@ -360,9 +375,9 @@
                         </ItemsControl.ItemTemplate>
                       </ItemsControl>
                       <TextBox Text="{Binding Note}" PlaceholderText="Add a note for the agent (optional)" IsVisible="{Binding TakesNote}" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="120" />
-                      <StackPanel Orientation="Horizontal" Spacing="8">
-                        <ItemsControl ItemsSource="{Binding Choices}" x:Name="ChoiceList">
-                          <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="8" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                      <WrapPanel ItemSpacing="8" LineSpacing="8">
+                        <ItemsControl IsVisible="{Binding !!Choices.Count}" ItemsSource="{Binding Choices}" x:Name="ChoiceList">
+                          <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel ItemSpacing="8" LineSpacing="8" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                           <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:ChoiceViewModel">
                               <Button Content="{Binding Choice.Label}" ToolTip.Tip="{Binding Choice.Detail}" Classes.primary="{Binding IsPrimary}" Command="{Binding #ChoiceList.((vm:RequestViewModel)DataContext).ChooseCommand}" CommandParameter="{Binding}" />
@@ -372,7 +387,7 @@
                         <Button Classes="primary" Content="Send answers" Command="{Binding SubmitCommand}" IsVisible="{Binding HasQuestions}" />
                         <Button Content="Skip" Command="{Binding SkipCommand}" IsVisible="{Binding HasQuestions}" />
                         <TextBlock Text="{Binding Problem}" Foreground="{DynamicResource Halt}" VerticalAlignment="Center" />
-                      </StackPanel>
+                      </WrapPanel>
                     </StackPanel>
                   </Border>
                 </DataTemplate>
@@ -552,6 +567,7 @@
                     <StackPanel Orientation="Horizontal" Spacing="6">
                       <c:Icon Kind="Shield" Size="14" />
                       <TextBlock Text="{Binding Mode.Name, FallbackValue=''}" />
+                      <c:Icon Kind="ChevronDown" Size="13" Classes="faint" />
                     </StackPanel>
                   </Button>
                 </WrapPanel>

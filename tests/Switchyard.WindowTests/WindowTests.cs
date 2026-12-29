@@ -31,6 +31,31 @@ public class WindowTests
     });
 
     [Fact]
+    public Task Nothing_covers_the_buttons_of_a_message() => WindowHost.RunAsync(async w =>
+    {
+        w.Window.Width = 1360; // Leaves the transcript no more room than its margins.
+        w.Thread.Controller.Send(new Prompt(string.Join("\n\n", Enumerable.Repeat("hello", 40)), []));
+        await w.UntilAsync(() => w.Thread is { IsBusy: false, Entries.Count: 2 }, "an answer");
+        var scroller = w.Named<ScrollViewer>("Scroller");
+        Assert.True(scroller.Extent.Height > scroller.Viewport.Height);
+        foreach (var name in (string[])["Use again", "Copy"])
+        {
+            var button = w.All<Button>().First(b => (b.Content as string == name || AutomationProperties.GetName(b) == name) && b.FindAncestorOfType<StackPanel>()!.Classes.Contains("actions"));
+            button.BringIntoView();
+            await w.PumpAsync();
+            var bar = scroller.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ScrollBar>().First(b => b.Orientation == Avalonia.Layout.Orientation.Vertical && b.FindAncestorOfType<ScrollViewer>() == scroller);
+            w.Window.MouseMove(bar.TranslatePoint(new Point(bar.Bounds.Width / 2, 40), w.Window)!.Value); // It is widest under the pointer.
+            await w.PumpAsync(600);
+            foreach (var (x, y) in new[] { (1, button.Bounds.Height / 2), (button.Bounds.Width - 1, button.Bounds.Height / 2), (button.Bounds.Width / 2, 1), (button.Bounds.Width / 2, button.Bounds.Height - 1) })
+            {
+                var hit = w.Window.InputHitTest(button.TranslatePoint(new Point(x, y), w.Window)!.Value) as Visual;
+                Assert.True(hit == button || hit?.FindAncestorOfType<Button>() == button, $"{hit} covers {name} at {x}, {y}.");
+            }
+        }
+        w.Shot("message-buttons");
+    });
+
+    [Fact]
     public Task A_thread_shows_how_long_its_agent_has_been_working() => WindowHost.RunAsync(async w =>
     {
         await w.SendAsync("slow");
@@ -251,6 +276,9 @@ public class WindowTests
     public Task Threads_show_the_icon_of_their_project() => WindowHost.RunAsync(async w =>
     {
         ProjectBadge? Badge() => w.All<ProjectBadge>().FirstOrDefault(b => b.Name == "ThreadIcon" && b.DataContext == w.Thread);
+        Assert.Null(Badge()); // The project is right above it.
+        w.Model.InboxSidebar = true;
+        await w.PumpAsync();
         Assert.True(Badge() is { ProjectName: "repo", Picture: null });
         w.Shot("icon-letters");
 
@@ -268,7 +296,6 @@ public class WindowTests
         w.Model.ToggleSettingsCommand.Execute(null);
         await w.PumpAsync();
         w.Model.NewThreadCommand.Execute(w.Model.Loose);
-        w.Model.InboxSidebar = true;
         await w.PumpAsync();
         w.Shot("icon-inbox");
     });
@@ -1050,8 +1077,8 @@ public class WindowTests
         await w.UntilAsync(() => w.Model.Panes.Count == 2, "the new side");
         double Width() => w.All<ThreadView>().First().Bounds.Width;
         var before = Width();
-        await w.DragAsync(w.All<Border>().First(b => b.Name == "Divider"), 100);
-        Assert.InRange(Width() - before, 90, 110);
+        await w.DragAsync(w.All<Border>().First(b => b.Name == "Divider"), 60);
+        Assert.InRange(Width() - before, 50, 70);
         Assert.True(w.Workspace.Settings.PaneWeights[0] > w.Workspace.Settings.PaneWeights[1]);
         await w.DragAsync(w.All<Border>().First(b => b.Name == "Divider"), -2000);
         Assert.InRange(Width(), 305, 320);
