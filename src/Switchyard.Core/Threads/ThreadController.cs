@@ -47,7 +47,11 @@ public sealed class ThreadController : IAsyncDisposable
     volatile bool _mixed;
     bool _stopping;
     CancellationTokenSource? _setup;
-    bool _saveScheduled;
+    const int SaveSoon = 700;
+    /// <summary>When the next save is due, in ticks of the system's clock. Null when none is planned.</summary>
+    long? _saveAt;
+    /// <summary>How long streamed output may wait to be saved. Every save writes the whole thread, so a large one waits longer.</summary>
+    int _streamWait = SaveSoon;
     volatile bool _disposed;
     readonly CancellationTokenSource _closing = new();
     Task<string?> _titling = Task.FromResult<string?>(null); // Or naming the branch, which comes first.
@@ -1068,7 +1072,7 @@ public sealed class ThreadController : IAsyncDisposable
         }
         if (used is not null) _workspace.AddUsage(Record.ProjectId, providerId, 0, used);
         if (ended is not null) Finish(ended);
-        else Touch();
+        else Touch(streamed: e is TextDelta or TextCompleted or ReasoningDelta or ToolUpdated or ToolOutputDelta or PlanUpdated or UsageUpdated or TotalsUpdated or LimitsUpdated or BackgroundChanged);
         if (e is InputRequested asked) InputNeeded?.Invoke(this, asked.Request);
     }
 
@@ -1167,27 +1171,31 @@ public sealed class ThreadController : IAsyncDisposable
         if (next is not null) _ = RunAsync(next);
     }
 
-    void Touch()
+    /// <param name="streamed">There is much of it and little is lost with the last of it, so saving can wait.</param>
+    void Touch(bool streamed = false)
     {
         LastActivity = DateTimeOffset.Now;
         lock (_gate)
         {
             Record.UpdatedAt = LastActivity;
-            ScheduleSave();
+            ScheduleSave(streamed ? _streamWait : SaveSoon);
         }
         Changed?.Invoke(this);
     }
 
-    void ScheduleSave()
+    /// <summary>Call under the lock. A save that is due earlier takes the place of the planned one.</summary>
+    void ScheduleSave(int wait = SaveSoon)
     {
-        if (_saveScheduled || _disposed) return;
-        _saveScheduled = true;
-        _ = SaveSoonAsync();
+        var at = Environment.TickCount64 + wait;
+        if (_saveAt <= at || _disposed) return;
+        _saveAt = at;
+        _ = SaveLaterAsync(at, wait);
     }
 
-    async Task SaveSoonAsync()
+    async Task SaveLaterAsync(long at, int wait)
     {
-        await Task.Delay(700);
+        await Task.Delay(wait);
+        lock (_gate) if (_saveAt != at) return; // An earlier save took its place.
         while (!_disposed && !Save()) await Task.Delay(_workspace.SaveRetry);
     }
 
@@ -1199,8 +1207,9 @@ public sealed class ThreadController : IAsyncDisposable
             string json;
             lock (_gate)
             {
-                _saveScheduled = false;
+                _saveAt = null;
                 json = AppStore.SerializeThread(Record);
+                _streamWait = Math.Clamp(json.Length / 500, SaveSoon, 5000); // At most about 500 KB a second, up to 2.5 MB.
             }
             return _workspace.TrySave(Record.Id, () => _workspace.Store.SaveThread(Record.Id, json));
         }
