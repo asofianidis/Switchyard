@@ -43,14 +43,17 @@ sealed class TestHost : IAsyncDisposable
     public ThreadController Thread(string provider, PermissionMode mode = PermissionMode.Ask, bool worktree = false) =>
         Workspace.CreateThread(Project.Id, provider, null, null, mode, worktree);
 
-    public async Task InitRepoAsync()
+    static readonly RepoTemplate Repo = new(async path =>
     {
-        await Workspace.Git.InitializeAsync(Project.Path);
+        var git = new GitService();
+        await git.InitializeAsync(path);
         foreach (string[] args in new[] { new[] { "config", "user.name", "Test" }, ["config", "user.email", "test@example.com"], ["config", "commit.gpgsign", "false"], ["config", "core.autocrlf", "false"], ["checkout", "-B", "main"] })
-            await ProcessRunner.RunAsync("git", args, Project.Path);
-        await File.WriteAllTextAsync(Path.Combine(Project.Path, "a.txt"), "one\ntwo\n");
-        await CommitAllAsync("first");
-    }
+            await ProcessRunner.RunAsync("git", args, path);
+        await File.WriteAllTextAsync(Path.Combine(path, "a.txt"), "one\ntwo\n");
+        await git.CommitAsync(path, (await git.GetStatusAsync(path)).Files, "first");
+    });
+
+    public Task InitRepoAsync() => Repo.CopyToAsync(Project.Path);
 
     public async Task CommitAllAsync(string message)
     {

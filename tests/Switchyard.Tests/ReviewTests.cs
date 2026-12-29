@@ -65,13 +65,13 @@ public class ReviewTests
     }
 
     [Fact]
-    public async Task Any_choice_of_lines_makes_a_patch_that_git_accepts()
+    public Task Any_choice_of_lines_makes_a_patch_that_git_accepts() => Task.WhenAll(Enumerable.Range(0, 5).Select(async seed =>
     {
         await using var host = new TestHost();
         await host.InitRepoAsync();
-        var random = new Random(7);
+        var random = new Random(seed);
         var file = Path.Combine(host.Project.Path, "r.txt");
-        for (var round = 0; round < 25; round++)
+        for (var round = 0; round < 5; round++)
         {
             var old = Enumerable.Range(0, random.Next(0, 40)).Select(i => $"{round}.{i}").ToList();
             File.WriteAllText(file, string.Concat(old.Select(l => l + "\n")) + "end\n"); // Never empty, so there is always a file to change.
@@ -89,7 +89,7 @@ public class ReviewTests
             var expected = old.Append("end").Except(part.Lines.Where(i => lines[i][0] == '-').Select(i => lines[i][1..])).Concat(part.Lines.Where(i => lines[i][0] == '+').Select(i => lines[i][1..])).Order();
             Assert.Equal(expected, (await GitAsync(host, "show", "HEAD:r.txt")).Split('\n', StringSplitOptions.RemoveEmptyEntries).Order());
         }
-    }
+    }));
 
     [Fact]
     public async Task A_missing_last_line_break_is_handled_or_refused()

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -11,6 +12,7 @@ using Switchyard.App.Views;
 using Switchyard.Core;
 using Switchyard.Core.Providers;
 using Switchyard.Core.Threads;
+using Switchyard.Tests;
 
 [assembly: Xunit.v3.Parallelization(Mode = Xunit.Sdk.ParallelMode.None)] // There is one screen and one keyboard.
 
@@ -33,15 +35,20 @@ sealed class WindowHost
     public MainWindow Window { get; private init; } = null!;
     public ThreadViewModel Thread => Model.Selected!;
 
+    static readonly RepoTemplate Template = new(async path =>
+    {
+        File.WriteAllText(Path.Combine(path, "a.txt"), "one\ntwo\n");
+        File.WriteAllText(Path.Combine(path, "b.txt"), "b\n");
+        foreach (string[] args in new[] { new[] { "init", "-b", "main" }, ["config", "user.name", "Test"], ["config", "user.email", "test@example.com"], ["config", "commit.gpgsign", "false"], ["config", "core.autocrlf", "false"], ["add", "."], ["commit", "-m", "first"], ["branch", "other"] })
+            Assert.True((await ProcessRunner.RunAsync("git", args, path)).Ok);
+    });
+
     public static async Task RunAsync(Func<WindowHost, Task> test, IReadOnlyList<ProviderInstance>? instances = null)
     {
         var root = Directory.CreateTempSubdirectory("switchyard-window-").FullName;
         var repo = Path.Combine(root, "repo");
         Directory.CreateDirectory(repo);
-        File.WriteAllText(Path.Combine(repo, "a.txt"), "one\ntwo\n");
-        File.WriteAllText(Path.Combine(repo, "b.txt"), "b\n");
-        foreach (string[] args in new[] { new[] { "init", "-b", "main" }, ["config", "user.name", "Test"], ["config", "user.email", "test@example.com"], ["config", "commit.gpgsign", "false"], ["config", "core.autocrlf", "false"], ["add", "."], ["commit", "-m", "first"], ["branch", "other"] })
-            Assert.True((await ProcessRunner.RunAsync("git", args, repo)).Ok);
+        await Template.CopyToAsync(repo);
         try
         {
             await Session.Value.Dispatch<int>(async () =>
@@ -84,7 +91,12 @@ sealed class WindowHost
         }
     }
 
-    public async Task PumpAsync(int ms = 200) { for (var t = 0; t < ms; t += 20) { await Task.Delay(20); Model.Flush(); Dispatcher.UIThread.RunJobs(); } }
+    public async Task PumpAsync(int ms = 200)
+    {
+        // By the clock, because a delay of 20 ms takes over 30 on Windows.
+        var clock = Stopwatch.StartNew();
+        do { await Task.Delay(20); Model.Flush(); Dispatcher.UIThread.RunJobs(); } while (clock.ElapsedMilliseconds < ms);
+    }
 
     public async Task UntilAsync(Func<bool> condition, string what)
     {
