@@ -47,13 +47,16 @@ public sealed partial class WorktreeViewModel(ProjectWorktree worktree, IReadOnl
 /// <summary>The worktrees of one project.</summary>
 public sealed partial class WorktreesViewModel(MainViewModel main) : ObservableObject
 {
-    const int AtOnce = 4, MostThreads = 5;
+    const int AtOnce = 4, MostThreads = 5, MostNamed = 8;
     int _round;
 
     public ObservableCollection<ProjectViewModel> Projects => main.Projects;
     [ObservableProperty] public partial ProjectViewModel? Project { get; set; }
     [ObservableProperty] public partial IReadOnlyList<WorktreeViewModel> Items { get; set; } = [];
-    [ObservableProperty] public partial bool Loading { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanCleanUp))] public partial bool Loading { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanCleanUp))] public partial bool CleaningUp { get; set; }
+    /// <summary>Not before it is known which ones have changes.</summary>
+    public bool CanCleanUp => !Loading && !CleaningUp;
 
     /// <summary>Shown in place of the list while there is none.</summary>
     [ObservableProperty] public partial string? Status { get; set; }
@@ -160,6 +163,56 @@ public sealed partial class WorktreesViewModel(MainViewModel main) : ObservableO
             await RefreshAsync();
         });
         if (item.ThreadCount > 0) main.ConfirmOption = $"Also delete {(item.ThreadCount == 1 ? "the thread" : $"the {item.ThreadCount} threads")}, with those of the agents that {(item.ThreadCount == 1 ? "it" : "they")} called. This cannot be undone.{(main.Workspace.CalledBy(threads).Except(threads).Count(t => t.IsBusy) switch { 0 => "", 1 => " One of those agents is still working in another folder, and is stopped.", var n => $" {n} of those agents are still working in other folders, and are stopped." })}";
+    }
+
+    /// <summary>Removes every worktree without a thread that is working or waits for the user. Those with uncommitted changes stay.</summary>
+    [RelayCommand]
+    void CleanUp()
+    {
+        if (Project is not { } project || !CanCleanUp) return;
+        var unused = Items.Where(i => i.CanRemove && !i.Worktree.Threads.Any(main.Workspace.IsOpen)).ToList();
+        var items = unused.Where(i => !i.HasChanges).ToList();
+        var changed = (unused.Count - items.Count) switch { 0 => "", 1 => "One more has uncommitted changes and stays.", var n => $"{n} more have uncommitted changes and stay." };
+        if (items.Count == 0)
+        {
+            main.Report(changed.Length == 0 ? "There is nothing to clean up. Worktrees stay while a thread there is working or waiting for you. Settle or archive the thread first."
+                : $"There is nothing to clean up. {(unused.Count == 1 ? "The only worktree that is not in use has" : $"All {unused.Count} worktrees that are not in use have")} uncommitted changes.");
+            return;
+        }
+        var one = items.Count == 1;
+        var programs = items.Sum(i => main.CountPrograms(i.Path, i.Worktree.Threads));
+        string?[] about =
+        [
+            $"Remove {(one ? "the worktree" : $"the {items.Count} worktrees")} of {project.Name} where no thread is working or waiting for you? Ignored files such as .env go too.",
+            string.Join('\n', items.Take(MostNamed).Select(i => $"• {i.Name}{(i.IsMissing ? " (its folder is already gone)" : "")}")) + (items.Count > MostNamed ? $"\nand {items.Count - MostNamed} more" : ""),
+            changed,
+            items.Any(i => i.ThreadCount > 0) ? "You can still read the threads that worked there, but not continue them." : null,
+            programs switch { 0 => null, 1 => "A program is still running in a terminal there, and is ended.", var n => $"Programs are still running in {n} terminals there, and are ended." },
+        ];
+        main.Ask(string.Join("\n\n", about.Where(a => !string.IsNullOrEmpty(a))), "Remove", () => CleanUpAsync(project, [.. items.Select(i => i.Path)]));
+    }
+
+    async Task CleanUpAsync(ProjectViewModel project, HashSet<string> paths)
+    {
+        if (CleaningUp) return;
+        CleaningUp = true;
+        var kept = new List<string>();
+        try
+        {
+            // Looked at again, because threads can have started or gone on while the question was open.
+            foreach (var worktree in (await main.Workspace.ListWorktreesAsync(project.Project)).Where(w => paths.Contains(w.Path)))
+            {
+                string? InUse() => worktree.Threads.FirstOrDefault(main.Workspace.IsOpen) is { } open ? $"“{open.Record.Title}” is in use again." : null;
+                string? why;
+                try { why = worktree.Kept is { } reason ? $"{reason}." : await main.TryRemoveWorktreeAsync(project.Path, worktree.Path, worktree.Threads, false, InUse); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { why = e.Message; } // The others can still go.
+                if (why is not null) kept.Add($"The worktree at {worktree.Path} was kept. {why.Trim()}");
+            }
+        }
+        catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException) { kept.Add($"The worktrees could not be cleaned up. {e.Message.Trim()}"); }
+        finally { CleaningUp = false; }
+        if (kept.Count > 0) main.Report(string.Join("\n\n", kept));
+        await RefreshAsync();
     }
 
     string About(WorktreeViewModel item)
