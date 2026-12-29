@@ -265,7 +265,7 @@
         <!-- Transcript -->
         <ScrollViewer Grid.Row="1" x:Name="Scroller" HorizontalScrollBarVisibility="Disabled">
           <StackPanel MaxWidth="780" Margin="36,14,36,24">
-            <Button Classes="quiet small" Content="Show earlier messages" HorizontalAlignment="Center" Command="{Binding Selected.ShowEarlierCommand}" IsVisible="{Binding Selected.HasEarlier, FallbackValue=False}" />
+            <Button Classes="quiet small" Content="Show earlier messages" HorizontalAlignment="Center" Click="ShowEarlier_Click" IsVisible="{Binding Selected.HasEarlier, FallbackValue=False}" />
             <StackPanel IsVisible="{Binding Selected.IsEmpty, FallbackValue=False}" Margin="0,120,0,0" Spacing="10">
               <c:ProjectBadge Size="40" HorizontalAlignment="Left" Margin="0,0,0,6" ProjectName="{Binding Selected.Project.Name, FallbackValue={x:Null}}" Picture="{Binding Selected.Project.Picture, FallbackValue={x:Null}}" IsVisible="{Binding Selected.InProject, FallbackValue=False}" />
               <TextBlock Text="What should we work on?" FontSize="26" FontWeight="SemiBold" LetterSpacing="-0.4" TextWrapping="Wrap" />

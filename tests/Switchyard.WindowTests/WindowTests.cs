@@ -122,6 +122,36 @@ public class WindowTests
     });
 
     [Fact]
+    public Task Earlier_messages_go_above_what_is_being_read() => WindowHost.RunAsync(async w =>
+    {
+        var entries = w.Thread.Controller.Record.Entries;
+        void Add(int count) { for (var i = 0; i < count; i++) entries.Add(new() { Id = $"{entries.Count}", Kind = EntryKind.User, Text = "some text" }); }
+        Add(100);
+        w.Thread.Sync(true);
+        await w.PumpAsync();
+        var scroller = w.Named<ScrollViewer>("Scroller");
+        foreach (var first in (string[])["22", "0"]) // The second time the button goes away, because nothing is left to show.
+        {
+            scroller.Offset = default;
+            await w.PumpAsync();
+            var row = w.Named<ItemsControl>("Transcript").ContainerFromIndex(0)!;
+            var at = row.TranslatePoint(default, scroller)!.Value;
+            Add(2); // New output arrives together with the earlier messages.
+            await w.ClickAsync(w.Button("Show earlier messages"));
+            Assert.Equal((first, entries[^1]), (w.Thread.Entries[0].Entry.Id, w.Thread.Entries[^1].Entry));
+            Assert.Equal(at.Y, row.TranslatePoint(default, scroller)!.Value.Y, 1.0);
+        }
+        Assert.False(w.Thread.HasEarlier);
+        double End() => scroller.Extent.Height - scroller.Viewport.Height;
+        scroller.ScrollToEnd();
+        await w.PumpAsync();
+        Add(5);
+        w.Thread.Sync(true);
+        await w.PumpAsync();
+        Assert.Equal(End(), scroller.Offset.Y, 1.0); // It still follows at the end.
+    });
+
+    [Fact]
     public Task What_runs_in_the_background_shows_in_the_thread_and_the_sidebar() => WindowHost.RunAsync(async w =>
     {
         string? Text(string name) => w.All<Border>().FirstOrDefault(b => b.Name == name)?.GetVisualDescendants().OfType<TextBlock>().First().Text;
