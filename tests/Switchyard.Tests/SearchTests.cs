@@ -100,6 +100,27 @@ public class SearchTests
     }
 
     [Fact]
+    public async Task A_long_thread_keeps_its_rows_while_it_is_shown_and_opens_with_one_page_again()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("acp");
+        void Add(int count) { for (var i = 0; i < count; i++) thread.Record.Entries.Add(new ThreadEntry { Id = $"{thread.Record.Entries.Count}", Kind = EntryKind.User, Text = "text" }); }
+        Add(200);
+        var view = new ThreadViewModel(host.Workspace, thread);
+        view.Sync(true);
+        view.IsShown = true;
+        Assert.Equal((40, "160", true), (view.Entries.Count, view.Entries[0].Entry.Id, view.HasEarlier));
+        Add(100);
+        view.Sync(true);
+        Assert.Equal((140, "160"), (view.Entries.Count, view.Entries[0].Entry.Id));
+        view.ShowEarlierCommand.Execute(null);
+        Assert.Equal((180, "120"), (view.Entries.Count, view.Entries[0].Entry.Id));
+        view.IsShown = false;
+        view.Sync(true); // As when it is opened again.
+        Assert.Equal((40, "260"), (view.Entries.Count, view.Entries[0].Entry.Id));
+    }
+
+    [Fact]
     public void Editors_get_the_folder_and_custom_commands_their_arguments()
     {
         var folder = Directory.CreateTempSubdirectory("switchyard-").FullName;

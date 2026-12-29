@@ -110,7 +110,8 @@ public sealed partial class QueuedViewModel(Prompt prompt, Func<Prompt, Task> se
 
 public sealed partial class ThreadViewModel : ObservableObject
 {
-    const int Page = 150;
+    /// <summary>How many rows a thread opens with. Each one takes time to build.</summary>
+    const int Page = 40;
 
     public static IReadOnlyList<ModeChoice> Modes { get; } =
     [
@@ -183,6 +184,7 @@ public sealed partial class ThreadViewModel : ObservableObject
 
     /// <summary>Visible in a pane, whether or not that pane is the active one.</summary>
     [ObservableProperty] public partial bool IsShown { get; set; }
+    partial void OnIsShownChanged(bool value) { if (!value) _limit = Page; } // It opens with one page again.
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasSignal))] public partial bool Unread { get; set; }
     /// <summary>Whether its icon has a light, which only something that happens has.</summary>
     public bool HasSignal => Unread || Status != ThreadStatus.Idle || HasBackground;
@@ -493,7 +495,13 @@ public sealed partial class ThreadViewModel : ObservableObject
         SyncLimits();
         if (!full) return;
 
-        var shown = entries.Skip(Math.Max(0, entries.Count - _limit)).ToList();
+        var from = Math.Max(0, entries.Count - _limit);
+        if (IsShown && from > 0) // Rows that are on screen stay, or new ones would push away what the user is reading.
+        {
+            var rows = Entries.Select(e => e.Entry).ToHashSet();
+            from = Math.Min(from, entries.TakeWhile(e => !rows.Contains(e)).Count());
+        }
+        var shown = entries.Skip(from).ToList();
         HasEarlier = shown.Count < entries.Count;
         while (Entries.Count > 0 && (shown.Count == 0 || Entries[0].Entry != shown[0]) && shown.IndexOf(Entries[0].Entry) < 0) Entries.RemoveAt(0);
         var offset = Entries.Count == 0 ? 0 : shown.IndexOf(Entries[0].Entry);
@@ -681,7 +689,7 @@ public sealed partial class ThreadViewModel : ObservableObject
     }
 
     [RelayCommand(CanExecute = nameof(IsBusy))] Task Stop() => Controller.StopAsync();
-    [RelayCommand] void ShowEarlier() { _limit += Page; Sync(true); }
+    [RelayCommand] void ShowEarlier() { _limit = Entries.Count + Page; Sync(true); } // More rows than the limit can be there.
     [RelayCommand] void BeginRename() { RenameText = Title; IsRenaming = true; }
     [RelayCommand] void CancelRename() => IsRenaming = false;
     [RelayCommand]

@@ -288,11 +288,7 @@
             </StackPanel>
             <Button Content="Try again" HorizontalAlignment="Left" Margin="0,6" Command="{Binding Selected.RetryCommand}" IsVisible="{Binding Selected.CanRetry, FallbackValue=False}" ToolTip.Tip="Send your last message again" />
             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8" IsVisible="{Binding Selected.Status, Converter={x:Static v:Is.Working}, FallbackValue=False}">
-              <Ellipse Classes="lamp go pulse">
-                <Ellipse.Styles>
-                  <Style Selector="Ellipse.pulse"><Style.Animations><Animation Duration="0:0:1.4" IterationCount="Infinite" PlaybackDirection="Alternate"><KeyFrame Cue="0%"><Setter Property="Opacity" Value="1" /></KeyFrame><KeyFrame Cue="100%"><Setter Property="Opacity" Value="0.35" /></KeyFrame></Animation></Style.Animations></Style>
-                </Ellipse.Styles>
-              </Ellipse>
+              <c:PulsingLamp Classes="lamp go" />
               <TextBlock Text="{Binding Selected.StatusLabel, FallbackValue=''}" Classes="faint" />
               <TextBlock x:Name="Worked" Text="{Binding Selected.WorkedLabel, FallbackValue=''}" Classes="faint" ToolTip.Tip="How long the agent has worked on this turn, without the time it waited for you" />
             </StackPanel>
