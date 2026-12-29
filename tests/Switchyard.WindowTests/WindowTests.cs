@@ -31,6 +31,31 @@ public class WindowTests
     });
 
     [Fact]
+    public Task Nothing_covers_the_buttons_of_a_message() => WindowHost.RunAsync(async w =>
+    {
+        w.Window.Width = 1360; // Leaves the transcript no more room than its margins.
+        w.Thread.Controller.Send(new Prompt(string.Join("\n\n", Enumerable.Repeat("hello", 40)), []));
+        await w.UntilAsync(() => w.Thread is { IsBusy: false, Entries.Count: 2 }, "an answer");
+        var scroller = w.Named<ScrollViewer>("Scroller");
+        Assert.True(scroller.Extent.Height > scroller.Viewport.Height);
+        foreach (var name in (string[])["Use again", "Copy"])
+        {
+            var button = w.All<Button>().First(b => (b.Content as string == name || AutomationProperties.GetName(b) == name) && b.FindAncestorOfType<StackPanel>()!.Classes.Contains("actions"));
+            button.BringIntoView();
+            await w.PumpAsync();
+            var bar = scroller.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ScrollBar>().First(b => b.Orientation == Avalonia.Layout.Orientation.Vertical && b.FindAncestorOfType<ScrollViewer>() == scroller);
+            w.Window.MouseMove(bar.TranslatePoint(new Point(bar.Bounds.Width / 2, 40), w.Window)!.Value); // It is widest under the pointer.
+            await w.PumpAsync(600);
+            foreach (var (x, y) in new[] { (1, button.Bounds.Height / 2), (button.Bounds.Width - 1, button.Bounds.Height / 2), (button.Bounds.Width / 2, 1), (button.Bounds.Width / 2, button.Bounds.Height - 1) })
+            {
+                var hit = w.Window.InputHitTest(button.TranslatePoint(new Point(x, y), w.Window)!.Value) as Visual;
+                Assert.True(hit == button || hit?.FindAncestorOfType<Button>() == button, $"{hit} covers {name} at {x}, {y}.");
+            }
+        }
+        w.Shot("message-buttons");
+    });
+
+    [Fact]
     public Task A_thread_shows_how_long_its_agent_has_been_working() => WindowHost.RunAsync(async w =>
     {
         await w.SendAsync("slow");

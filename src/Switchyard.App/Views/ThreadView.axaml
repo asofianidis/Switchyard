@@ -47,7 +47,7 @@
           <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" LineHeight="21" IsVisible="{Binding Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
         </StackPanel>
       </Border>
-      <StackPanel Classes="actions" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,2,0,-8">
+      <StackPanel Classes="actions" Orientation="Horizontal" HorizontalAlignment="Right">
         <Button Classes="quiet small" Content="View changes" Click="ShowChanges_Click" IsVisible="{Binding HasChanges}" ToolTip.Tip="Show what this turn changed on disk" />
         <Button Classes="quiet small" Content="{Binding ChangesAction}" Click="Changes_Click" ToolTip.Tip="{Binding ChangesTip}" IsVisible="{Binding ChangesAction, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <Button Classes="quiet small" Content="Use again" Click="UseAgain_Click" ToolTip.Tip="Copy it into the message box" />
@@ -58,10 +58,10 @@
     </DataTemplate>
     <DataTemplate DataType="vm:AssistantEntry">
       <StackPanel Classes="message" Background="Transparent">
-       <!-- The button is beside the text, so that it takes no room between messages. -->
+       <!-- The button is beside the text, so that it takes no room between messages. The margin of the transcript has room for it and the scroll bar. -->
        <Panel>
         <c:MarkdownView Text="{Binding Text}" Margin="0,6,0,8" />
-        <StackPanel Classes="actions" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,5,-26,0"><Button Classes="icon small" Click="CopyMessage_Click" ToolTip.Tip="Copy this message as Markdown" AutomationProperties.Name="Copy"><c:Icon Kind="Copy" Size="14" /></Button></StackPanel>
+        <StackPanel Classes="actions" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,5,-20,0"><Button Classes="icon small" Width="20" Click="CopyMessage_Click" ToolTip.Tip="Copy this message as Markdown" AutomationProperties.Name="Copy"><c:Icon Kind="Copy" Size="14" /></Button></StackPanel>
        </Panel>
       </StackPanel>
     </DataTemplate>
@@ -264,7 +264,7 @@
 
         <!-- Transcript -->
         <ScrollViewer Grid.Row="1" x:Name="Scroller" HorizontalScrollBarVisibility="Disabled">
-          <StackPanel MaxWidth="780" Margin="28,14,28,24">
+          <StackPanel MaxWidth="780" Margin="36,14,36,24">
             <Button Classes="quiet small" Content="Show earlier messages" HorizontalAlignment="Center" Command="{Binding Selected.ShowEarlierCommand}" IsVisible="{Binding Selected.HasEarlier, FallbackValue=False}" />
             <StackPanel IsVisible="{Binding Selected.IsEmpty, FallbackValue=False}" Margin="0,120,0,0" Spacing="10">
               <c:ProjectBadge Size="40" HorizontalAlignment="Left" Margin="0,0,0,6" ProjectName="{Binding Selected.Project.Name, FallbackValue={x:Null}}" Picture="{Binding Selected.Project.Picture, FallbackValue={x:Null}}" IsVisible="{Binding Selected.InProject, FallbackValue=False}" />
@@ -310,7 +310,7 @@
         </Border>
 
         <!-- Requests and composer -->
-        <StackPanel Grid.Row="2" MaxWidth="780" Margin="28,0,28,16" Spacing="8">
+        <StackPanel Grid.Row="2" MaxWidth="780" Margin="36,0,36,16" Spacing="8">
           <Border x:Name="BackgroundTasks" Background="{DynamicResource AccentWash}" CornerRadius="12" Padding="14,10" IsVisible="{Binding Selected.HasBackground, FallbackValue=False}">
             <StackPanel Spacing="6">
               <StackPanel Orientation="Horizontal" Spacing="8">
