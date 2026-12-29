@@ -50,6 +50,29 @@ public class WindowTests
         Assert.DoesNotContain(w.All<TextBlock>(), t => t.Name is "Worked" or "ListedWorked");
     });
 
+    [Fact]
+    public Task What_runs_in_the_background_shows_in_the_thread_and_the_sidebar() => WindowHost.RunAsync(async w =>
+    {
+        string? Text(string name) => w.All<Border>().FirstOrDefault(b => b.Name == name)?.GetVisualDescendants().OfType<TextBlock>().First().Text;
+        await w.SendAsync("background");
+        await w.UntilAsync(() => w.Thread is { HasBackground: true, IsBusy: false }, "tasks in the background");
+        Assert.Equal(("1 shell", "2 subagents", "1 shell and 2 subagents still running"), (Text("ListedShells"), Text("ListedSubagents"), Text("BackgroundTasks")));
+        Assert.Contains(w.All<TextBlock>(), t => t.Text?.StartsWith("1m 1", StringComparison.Ordinal) == true);
+        w.Shot("background");
+        var thread = w.Thread;
+        w.Model.NewThreadCommand.Execute(w.Model.Projects[0]);
+        await w.UntilAsync(() => w.Thread != thread, "another thread");
+        Assert.Equal((null, "Waiting", "1 shell"), (Text("BackgroundTasks"), thread.StatusLabel, Text("ListedShells")));
+        w.Model.Filter = MainViewModel.Filters.Single(f => f.Filter == ThreadFilter.Working);
+        Assert.True(thread.IsListed);
+        w.Model.InboxSidebar = true;
+        await w.PumpAsync();
+        w.Shot("background-inbox");
+        thread.Controller.Send(new Prompt("background done", []));
+        await w.UntilAsync(() => !thread.HasBackground && !thread.IsBusy, "the end of the tasks");
+        Assert.Equal((null, null, ""), (Text("ListedShells"), Text("ListedSubagents"), thread.StatusLabel));
+    });
+
     /// <summary>Made-up pull requests, by the folder of their project.</summary>
     static readonly (string Project, string List, int Number, string Title, string Author, double Hours, string More)[] MockPullRequests =
     [

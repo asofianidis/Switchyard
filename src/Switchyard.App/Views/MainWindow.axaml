@@ -30,12 +30,12 @@
             <MenuItem Header="Delete…" Command="{Binding #Root.((vm:MainViewModel)DataContext).DeleteThreadCommand}" CommandParameter="{Binding}" />
           </ContextMenu>
         </Button.ContextMenu>
-        <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto">
+        <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto">
           <Panel Grid.RowSpan="2" Width="24" Height="24" Margin="-2,0,8,0" VerticalAlignment="Center">
             <c:ProjectBadge x:Name="ThreadIcon" Size="20" ProjectName="{Binding Project.Name}" Picture="{Binding Project.Picture}" IsVisible="{Binding !Project.IsLoose}" />
             <c:Icon Kind="Agent" Size="17" Classes="faint" IsVisible="{Binding Project.IsLoose}" />
             <Border Classes="signal" IsVisible="{Binding HasSignal}">
-              <Ellipse Classes="lamp" Classes.go="{Binding Status, Converter={x:Static v:Is.Working}}" Classes.caution="{Binding Status, Converter={x:Static v:Is.NeedsInput}}"
+              <Ellipse Classes="lamp" Classes.background="{Binding HasBackground}" Classes.go="{Binding Status, Converter={x:Static v:Is.Working}}" Classes.caution="{Binding Status, Converter={x:Static v:Is.NeedsInput}}"
                        Classes.halt="{Binding Status, Converter={x:Static v:Is.Failed}}" Classes.unread="{Binding Unread}" />
             </Border>
           </Panel>
@@ -58,6 +58,14 @@
             </TextBlock>
             <TextBlock x:Name="ListedWorked" Text="{Binding WorkedLabel}" Classes="faint" FontSize="11" IsVisible="{Binding WorkedLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           </StackPanel>
+          <WrapPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" ItemSpacing="6" LineSpacing="4" Margin="0,5,0,2" IsVisible="{Binding HasBackground}" ToolTip.Tip="{Binding BackgroundTip}">
+            <Border x:Name="ListedShells" Classes="running" IsVisible="{Binding ShellsLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+              <StackPanel Orientation="Horizontal" Spacing="5"><c:Icon Kind="Terminal" Size="13" Classes="accent" /><TextBlock Text="{Binding ShellsLabel}" FontSize="11" FontWeight="Medium" VerticalAlignment="Center" /></StackPanel>
+            </Border>
+            <Border x:Name="ListedSubagents" Classes="running" IsVisible="{Binding SubagentsLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+              <StackPanel Orientation="Horizontal" Spacing="5"><c:Icon Kind="Agent" Size="13" Classes="accent" /><TextBlock Text="{Binding SubagentsLabel}" FontSize="11" FontWeight="Medium" VerticalAlignment="Center" /></StackPanel>
+            </Border>
+          </WrapPanel>
         </Grid>
       </Button>
     </DataTemplate>

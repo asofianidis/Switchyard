@@ -48,6 +48,14 @@ public sealed record Notice(string Text) : AgentEvent;
 public sealed record TurnCompleted(TurnOutcome Outcome, string? Error = null) : AgentEvent;
 public sealed record SessionExited(string? Error) : AgentEvent;
 
+/// <summary>All that the agent has running next to the conversation. Replaces what was told before.</summary>
+public sealed record BackgroundChanged(IReadOnlyList<BackgroundTask> Tasks) : AgentEvent;
+
+public enum BackgroundKind { Shell, Subagent, Other }
+
+/// <summary>A command that goes on while the agent does something else or has ended its turn, or a subagent at work.</summary>
+public sealed record BackgroundTask(string Id, BackgroundKind Kind, string Title, DateTimeOffset Since);
+
 public enum TurnOutcome { Completed, Interrupted, Failed }
 
 public enum ChoiceKind { Allow, AllowAlways, Deny }

@@ -21,6 +21,40 @@ public class AgentSetupTests
     }
 
     [Theory]
+    [InlineData("claude", "Shell Wait for the build|Subagent Review the tests|Subagent Look for other uses")]
+    [InlineData("codex", "Shell npm run build|Subagent review tests")]
+    public async Task What_outlasts_a_turn_is_known_until_it_ends(string provider, string expected)
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread(provider);
+        string Running() => string.Join('|', thread.Background.Select(b => $"{b.Kind} {b.Title}").Order());
+        async Task SendAsync(string text) { var before = thread.TurnsEnded; thread.Send(new Prompt(text, [])); await WaitAsync(() => thread.TurnsEnded > before); }
+        expected = string.Join('|', expected.Split('|').Order());
+        await SendAsync("background");
+        Assert.Equal(expected, Running());
+        await SendAsync("hello"); // Another turn changes nothing about it.
+        Assert.Equal(expected, Running());
+        await SendAsync("background done");
+        Assert.Equal("", Running());
+        await SendAsync("background");
+        Assert.NotEqual("", Running());
+        await thread.CloseSessionAsync(); // They end with the agent.
+        Assert.Equal("", Running());
+    }
+
+    [Fact]
+    public async Task A_subagent_that_the_agent_waits_for_is_running_until_the_turn_is_stopped()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("claude");
+        thread.Send(new Prompt("long subagent", []));
+        await WaitAsync(() => thread.Background.Count > 0);
+        Assert.Equal(("Look around", BackgroundKind.Subagent), (thread.Background[0].Title, thread.Background[0].Kind));
+        await thread.StopAsync();
+        Assert.Empty(thread.Background);
+    }
+
+    [Theory]
     [InlineData("claude", "run", "always", "\"destination\":\"session\"", "setMode")]
     [InlineData("claude", "run", "here", "\"destination\":\"localSettings\"", "npm test:*")]
     [InlineData("codex", "write", "rule", "acceptWithExecpolicyAmendment", "touch")]

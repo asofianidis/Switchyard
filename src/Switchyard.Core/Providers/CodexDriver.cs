@@ -351,6 +351,7 @@ sealed class CodexSession : IAgentSession
     {
         if (_threadId.Length > 0 && p.Str("threadId") is { } thread && thread != _threadId) // A subagent's thread.
         {
+            if (method is "turn/started" or "turn/completed" && _agentTitles.TryGetValue(thread, out var title)) SetAgent(thread, title, method == "turn/started");
             if (method != "item/completed" || !_subagents.TryGetValue(thread, out var call) || p.Obj("item") is not { } step) return;
             var line = step.Str("type") switch { "agentMessage" => step.Str("text")?.Trim(), "commandExecution" => $"> {step.Str("command")}", "fileChange" => $"> Edit {string.Join(", ", step.Items("changes").Select(c => c.Str("path")))}", _ => null };
             if (line is { Length: > 0 }) _emit(new ToolOutputDelta(call, line + "\n\n"));
@@ -389,6 +390,12 @@ sealed class CodexSession : IAgentSession
             case "turn/completed":
                 _turnId = null;
                 var result = p.Obj("turn");
+                if (result.Str("status") == "completed") // A command that outlasts its turn goes on in the background.
+                {
+                    foreach (var (command, task) in _commands) _background[command] = task;
+                    if (_commands.Count > 0) TellBackground();
+                }
+                _commands.Clear();
                 EndTurn(result.Str("status") switch
                 {
                     "interrupted" => new TurnCompleted(TurnOutcome.Interrupted),
@@ -397,6 +404,29 @@ sealed class CodexSession : IAgentSession
                 });
                 break;
         }
+    }
+
+    /// <summary>The commands of this turn that have not ended.</summary>
+    readonly Dictionary<string, BackgroundTask> _commands = [];
+    /// <summary>Commands from earlier turns that have not ended, and subagents at work.</summary>
+    readonly Dictionary<string, BackgroundTask> _background = [];
+    /// <summary>What to call the subagents, by their thread. One that has finished can be given more to do.</summary>
+    readonly Dictionary<string, string> _agentTitles = [];
+
+    void TellBackground() => _emit(new BackgroundChanged([.. _background.Values]));
+
+    void SetAgent(string thread, string title, bool works)
+    {
+        _agentTitles[thread] = title;
+        if (works ? _background.TryAdd(thread, new(thread, BackgroundKind.Subagent, title, DateTimeOffset.Now)) : _background.Remove(thread)) TellBackground();
+    }
+
+    void FollowCommand(string id, JsonObject item, bool runs)
+    {
+        // The command itself, without the shell that Codex runs it in.
+        var title = item.Items("commandActions").ToList() is [var only] ? only.Str("command") : null;
+        if (runs) _commands[id] = new(id, BackgroundKind.Shell, title ?? item.Str("command") ?? "Run a command", DateTimeOffset.Now);
+        else { _commands.Remove(id); if (_background.Remove(id)) TellBackground(); }
     }
 
     void OnLimits(JsonObject limits)
@@ -428,6 +458,7 @@ sealed class CodexSession : IAgentSession
             case "exitedReviewMode" when done && item.Str("review") is { Length: > 0 } review && review != _lastText: _emit(new TextCompleted($"{id}:review", review)); break;
             case "commandExecution":
                 _emit(new ToolUpdated(id, ToolKind.Execute, "Run a command", item.Str("command"), item.Str("aggregatedOutput"), Status: status));
+                FollowCommand(id, item, status == ToolStatus.Running);
                 break;
             case "fileChange":
                 var changes = item.Items("changes").ToList();
@@ -448,6 +479,11 @@ sealed class CodexSession : IAgentSession
             case "collabToolCall" or "collabAgentToolCall":
                 foreach (var agent in item["receiverThreadIds"] as JsonArray ?? []) if (agent?.ToString() is { } started) _subagents.TryAdd(started, id);
                 _emit(new ToolUpdated(id, ToolKind.Agent, "Subagent", item.Str("prompt"), Status: status));
+                foreach (var (agent, state) in item.Obj("agentsStates") ?? [])
+                    SetAgent(agent, _agentTitles.GetValueOrDefault(agent) ?? (item.Str("prompt")?.Trim().Split('\n')[0] is { Length: > 0 } task ? task : "Subagent"), state.Str("status") is "pendingInit" or "running");
+                break;
+            case "subAgentActivity" when item.Str("agentThreadId") is { } agentThread && item.Str("kind") is "started" or "completed" or "interrupted":
+                SetAgent(agentThread, item.Str("agentPath")?.Split('/')[^1].Replace('_', ' ') is { Length: > 0 } path ? path : "Subagent", item.Str("kind") == "started");
                 break;
             case "contextCompaction" when done: _emit(new Notice("The conversation was compacted to free up context.")); break;
         }

@@ -204,7 +204,10 @@ sealed class ClaudeSession : IAgentSession
     readonly HashSet<string> _streamed = [];
     readonly Dictionary<long, string> _blocks = [];
     readonly Dictionary<string, (string Name, JsonObject Input)> _hidden = [];
-    readonly HashSet<string> _subagents = [];
+    /// <summary>The subagents that the agent waits for, by the call that started them.</summary>
+    readonly Dictionary<string, BackgroundTask> _subagents = [];
+    /// <summary>What Claude Code says it has in the background, which can be subagents too.</summary>
+    IReadOnlyList<BackgroundTask> _background = [];
     readonly List<(string Id, PlanStep Step)> _tasks = [];
     string _messageId = "";
     string? _sessionId;
@@ -477,9 +480,22 @@ sealed class ClaudeSession : IAgentSession
                 _sessionId = id;
                 _emit(new SessionStarted(id));
                 break;
+            case "background_tasks_changed": // Always the whole list.
+                _background = [.. message.Items("tasks").Where(t => t.Str("task_id") is not null).Select(ReadTask)];
+                TellBackground();
+                break;
             case "compact_boundary": _emit(new Notice("The conversation was compacted to free up context.")); break;
         }
     }
+
+    static BackgroundTask ReadTask(JsonObject task)
+    {
+        var kind = task.Str("task_type") switch { "local_bash" => BackgroundKind.Shell, "local_agent" or "remote_agent" or "in_process_teammate" => BackgroundKind.Subagent, _ => BackgroundKind.Other };
+        var title = task.Str("description") is { Length: > 0 } text ? text : kind switch { BackgroundKind.Shell => "Run a command", BackgroundKind.Subagent => "Subagent", _ => "Background task" };
+        return new(task.Str("task_id")!, kind, title, task.Long("start_time") is { } at ? DateTimeOffset.FromUnixTimeMilliseconds(at) : DateTimeOffset.Now);
+    }
+
+    void TellBackground() => _emit(new BackgroundChanged([.. _background, .. _subagents.Values]));
 
     void OnStream(JsonObject e)
     {
@@ -530,8 +546,12 @@ sealed class ClaudeSession : IAgentSession
             else if (ClaudeTools.IsHidden(name) && block.Str("id") is { } hidden) _hidden[hidden] = (name, input);
             else
             {
-                if (view.Kind == ToolKind.Agent) _subagents.Add(block.Str("id")!);
                 _emit(new ToolUpdated(block.Str("id")!, view.Kind, view.Title, view.Detail, Diff: view.Diff));
+                if (view.Kind == ToolKind.Agent)
+                {
+                    _subagents[block.Str("id")!] = new(block.Str("id")!, BackgroundKind.Subagent, view.Title ?? "Subagent", DateTimeOffset.Now);
+                    TellBackground();
+                }
             }
             if (parent is null && name == "TodoWrite") _emit(new PlanUpdated(input.Items("todos").Select(t => new PlanStep(t.Str("content") ?? "", PlanStatus(t.Str("status")))).ToList()));
         }
@@ -558,6 +578,7 @@ sealed class ClaudeSession : IAgentSession
             {
                 _emit(new ToolOutputDelta(id, $"Result:\n{output}"));
                 output = null;
+                TellBackground(); // One that was started in the background has its result at once, and is in the other list.
             }
             _emit(new ToolUpdated(id, Title: title, Output: output, Status: failed ? ToolStatus.Failed : ToolStatus.Completed) { Images = ClaudeTools.ImagesOf(block) });
         }
@@ -611,6 +632,7 @@ sealed class ClaudeSession : IAgentSession
                 used.Sum(m => m.Long("outputTokens") ?? 0), (decimal)cost)));
         }
         _inTurn = false;
+        if (_subagents.Count > 0) { _subagents.Clear(); TellBackground(); } // Stopped along with the turn.
         var failed = message.Flag("is_error") || message.Str("subtype") is not "success";
         var errors = (message["errors"] as JsonArray)?.Select(e => e?.ToString()).Where(e => e is not null).ToList();
         // Claude Code reports an unknown --resume id only after the first message.

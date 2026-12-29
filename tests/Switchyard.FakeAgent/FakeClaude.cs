@@ -133,6 +133,13 @@ static class FakeClaude
                             Done("g1", "Nothing here");
                             Result();
                             break;
+                        case "background" or "background done":
+                            JsonObject Task(string id, string type, string about) => new() { ["task_id"] = id, ["task_type"] = type, ["description"] = about, ["start_time"] = DateTimeOffset.UtcNow.AddSeconds(-75).ToUnixTimeMilliseconds() };
+                            var all = m["message"]!["content"]!.AsArray()[^1]!["text"]!.GetValue<string>() == "background";
+                            Out(new JsonObject { ["type"] = "system", ["subtype"] = "background_tasks_changed", ["tasks"] = all ? new JsonArray(Task("b1", "local_bash", "Wait for the build"), Task("a1", "local_agent", "Review the tests"), Task("a2", "local_agent", "Look for other uses")) : new JsonArray() });
+                            Result();
+                            break;
+                        case "long subagent": Use("g1", "Task", new JsonObject { ["description"] = "Look around", ["prompt"] = "look" }); break;
                         case "form": Elicit(new JsonObject { ["mode"] = "form", ["requested_schema"] = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject { ["count"] = new JsonObject { ["type"] = "integer" } }, ["required"] = new JsonArray("count") } }); break;
                         case "link": Elicit(new JsonObject { ["mode"] = "url", ["url"] = "https://example.com/x", ["elicitation_id"] = "e" }); break;
                         case "bad link": Elicit(new JsonObject { ["mode"] = "url", ["url"] = "file:///etc/hosts", ["elicitation_id"] = "e" }); break;

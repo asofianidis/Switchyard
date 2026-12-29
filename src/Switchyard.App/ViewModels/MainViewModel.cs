@@ -436,7 +436,7 @@ public sealed partial class MainViewModel : ObservableObject
         bool Matches(ThreadViewModel t) => filter switch
         {
             ThreadFilter.NeedsYou => t.Status is ThreadStatus.NeedsInput or ThreadStatus.Failed,
-            ThreadFilter.Working => t.IsBusy,
+            ThreadFilter.Working => t.IsBusy || t.HasBackground,
             ThreadFilter.Unread => t.Unread,
             // What other agents did for a thread is listed while they work, and otherwise only next to that thread.
             _ => t.Parent is not { } parent || t.Unread || t.IsBusy || t.IsShown || AllThreads.Any(o => o.IsShown && (o.Controller == parent || o.Parent == parent)),
