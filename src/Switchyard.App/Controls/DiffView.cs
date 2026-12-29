@@ -22,6 +22,7 @@ public sealed record DiffSelection(int First, int Last, string Text, string Wher
 public sealed class DiffView : Control
 {
     const int MaxLines = 3000;
+    const int Spare = 20; // Lines drawn above and below those in view, so that a short scroll needs no new drawing.
     const double LineHeight = 18, Inset = 10;
 
     public static readonly StyledProperty<string?> TextProperty = AvaloniaProperty.Register<DiffView, string?>(nameof(Text));
@@ -41,18 +42,27 @@ public sealed class DiffView : Control
     int _anchor = -1, _end = -1;
     double _charWidth;
     IReadOnlyList<Token>?[] _tokens = [];
-    FormattedText?[] _texts = [];
+    FormattedText?[] _texts = [], _numberTexts = [];
+    Rect? _viewport; // The part in view. Null until the first layout in a window has told, and then every line is drawn.
+    (int First, int End) _drawn;
 
     static DiffView()
     {
         FocusableProperty.OverrideDefaultValue<DiffView>(true);
         TextProperty.Changed.AddClassHandler<DiffView>((view, _) => { view._anchor = view._end = -1; view.SetCurrentValue(SelectionProperty, null); });
         SelectionProperty.Changed.AddClassHandler<DiffView>((view, change) => { if (change.NewValue is null && view._anchor >= 0) { view._anchor = view._end = -1; view.InvalidateVisual(); } });
-        ForegroundProperty.Changed.AddClassHandler<DiffView>((view, _) => view._texts = new FormattedText?[view._lines.Length]); // Also when the theme changes.
-        MutedProperty.Changed.AddClassHandler<DiffView>((view, _) => view._texts = new FormattedText?[view._lines.Length]);
+        ForegroundProperty.Changed.AddClassHandler<DiffView>((view, _) => view.ForgetTexts()); // Also when the theme changes.
+        MutedProperty.Changed.AddClassHandler<DiffView>((view, _) => view.ForgetTexts());
         AffectsMeasure<DiffView>(TextProperty, FontFamilyProperty, FilePathProperty);
         AffectsRender<DiffView>(TextProperty, ForegroundProperty, AddedProperty, RemovedProperty, MutedProperty);
     }
+
+    public DiffView() => EffectiveViewportChanged += (_, e) =>
+    {
+        _viewport = e.EffectiveViewport;
+        var (first, end) = LinesInView();
+        if (first < end && (first < _drawn.First || end > _drawn.End)) InvalidateVisual();
+    };
 
     public string? Text { get => GetValue(TextProperty); set => SetValue(TextProperty, value); }
     public string? FilePath { get => GetValue(FilePathProperty); set => SetValue(FilePathProperty, value); }
@@ -65,6 +75,19 @@ public sealed class DiffView : Control
 
     FormattedText Format(string text, IBrush? brush) => new(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(FontFamily), 12, brush);
 
+    void ForgetTexts() => (_texts, _numberTexts) = (new FormattedText?[_lines.Length], new FormattedText?[_lines.Length]);
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        _viewport = null; // It may come back somewhere else.
+    }
+
+    /// <summary>The lines in view, also those in part. The end is the line after the last.</summary>
+    (int First, int End) LinesInView() => _viewport is not { } view ? (0, _lines.Length)
+        : view.Height <= 0 || view.Width <= 0 ? (0, 0)
+        : (Math.Clamp((int)Math.Floor(view.Top / LineHeight), 0, _lines.Length), Math.Clamp((int)Math.Ceiling(view.Bottom / LineHeight), 0, _lines.Length));
+
     protected override Size MeasureOverride(Size availableSize)
     {
         var all = DiffPart.Split(Text);
@@ -76,7 +99,7 @@ public sealed class DiffView : Control
         }
         _numbers = Numbers(_lines);
         _tokens = Colour(_lines, _numbers, Highlighter.For(FilePath?.Split('\n')[0]));
-        _texts = new FormattedText?[_lines.Length];
+        ForgetTexts();
         _charWidth = Format("MMMMMMMMMM", null).Width / 10;
         _gutter = _numbers.Max(n => n.Length) is > 0 and var digits ? (digits + 2) * _charWidth : 0;
         return new Size(_gutter + _lines.Max(l => l.Length) * _charWidth + Inset * 2, _lines.Length * LineHeight);
@@ -196,7 +219,9 @@ public sealed class DiffView : Control
     {
         context.FillRectangle(Brushes.Transparent, new Rect(Bounds.Size)); // So that empty space takes clicks too.
         var (first, last) = (Math.Min(_anchor, _end), Math.Max(_anchor, _end));
-        for (var i = 0; i < _lines.Length; i++)
+        var view = LinesInView();
+        _drawn = view.First < view.End ? (Math.Max(0, view.First - Spare), Math.Min(_lines.Length, view.End + Spare)) : (0, 0);
+        for (var i = _drawn.First; i < _drawn.End; i++)
         {
             var line = _lines[i];
             var y = i * LineHeight;
@@ -205,7 +230,7 @@ public sealed class DiffView : Control
             var (background, brush) = (line.Length > 0 ? line[0] : ' ') switch { '+' => (Added, Foreground), '-' => (Removed, Foreground), '@' or '\\' => (null, Muted), _ => ((IBrush?)null, Foreground) };
             if (background is not null) context.FillRectangle(background, new Rect(0, y, Bounds.Width, LineHeight));
             if (selected && Muted is { } muted) using (context.PushOpacity(0.25)) context.FillRectangle(muted, new Rect(0, y, Bounds.Width, LineHeight));
-            if (_numbers[i].Length > 0) context.DrawText(Format(_numbers[i], Muted), new Point(Inset + _gutter - (_numbers[i].Length + 2) * _charWidth, y + 1.5));
+            if (_numbers[i].Length > 0) context.DrawText(_numberTexts[i] ??= Format(_numbers[i], Muted), new Point(Inset + _gutter - (_numbers[i].Length + 2) * _charWidth, y + 1.5));
             context.DrawText(_texts[i] ??= TextOf(i, brush), new Point(Inset + _gutter, y + 1.5));
         }
     }

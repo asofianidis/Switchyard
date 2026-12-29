@@ -6,6 +6,9 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.TextInput;
 using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Switchyard.Core.Terminal;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -686,6 +689,104 @@ public class WindowTests
         await w.PumpAsync();
         Assert.True(InView(w.All<DiffView>().Single(d => d.Text == diff), 150 * 18 + 9));
         w.Shot("search-diff");
+    });
+
+    [Fact]
+    public Task A_long_diff_draws_the_lines_in_view_wherever_it_is_scrolled() => WindowHost.RunAsync(async w =>
+    {
+        const int lines = 3000;
+        string Diff(char kind) => $"@@ -1,{lines} +1,{lines} @@\n" + string.Join('\n', Enumerable.Range(1, lines).Select(i => $"{kind}line {i}"));
+        // Without numbers and texts, whose pixels would get in the way of the colour behind them.
+        var diff = new DiffView { Text = Diff('+'), Foreground = Brushes.Transparent, Added = Brushes.Red, Removed = Brushes.Blue, Muted = Brushes.Lime };
+        int Drawn()
+        {
+            var group = new DrawingGroup();
+            using (var context = group.Open()) diff.Render(context);
+            return group.Children.Count;
+        }
+        diff.Measure(Size.Infinity);
+        Assert.True(Drawn() > lines); // Nothing has said yet what is in view.
+
+        // One scroller in another, as in the transcript.
+        var inner = new ScrollViewer { Content = diff, MaxHeight = 360 };
+        var outer = new ScrollViewer { Content = new StackPanel { Children = { new Border { Height = 500 }, inner, new Border { Height = 900 } } } };
+        var scaled = new LayoutTransformControl { Child = outer };
+        var window = new Window { Content = scaled, Width = 500, Height = 400, Background = Brushes.White };
+        window.Show();
+        async Task Check(Color expected, string when)
+        {
+            await w.PumpAsync(40);
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            using var frame = window.CaptureRenderedFrame()!;
+            using var pixels = new WriteableBitmap(frame.PixelSize, frame.Dpi, PixelFormat.Bgra8888, AlphaFormat.Premul);
+            using var buffer = pixels.Lock();
+            frame.CopyPixels(buffer);
+            var seen = 0;
+            for (var y = 0; y < frame.PixelSize.Height; y++)
+            {
+                if (window.TranslatePoint(new Point(3, y + 0.5), inner) is not { } at || at.Y < 1 || at.Y > inner.Bounds.Height - 1) continue;
+                var line = (int)((at.Y + inner.Offset.Y) / 18);
+                if (Math.Abs((at.Y + inner.Offset.Y) / 18 - Math.Round((at.Y + inner.Offset.Y) / 18)) < 0.1 || line == 0) continue; // Edges are blended.
+                var colour = Color.FromUInt32((uint)System.Runtime.InteropServices.Marshal.ReadInt32(buffer.Address, y * buffer.RowBytes + 3 * 4));
+                Assert.True(colour == expected, $"Line {line} is {colour} {when}.");
+                seen++;
+            }
+            Assert.True(seen > 50, $"Only {seen} rows are in view {when}.");
+        }
+        try
+        {
+            await w.PumpAsync(40);
+            outer.Offset = new Vector(0, 300);
+            await Check(Colors.Red, "at first");
+            Assert.InRange(Drawn(), 10, 400);
+            foreach (var y in (double[])[5, 300, 365, 700, 1100, 30000, 29500, 1e6, 0])
+            {
+                inner.Offset = new Vector(0, y);
+                await Check(Colors.Red, $"at {y}");
+            }
+            // Only the transcript moves, which brings other lines of the same diff into view.
+            foreach (var y in (double[])[200, 300, 600, 780, 1300, 500])
+            {
+                outer.Offset = new Vector(0, y);
+                if (y < 850) await Check(Colors.Red, $"with the transcript at {y}"); else await w.PumpAsync(40);
+            }
+            inner.MaxHeight = 5000; // More room shows more lines.
+            outer.Offset = new Vector(0, 3000);
+            await Check(Colors.Red, "in a taller scroller");
+            inner.MaxHeight = 360;
+            outer.Offset = new Vector(0, 500);
+            inner.Offset = new Vector(0, 9000);
+            await Check(Colors.Red, "in a lower scroller");
+            scaled.LayoutTransform = new ScaleTransform(0.5, 0.5);
+            await Check(Colors.Red, "when zoomed out");
+            scaled.LayoutTransform = null;
+            inner.IsVisible = false;
+            await w.PumpAsync(40);
+            inner.IsVisible = true;
+            inner.Offset = new Vector(0, 20000);
+            await Check(Colors.Red, "when shown again");
+            diff.Text = Diff('-');
+            await Check(Colors.Blue, "with another text");
+            diff.Removed = Brushes.Green;
+            await Check(Colors.Green, "in another theme");
+            inner.Content = null;
+            await w.PumpAsync(40);
+            inner.Content = diff;
+            await Check(Colors.Green, "when put back");
+            Assert.InRange(Drawn(), 10, 400);
+
+            // Selecting and copying do not depend on what is drawn.
+            diff.BringIntoView(diff.Find("line 1200")!.Value);
+            await Check(Colors.Green, "at what was found");
+            var at = diff.TranslatePoint(new Point(80, diff.Find("line 1200")!.Value.Y + 9), window);
+            window.MouseDown(at!.Value, MouseButton.Left);
+            inner.Offset = new Vector(0, inner.Offset.Y + 1800);
+            await w.PumpAsync(40);
+            window.MouseMove(at.Value);
+            window.MouseUp(at.Value, MouseButton.Left);
+            Assert.Equal(string.Join('\n', Enumerable.Range(1200, 101).Select(i => $"line {i}")), diff.SelectedText);
+        }
+        finally { window.Close(); }
     });
 
     [Fact]
