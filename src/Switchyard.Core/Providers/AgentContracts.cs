@@ -131,6 +131,9 @@ public sealed record SessionOptions(string WorkingDirectory, string? Model, stri
     /// <summary>For one question that the prompt holds all of. Agents that can, leave out tools and hooks, and do not remember the session.</summary>
     public bool OneQuestion { get; init; }
 
+    /// <summary>What an agent is told for one question, in place of its long instructions for work on code. With less to send and to read, it answers sooner.</summary>
+    internal const string WriterInstructions = "You write one short text, such as a title, a branch name, a commit message or the description of a pull request. The message holds everything you need for it.";
+
     /// <summary>What Switchyard lets the agent do beyond its own tools. Null for none.</summary>
     public AgentTools? Tools { get; init; }
 }

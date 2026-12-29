@@ -169,7 +169,7 @@ static class FakeClaude
                             if (q.Contains("=== fail.txt")) { Result(failed: true); break; }
                             if (q.Contains("=== effort.txt")) { Say("Effort " + args[Array.IndexOf(args, "--effort") + 1]); Result(); break; }
                             if (q.Contains("=== slow.txt")) Thread.Sleep(1500);
-                            Say(args.Contains("--no-session-persistence") && args[Array.IndexOf(args, "--tools") + 1] == "" ? CommitMessage(q) : "It has tools");
+                            Say(args.Contains("--no-session-persistence") && args[Array.IndexOf(args, "--tools") + 1] == "" && args.Contains("--system-prompt") ? CommitMessage(q) : "It has tools or long instructions");
                             Result();
                             break;
                         case var q when Written(q) is { } written: Say(written); Result(); break;
