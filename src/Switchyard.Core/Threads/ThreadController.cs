@@ -108,6 +108,19 @@ public sealed class ThreadController : IAsyncDisposable
         }
     }
 
+    /// <summary>What runs next to the conversation: commands in the background, and agents that work for this one, whether its own or in threads that it called.</summary>
+    public IReadOnlyList<BackgroundTask> Background
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _background, .. Record.Entries.Where(e => e.Tool is { ThreadId: not null, Status: ToolStatus.Running }).DistinctBy(e => e.Tool!.ThreadId)
+                    .Select(e => new BackgroundTask(e.Id, BackgroundKind.Subagent, e.Tool!.Title, e.At))];
+        }
+    }
+    /// <summary>What the live session told of. It ends with the session.</summary>
+    IReadOnlyList<BackgroundTask> _background = [];
+
     public DateTimeOffset LastActivity { get; private set; } = DateTimeOffset.Now;
 
     /// <summary>Raised from any thread, possibly many times a second. Listeners should coalesce.</summary>
@@ -240,6 +253,7 @@ public sealed class ThreadController : IAsyncDisposable
             // The other agent can still be at work in the background. That must not end this turn, and nobody waits for its questions.
             Interlocked.Increment(ref _epoch);
             _opened = null;
+            _background = [];
             foreach (var request in _requests) KeepPlan(request, false);
             _requests.Clear();
         }
@@ -765,6 +779,7 @@ public sealed class ThreadController : IAsyncDisposable
                 Interlocked.Increment(ref _epoch); // What it still says is not about this turn.
                 await _session.DisposeAsync();
                 _session = null;
+                lock (_gate) _background = [];
             }
             if (!Directory.Exists(options.WorkingDirectory)) throw new AgentException($"The folder {options.WorkingDirectory} no longer exists.{(Record.WorktreePath is null ? " If you moved it, choose its new place in the settings, under Projects." : "")}");
             var changes = _workspace.ChangesOf(providerId);
@@ -1018,6 +1033,7 @@ public sealed class ThreadController : IAsyncDisposable
                     break;
                 case SessionLost when _busy && _prompt is not null:
                     Interlocked.Increment(ref _epoch); // The old process is about to exit; that is not a failure.
+                    _background = [];
                     Status = ThreadStatus.Starting;
                     _ = RunAsync(_prompt, retry: true);
                     break;
@@ -1039,10 +1055,12 @@ public sealed class ThreadController : IAsyncDisposable
                     if (Record.Mode == opened.Options.Mode) Record.Mode = m.Mode;
                     SetOpenedMode(m.Mode);
                     break;
+                case BackgroundChanged b: _background = b.Tasks; break;
                 case TurnCompleted done: ended = done; break;
                 case SessionExited exit:
                     _session = null;
                     _opened = null;
+                    _background = [];
                     if (!_busy && _requests.Count > 0) { _requests.Clear(); Status = ThreadStatus.Idle; } // Nobody is left to answer.
                     if (_busy) ended = new TurnCompleted(_stopping ? TurnOutcome.Interrupted : TurnOutcome.Failed, exit.Error);
                     break;
@@ -1198,8 +1216,14 @@ public sealed class ThreadController : IAsyncDisposable
             if (_session is { } session) await session.DisposeAsync();
             _session = null;
             _opened = null;
+            lock (_gate)
+            {
+                if (_background.Count == 0) return;
+                _background = [];
+            }
         }
         finally { _sessionLock.Release(); }
+        Changed?.Invoke(this);
     }
 
     public async ValueTask DisposeAsync()

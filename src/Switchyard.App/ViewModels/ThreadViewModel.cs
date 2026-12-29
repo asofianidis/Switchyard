@@ -185,7 +185,36 @@ public sealed partial class ThreadViewModel : ObservableObject
     [ObservableProperty] public partial bool IsShown { get; set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasSignal))] public partial bool Unread { get; set; }
     /// <summary>Whether its icon has a light, which only something that happens has.</summary>
-    public bool HasSignal => Unread || Status != ThreadStatus.Idle;
+    public bool HasSignal => Unread || Status != ThreadStatus.Idle || HasBackground;
+
+    /// <summary>Commands in the background and subagents that are running, whether or not the agent has ended its turn.</summary>
+    public ObservableCollection<BackgroundViewModel> Background { get; } = [];
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasSignal))] public partial bool HasBackground { get; set; }
+    /// <summary>Such as "2 shells". Empty without any.</summary>
+    [ObservableProperty] public partial string ShellsLabel { get; set; } = "";
+    /// <summary>Such as "1 subagent". Empty without any.</summary>
+    [ObservableProperty] public partial string SubagentsLabel { get; set; } = "";
+    [ObservableProperty] public partial string BackgroundLabel { get; set; } = "";
+    /// <summary>What each of them does.</summary>
+    [ObservableProperty] public partial string? BackgroundTip { get; set; }
+
+    void SyncBackground()
+    {
+        var tasks = Controller.Background;
+        if (!tasks.SequenceEqual(Background.Select(b => b.Task)))
+        {
+            Background.Clear();
+            foreach (var task in tasks) Background.Add(new BackgroundViewModel(task));
+        }
+        static string Count(int n, string noun) => n == 0 ? "" : n == 1 ? $"1 {noun}" : $"{n} {noun}s";
+        var others = tasks.Where(t => t.Kind != BackgroundKind.Subagent).ToList();
+        ShellsLabel = Count(others.Count, others.All(t => t.Kind == BackgroundKind.Shell) ? "shell" : "task");
+        SubagentsLabel = Count(tasks.Count - others.Count, "subagent");
+        BackgroundLabel = $"{string.Join(" and ", new[] { ShellsLabel, SubagentsLabel }.Where(l => l.Length > 0))} {(Controller.IsBusy ? "running" : "still running")}";
+        BackgroundTip = tasks.Count == 0 ? null : string.Join('\n', tasks.Select(t => t.Title));
+        HasBackground = tasks.Count > 0;
+    }
+
     int _turnsSeen;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(PinLabel))] public partial bool Pinned { get; set; }
     public string PinLabel => Pinned ? "Unpin" : "Pin to the top";
@@ -439,7 +468,8 @@ public sealed partial class ThreadViewModel : ObservableObject
             if (!IsShown && !AnswersAgent) Unread = true;
         }
         Status = status;
-        StatusLabel = status switch { ThreadStatus.Starting => "Starting", ThreadStatus.Running => "Working", ThreadStatus.NeedsInput => "Needs you", ThreadStatus.Failed => "Failed", _ => "" };
+        SyncBackground();
+        StatusLabel = status switch { ThreadStatus.Starting => "Starting", ThreadStatus.Running => "Working", ThreadStatus.NeedsInput => "Needs you", ThreadStatus.Failed => "Failed", _ => HasBackground ? "Waiting" : "" };
         SyncWorked();
         Age = AgeOf(Controller.Record.UpdatedAt);
         IsBusy = Controller.IsBusy;
@@ -543,7 +573,11 @@ public sealed partial class ThreadViewModel : ObservableObject
     }
 
     /// <summary>Time passes without the agent saying anything, so this is also called on its own.</summary>
-    public void SyncWorked() => WorkedLabel = Status is ThreadStatus.Starting or ThreadStatus.Running ? DurationOf(Controller.Worked) : "";
+    public void SyncWorked()
+    {
+        WorkedLabel = Status is ThreadStatus.Starting or ThreadStatus.Running ? DurationOf(Controller.Worked) : "";
+        foreach (var task in Background) task.Sync();
+    }
 
     public static string DurationOf(TimeSpan time) =>
         time.TotalHours >= 1 ? $"{(int)time.TotalHours}h {time.Minutes:00}m {time.Seconds:00}s" : time.TotalMinutes >= 1 ? $"{time.Minutes}m {time.Seconds:00}s" : $"{time.Seconds}s";
@@ -657,4 +691,16 @@ public sealed partial class ThreadViewModel : ObservableObject
         IsRenaming = false;
         if (RenameText.Trim() is { Length: > 0 } title && title != Title) { Controller.Rename(title); Title = title; }
     }
+}
+
+/// <summary>Something that runs next to the conversation.</summary>
+public sealed partial class BackgroundViewModel : ObservableObject
+{
+    public BackgroundViewModel(BackgroundTask task) { Task = task; Sync(); }
+
+    public BackgroundTask Task { get; }
+    public string Title => Task.Title.ReplaceLineEndings(" ");
+    public bool IsSubagent => Task.Kind == BackgroundKind.Subagent;
+    [ObservableProperty] public partial string Elapsed { get; set; } = "";
+    public void Sync() => Elapsed = ThreadViewModel.DurationOf(DateTimeOffset.Now - Task.Since is { Ticks: > 0 } time ? time : TimeSpan.Zero);
 }

@@ -21,6 +21,67 @@ public class AgentSetupTests
     }
 
     [Theory]
+    [InlineData("claude", "Shell Wait for the build|Subagent Review the tests|Subagent Look for other uses")]
+    [InlineData("codex", "Shell npm run build|Subagent review tests")]
+    public async Task What_outlasts_a_turn_is_known_until_it_ends(string provider, string expected)
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread(provider);
+        string Running() => string.Join('|', thread.Background.Select(b => $"{b.Kind} {b.Title}").Order());
+        async Task SendAsync(string text) { var before = thread.TurnsEnded; thread.Send(new Prompt(text, [])); await WaitAsync(() => thread.TurnsEnded > before); }
+        expected = string.Join('|', expected.Split('|').Order());
+        await SendAsync("background");
+        Assert.Equal(expected, Running());
+        await SendAsync("hello"); // Another turn changes nothing about it.
+        Assert.Equal(expected, Running());
+        await SendAsync("background done");
+        Assert.Equal("", Running());
+        await SendAsync("background");
+        Assert.NotEqual("", Running());
+        await thread.CloseSessionAsync(); // They end with the agent.
+        Assert.Equal("", Running());
+    }
+
+    [Fact]
+    public async Task A_command_of_Codex_goes_on_when_its_turn_is_stopped()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("codex");
+        thread.Send(new Prompt("background slow", []));
+        await WaitAsync(() => thread.Snapshot().Entries.Any(e => e.Kind == EntryKind.Tool));
+        await thread.StopAsync();
+        Assert.Equal("npm run build", Assert.Single(thread.Background).Title);
+        thread.Send(new Prompt("background done", []));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Empty(thread.Background);
+    }
+
+    [Fact]
+    public async Task A_subagent_of_Codex_that_was_closed_is_not_running()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("codex");
+        thread.Send(new Prompt("spawn", []));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Equal("look", Assert.Single(thread.Background).Title);
+        thread.Send(new Prompt("close", []));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Empty(thread.Background);
+    }
+
+    [Fact]
+    public async Task A_subagent_that_the_agent_waits_for_is_running_until_the_turn_is_stopped()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("claude");
+        thread.Send(new Prompt("long subagent", []));
+        await WaitAsync(() => thread.Background.Count > 0);
+        Assert.Equal(("Look around", BackgroundKind.Subagent), (thread.Background[0].Title, thread.Background[0].Kind));
+        await thread.StopAsync();
+        Assert.Empty(thread.Background);
+    }
+
+    [Theory]
     [InlineData("claude", "run", "always", "\"destination\":\"session\"", "setMode")]
     [InlineData("claude", "run", "here", "\"destination\":\"localSettings\"", "npm test:*")]
     [InlineData("codex", "write", "rule", "acceptWithExecpolicyAmendment", "touch")]

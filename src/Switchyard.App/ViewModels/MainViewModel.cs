@@ -436,10 +436,10 @@ public sealed partial class MainViewModel : ObservableObject
         bool Matches(ThreadViewModel t) => filter switch
         {
             ThreadFilter.NeedsYou => t.Status is ThreadStatus.NeedsInput or ThreadStatus.Failed,
-            ThreadFilter.Working => t.IsBusy,
+            ThreadFilter.Working => t.IsBusy || t.HasBackground,
             ThreadFilter.Unread => t.Unread,
             // What other agents did for a thread is listed while they work, and otherwise only next to that thread.
-            _ => t.Parent is not { } parent || t.Unread || t.IsBusy || t.IsShown || AllThreads.Any(o => o.IsShown && (o.Controller == parent || o.Parent == parent)),
+            _ => t.Parent is not { } parent || t.Unread || t.IsBusy || t.HasBackground || t.IsShown || AllThreads.Any(o => o.IsShown && (o.Controller == parent || o.Parent == parent)),
         };
     }
 
@@ -470,7 +470,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (!InboxSidebar) return;
         static bool Blocked(ThreadViewModel t) => t.Status is ThreadStatus.NeedsInput or ThreadStatus.Failed;
         // The agent that called another is the one to wait for, unless the other needs the user.
-        var groups = AllThreads.Where(t => !t.AnswersAgent || t.Status == ThreadStatus.NeedsInput).ToLookup(t => t.Status == ThreadStatus.NeedsInput ? Waiting : t.IsBusy ? Working : t.IsSettled ? Settled : Waiting);
+        var groups = AllThreads.Where(t => !t.AnswersAgent || t.Status == ThreadStatus.NeedsInput).ToLookup(t => Blocked(t) && !t.IsSettled || t.Status == ThreadStatus.NeedsInput ? Waiting : t.IsBusy || t.HasBackground ? Working : t.IsSettled ? Settled : Waiting);
         Waiting.Show([.. groups[Waiting].OrderByDescending(t => t.Pinned).ThenByDescending(Blocked).ThenByDescending(t => t.ActiveAt)]);
         Working.Show([.. groups[Working].OrderByDescending(t => t.Pinned).ThenByDescending(t => t.ActiveAt)]);
         Settled.Show([.. groups[Settled].OrderByDescending(t => t.Pinned).ThenByDescending(t => t.Controller.Record.SettledAt)]);

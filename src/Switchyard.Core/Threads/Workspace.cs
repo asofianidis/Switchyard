@@ -937,7 +937,8 @@ public sealed class Workspace : IAsyncDisposable
 
     void CloseIdleSessions()
     {
-        foreach (var thread in Threads.Where(t => !t.IsBusy && DateTimeOffset.Now - t.LastActivity > IdleLimit))
+        // What runs in the background would end with the session.
+        foreach (var thread in Threads.Where(t => !t.IsBusy && t.Background.Count == 0 && DateTimeOffset.Now - t.LastActivity > IdleLimit))
             _ = thread.CloseSessionAsync();
     }
 

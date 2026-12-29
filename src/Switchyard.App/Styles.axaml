@@ -84,8 +84,12 @@
   <Style Selector="ToggleSwitch"><Setter Property="Margin" Value="0,0,-12,0" /></Style>
   <Style Selector="ToolTip"><Setter Property="Padding" Value="10,6" /><Setter Property="FontSize" Value="12" /><Setter Property="CornerRadius" Value="8" /></Style>
 
+  <!-- Something that runs in the background, as a chip in the sidebar. -->
+  <Style Selector="Border.running"><Setter Property="Background" Value="{DynamicResource AccentWash}" /><Setter Property="CornerRadius" Value="6" /><Setter Property="Padding" Value="6,2" /></Style>
+
   <!-- Signal lamps: only something that happens has a light. -->
   <Style Selector="Ellipse.lamp"><Setter Property="Width" Value="7" /><Setter Property="Height" Value="7" /><Setter Property="Fill" Value="{DynamicResource LineStrong}" /><Setter Property="VerticalAlignment" Value="Center" /></Style>
+  <Style Selector="Ellipse.lamp.background"><Setter Property="Fill" Value="{DynamicResource Go}" /></Style>
   <Style Selector="Ellipse.lamp.go"><Setter Property="Fill" Value="{DynamicResource Go}" /></Style>
   <Style Selector="Ellipse.lamp.caution"><Setter Property="Fill" Value="{DynamicResource Caution}" /></Style>
   <Style Selector="Ellipse.lamp.halt"><Setter Property="Fill" Value="{DynamicResource Halt}" /></Style>

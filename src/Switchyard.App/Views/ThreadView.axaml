@@ -299,6 +299,27 @@
 
         <!-- Requests and composer -->
         <StackPanel Grid.Row="2" MaxWidth="780" Margin="28,0,28,16" Spacing="8">
+          <Border x:Name="BackgroundTasks" Background="{DynamicResource AccentWash}" CornerRadius="12" Padding="14,10" IsVisible="{Binding Selected.HasBackground, FallbackValue=False}">
+            <StackPanel Spacing="6">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Ellipse Classes="lamp go" />
+                <TextBlock Text="{Binding Selected.BackgroundLabel, FallbackValue=''}" Classes="title" />
+              </StackPanel>
+              <ScrollViewer MaxHeight="110">
+                <ItemsControl ItemsSource="{Binding Selected.Background}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:BackgroundViewModel">
+                      <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,2">
+                        <Panel Margin="0,0,8,0"><c:Icon Kind="Terminal" Size="14" Classes="accent" IsVisible="{Binding !IsSubagent}" /><c:Icon Kind="Agent" Size="14" Classes="accent" IsVisible="{Binding IsSubagent}" /></Panel>
+                        <TextBlock Grid.Column="1" Text="{Binding Title}" Classes="soft" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding Task.Title}" />
+                        <TextBlock Grid.Column="2" Text="{Binding Elapsed}" Classes="faint" Margin="12,0,0,0" VerticalAlignment="Center" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </StackPanel>
+          </Border>
           <ScrollViewer MaxHeight="420">
             <ItemsControl c:MarkdownView.Folder="{Binding Selected.Folder}" ItemsSource="{Binding Selected.Requests}">
               <ItemsControl.ItemTemplate>
