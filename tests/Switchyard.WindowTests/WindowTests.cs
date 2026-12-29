@@ -79,6 +79,82 @@ public class WindowTests
     });
 
     [Fact]
+    public Task The_lamp_of_a_working_agent_pulses_in_steps_and_only_while_it_is_seen() => WindowHost.RunAsync(async w =>
+    {
+        await w.SendAsync("slow");
+        await w.UntilAsync(() => w.All<PulsingLamp>().Any(), "a lamp");
+        var lamp = w.All<PulsingLamp>().Single();
+        Assert.Equal(7, lamp.Bounds.Width); // It has the look of the other lamps.
+        var steps = 0;
+        lamp.PropertyChanged += (_, e) => { if (e.Property == Visual.OpacityProperty) steps++; };
+        await w.UntilAsync(() => steps >= 3, "a pulse");
+        async Task<int> StepsAsync() { steps = 0; await w.PumpAsync(1000); return steps; }
+        Assert.InRange(await StepsAsync(), 1, 10); // An animation makes some 60.
+        w.Model.ShowSettings = true; // Hides what the lamp is in, not the lamp.
+        Assert.Equal(0, await StepsAsync());
+        w.Model.ShowSettings = false;
+        await w.UntilAsync(() => steps > 0, "a pulse after the settings");
+        var parent = (Panel)lamp.Parent!;
+        parent.Children.Remove(lamp);
+        Assert.Equal(0, await StepsAsync());
+        parent.Children.Insert(0, lamp);
+        await w.UntilAsync(() => steps > 0, "a pulse once it is back");
+        await w.Thread.Controller.StopAsync();
+        await w.UntilAsync(() => !w.Thread.IsBusy, "the end");
+        Assert.Equal(0, await StepsAsync());
+    });
+
+    [Fact]
+    public Task New_messages_do_not_move_what_is_being_read_in_a_long_thread() => WindowHost.RunAsync(async w =>
+    {
+        void Add(int count) { for (var i = 0; i < count; i++) w.Thread.Controller.Record.Entries.Add(new() { Id = $"{w.Thread.Controller.Record.Entries.Count}", Kind = EntryKind.User, Text = "some text" }); w.Thread.Sync(true); }
+        Add(100);
+        await w.PumpAsync();
+        var scroller = w.Named<ScrollViewer>("Scroller");
+        double End() => scroller.Extent.Height - scroller.Viewport.Height;
+        Add(10);
+        await w.PumpAsync();
+        Assert.Equal(End(), scroller.Offset.Y, 1.0); // At the end it follows.
+        scroller.Offset = scroller.Offset.WithY(End() / 2);
+        await w.PumpAsync();
+        var read = w.Named<ItemsControl>("Transcript").GetRealizedContainers().First(c => c.TranslatePoint(default, scroller)!.Value.Y >= 0);
+        var at = read.TranslatePoint(default, scroller);
+        Add(10);
+        await w.PumpAsync();
+        Assert.Equal(at, read.TranslatePoint(default, scroller));
+    });
+
+    [Fact]
+    public Task Earlier_messages_go_above_what_is_being_read() => WindowHost.RunAsync(async w =>
+    {
+        var entries = w.Thread.Controller.Record.Entries;
+        void Add(int count) { for (var i = 0; i < count; i++) entries.Add(new() { Id = $"{entries.Count}", Kind = EntryKind.User, Text = "some text" }); }
+        Add(100);
+        w.Thread.Sync(true);
+        await w.PumpAsync();
+        var scroller = w.Named<ScrollViewer>("Scroller");
+        foreach (var first in (string[])["22", "0"]) // The second time the button goes away, because nothing is left to show.
+        {
+            scroller.Offset = default;
+            await w.PumpAsync();
+            var row = w.Named<ItemsControl>("Transcript").ContainerFromIndex(0)!;
+            var at = row.TranslatePoint(default, scroller)!.Value;
+            Add(2); // New output arrives together with the earlier messages.
+            await w.ClickAsync(w.Button("Show earlier messages"));
+            Assert.Equal((first, entries[^1]), (w.Thread.Entries[0].Entry.Id, w.Thread.Entries[^1].Entry));
+            Assert.Equal(at.Y, row.TranslatePoint(default, scroller)!.Value.Y, 1.0);
+        }
+        Assert.False(w.Thread.HasEarlier);
+        double End() => scroller.Extent.Height - scroller.Viewport.Height;
+        scroller.ScrollToEnd();
+        await w.PumpAsync();
+        Add(5);
+        w.Thread.Sync(true);
+        await w.PumpAsync();
+        Assert.Equal(End(), scroller.Offset.Y, 1.0); // It still follows at the end.
+    });
+
+    [Fact]
     public Task What_runs_in_the_background_shows_in_the_thread_and_the_sidebar() => WindowHost.RunAsync(async w =>
     {
         string? Text(string name) => w.All<Border>().FirstOrDefault(b => b.Name == name)?.GetVisualDescendants().OfType<TextBlock>().First().Text;

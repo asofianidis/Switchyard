@@ -49,6 +49,18 @@ public sealed partial class ThreadView : UserControl
         };
     }
 
+    /// <summary>The older rows go above the first one, which stays where it is on screen, whatever is added below it.</summary>
+    void ShowEarlier_Click(object? sender, RoutedEventArgs e)
+    {
+        if (Model?.Selected is not { } thread) return;
+        var row = Transcript.ContainerFromIndex(0);
+        double Top() => row?.TranslatePoint(default, (Visual)Scroller.Content!)?.Y ?? 0;
+        var (top, offset) = (Top(), Scroller.Offset);
+        thread.ShowEarlierCommand.Execute(null);
+        UpdateLayout(); // Now, so that the rows are never seen in the wrong place.
+        Scroller.Offset = offset.WithY(offset.Y + Top() - top);
+    }
+
     PaneViewModel? Model => DataContext as PaneViewModel;
     PaneViewModel? _pane;
 
