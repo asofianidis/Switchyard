@@ -67,10 +67,12 @@ public class WindowTests
         Assert.True(thread.IsListed);
         w.Model.InboxSidebar = true;
         await w.PumpAsync();
+        Assert.Contains(thread, w.Model.Working.Threads); // Nothing is asked of the user yet.
         w.Shot("background-inbox");
         thread.Controller.Send(new Prompt("background done", []));
         await w.UntilAsync(() => !thread.HasBackground && !thread.IsBusy, "the end of the tasks");
         Assert.Equal((null, null, ""), (Text("ListedShells"), Text("ListedSubagents"), thread.StatusLabel));
+        Assert.Contains(thread, w.Model.Waiting.Threads);
     });
 
     /// <summary>Made-up pull requests, by the folder of their project.</summary>
@@ -365,6 +367,17 @@ public class WindowTests
         // The window is held up meanwhile, so that it never sees the thread at work, as with a very short turn.
         Task.Run(async () => { called.Controller.Send(new Prompt("hello", [])); while (called.Controller.IsBusy) await Task.Delay(5); }).Wait(TimeSpan.FromSeconds(20));
         await w.UntilAsync(() => called.Unread, "the mark on the thread that the user wrote to");
+        // With something in the background it stays in the list, also when it is read and another thread is open.
+        called.Controller.Send(new Prompt("background", []));
+        await w.UntilAsync(() => called is { HasBackground: true, IsBusy: false }, "tasks in the background");
+        w.Model.NewThreadCommand.Execute(w.Model.Projects[0]);
+        called.Unread = false;
+        called.Controller.SetPinned(false); // Lists again.
+        await w.PumpAsync();
+        Assert.True(called.IsListed);
+        called.Controller.Send(new Prompt("background done", []));
+        await w.UntilAsync(() => !called.HasBackground && !called.IsBusy, "the end of the tasks");
+        w.Model.Select(parent);
         w.Model.InboxSidebar = true;
         await w.PumpAsync();
         Assert.Contains(called, w.Model.Waiting.Threads);

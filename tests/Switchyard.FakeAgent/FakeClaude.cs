@@ -136,7 +136,8 @@ static class FakeClaude
                         case "background" or "background done":
                             JsonObject Task(string id, string type, string about) => new() { ["task_id"] = id, ["task_type"] = type, ["description"] = about, ["start_time"] = DateTimeOffset.UtcNow.AddSeconds(-75).ToUnixTimeMilliseconds() };
                             var all = m["message"]!["content"]!.AsArray()[^1]!["text"]!.GetValue<string>() == "background";
-                            Out(new JsonObject { ["type"] = "system", ["subtype"] = "background_tasks_changed", ["tasks"] = all ? new JsonArray(Task("b1", "local_bash", "Wait for the build"), Task("a1", "local_agent", "Review the tests"), Task("a2", "local_agent", "Look for other uses")) : new JsonArray() });
+                            Out(new JsonObject { ["type"] = "system", ["subtype"] = "background_tasks_changed", ["tasks"] = all ? new JsonArray(Task("b1", "local_bash", "Wait for the build"), Task("a1", "local_agent", "Review the tests"), Task("a2", "local_agent", "Look for other uses"), Ambient()) : new JsonArray(Ambient()) });
+                            JsonObject Ambient() { var own = Task("w1", "local_bash", "Watch for updates"); own["ambient"] = true; return own; }
                             Result();
                             break;
                         case "long subagent": Use("g1", "Task", new JsonObject { ["description"] = "Look around", ["prompt"] = "look" }); break;

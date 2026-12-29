@@ -390,11 +390,9 @@ sealed class CodexSession : IAgentSession
             case "turn/completed":
                 _turnId = null;
                 var result = p.Obj("turn");
-                if (result.Str("status") == "completed") // A command that outlasts its turn goes on in the background.
-                {
-                    foreach (var (command, task) in _commands) _background[command] = task;
-                    if (_commands.Count > 0) TellBackground();
-                }
+                // A command that outlasts its turn goes on in the background, also when the turn was stopped. Codex tells when it ends.
+                foreach (var (command, task) in _commands) _background[command] = task;
+                if (_commands.Count > 0) TellBackground();
                 _commands.Clear();
                 EndTurn(result.Str("status") switch
                 {
@@ -480,7 +478,13 @@ sealed class CodexSession : IAgentSession
                 foreach (var agent in item["receiverThreadIds"] as JsonArray ?? []) if (agent?.ToString() is { } started) _subagents.TryAdd(started, id);
                 _emit(new ToolUpdated(id, ToolKind.Agent, "Subagent", item.Str("prompt"), Status: status));
                 foreach (var (agent, state) in item.Obj("agentsStates") ?? [])
-                    SetAgent(agent, _agentTitles.GetValueOrDefault(agent) ?? (item.Str("prompt")?.Trim().Split('\n')[0] is { Length: > 0 } task ? task : "Subagent"), state.Str("status") is "pendingInit" or "running");
+                {
+                    // These are the last known states, so only a call that gives an agent work can say that it is running.
+                    var works = state.Str("status") is "pendingInit" or "running";
+                    var ends = done && item.Str("tool") is "closeAgent" or "interruptAgent";
+                    if (works && !ends && item.Str("tool") is not ("spawnAgent" or "resumeAgent" or "sendInput" or "sendMessage" or "followupTask")) continue;
+                    SetAgent(agent, _agentTitles.GetValueOrDefault(agent) ?? (item.Str("prompt")?.Trim().Split('\n')[0] is { Length: > 0 } task ? task : "Subagent"), works && !ends);
+                }
                 break;
             case "subAgentActivity" when item.Str("agentThreadId") is { } agentThread && item.Str("kind") is "started" or "completed" or "interrupted":
                 SetAgent(agentThread, item.Str("agentPath")?.Split('/')[^1].Replace('_', ' ') is { Length: > 0 } path ? path : "Subagent", item.Str("kind") == "started");

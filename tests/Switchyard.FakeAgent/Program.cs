@@ -151,6 +151,22 @@ async Task<string> Turn(string text)
         Notify("item/completed", new JsonObject { ["threadId"] = "t1", ["item"] = new JsonObject { ["type"] = "subAgentActivity", ["id"] = $"a{turns}", ["kind"] = done ? "completed" : "started", ["agentThreadId"] = "t5", ["agentPath"] = "/root/review_tests" } });
         return "end_turn";
     }
+    if (text is "spawn" or "close")
+    {
+        // The state is the last known one, so a call that closes an agent can still say that it runs.
+        void Collab(string tool) => Notify("item/completed", new JsonObject { ["threadId"] = "t1", ["item"] = new JsonObject { ["type"] = "collabAgentToolCall", ["id"] = $"{tool}{turns}", ["tool"] = tool, ["status"] = "completed", ["prompt"] = "look", ["receiverThreadIds"] = new JsonArray("t2"), ["agentsStates"] = new JsonObject { ["t2"] = new JsonObject { ["status"] = "running" } } } });
+        if (text == "spawn") { Collab("spawnAgent"); return "end_turn"; }
+        Notify("turn/completed", new JsonObject { ["threadId"] = "t2", ["turn"] = new JsonObject { ["id"] = "u9", ["status"] = "interrupted" } });
+        Collab("wait");
+        Collab("closeAgent");
+        return "end_turn";
+    }
+    if (text == "background slow")
+    {
+        Notify("item/started", new JsonObject { ["threadId"] = "t1", ["item"] = new JsonObject { ["type"] = "commandExecution", ["id"] = "b1", ["command"] = "npm run build", ["status"] = "inProgress" } });
+        await cancel.Task;
+        return "cancelled";
+    }
     if (text.EndsWith("crash")) { Console.Error.WriteLine("boom from stderr"); Environment.Exit(3); }
     if (text.EndsWith("edit files"))
     {

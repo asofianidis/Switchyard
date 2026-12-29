@@ -43,6 +43,33 @@ public class AgentSetupTests
     }
 
     [Fact]
+    public async Task A_command_of_Codex_goes_on_when_its_turn_is_stopped()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("codex");
+        thread.Send(new Prompt("background slow", []));
+        await WaitAsync(() => thread.Snapshot().Entries.Any(e => e.Kind == EntryKind.Tool));
+        await thread.StopAsync();
+        Assert.Equal("npm run build", Assert.Single(thread.Background).Title);
+        thread.Send(new Prompt("background done", []));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Empty(thread.Background);
+    }
+
+    [Fact]
+    public async Task A_subagent_of_Codex_that_was_closed_is_not_running()
+    {
+        await using var host = new TestHost();
+        var thread = host.Thread("codex");
+        thread.Send(new Prompt("spawn", []));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Equal("look", Assert.Single(thread.Background).Title);
+        thread.Send(new Prompt("close", []));
+        await WaitAsync(() => !thread.IsBusy);
+        Assert.Empty(thread.Background);
+    }
+
+    [Fact]
     public async Task A_subagent_that_the_agent_waits_for_is_running_until_the_turn_is_stopped()
     {
         await using var host = new TestHost();

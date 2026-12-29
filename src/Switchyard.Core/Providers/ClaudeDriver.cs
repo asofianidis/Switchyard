@@ -480,8 +480,8 @@ sealed class ClaudeSession : IAgentSession
                 _sessionId = id;
                 _emit(new SessionStarted(id));
                 break;
-            case "background_tasks_changed": // Always the whole list.
-                _background = [.. message.Items("tasks").Where(t => t.Str("task_id") is not null).Select(ReadTask)];
+            case "background_tasks_changed": // Always the whole list. Ambient ones are Claude Code's own housekeeping, not work on the task.
+                _background = [.. message.Items("tasks").Where(t => t.Str("task_id") is not null && !t.Flag("ambient")).Select(ReadTask)];
                 TellBackground();
                 break;
             case "compact_boundary": _emit(new Notice("The conversation was compacted to free up context.")); break;
