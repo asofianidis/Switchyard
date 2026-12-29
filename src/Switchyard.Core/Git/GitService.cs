@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Switchyard.Core.Git;
 
@@ -7,7 +8,7 @@ public enum ChangeKind { Added, Modified, Deleted, Renamed, Untracked, Conflicte
 
 public sealed record FileChange(string Path, string? OriginalPath, ChangeKind Kind, int Added, int Removed);
 
-public sealed record RepoStatus(string? Branch, string? Head, string? Upstream, int Ahead, int Behind, string? DefaultBranch, bool HasRemote, IReadOnlyList<FileChange> Files, string? Remote = null)
+public sealed record RepoStatus(string? Branch, string? Head, string? Upstream, int Ahead, int Behind, string? DefaultBranch, bool HasRemote, IReadOnlyList<FileChange> Files, string? Remote = null, bool MayHaveStashes = true)
 {
     public bool Diverged => Ahead > 0 && Behind > 0;
 }
@@ -112,16 +113,39 @@ public sealed class GitService
 
     public Task InitializeAsync(string path) => RunAsync(path, ["init"]);
 
+    /// <summary>The status, or null when the folder is not in a repository.</summary>
+    public async Task<RepoStatus?> FindStatusAsync(string path)
+    {
+        // Status fails outside a repository, so asking first is only cheaper where it probably would.
+        if (!Directory.Exists(path) || (!LooksLikeRepository(path) && !await IsRepositoryAsync(path))) return null;
+        try { return await GetStatusAsync(path); }
+        catch (GitException)
+        {
+            if (await IsRepositoryAsync(path)) throw;
+            return null;
+        }
+    }
+
+    bool? _countsStashes;
+
+    /// <summary>Whether this git's status counts stashes in the format used here. Before 2.35 it takes the flag and says nothing.</summary>
+    async Task<bool> CountsStashesAsync(string path) =>
+        _countsStashes ??= Regex.Match(await RunAsync(path, ["version"]), @"\d+\.\d+") is { Success: true } found && Version.Parse(found.Value) >= new Version(2, 35);
+
     public async Task<RepoStatus> GetStatusAsync(string path)
     {
-        var raw = await RunAsync(path, ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"]);
+        var raw = await RunAsync(path, ["status", "--porcelain=v2", "--branch", "--show-stash", "-z", "--untracked-files=all"]);
         string? branch = null, head = null, upstream = null;
         int ahead = 0, behind = 0;
+        var stashes = false;
         var files = new List<FileChange>();
-        var counts = await LineCountsAsync(path);
-        var root = (await RunAsync(path, ["rev-parse", "--show-toplevel"])).TrimEnd('\n', '\r');
-
         var parts = raw.Split('\0');
+        // Each is only asked for when there is a file that needs it. A path that starts like this only costs an extra call.
+        var counting = parts.Any(p => p.Length > 2 && p[0] is '1' or '2' or 'u') ? LineCountsAsync(path) : Task.FromResult(new Dictionary<string, (int, int)>());
+        var finding = parts.Any(p => p.StartsWith("? ", StringComparison.Ordinal)) ? GetRootAsync(path) : Task.FromResult("");
+        await Task.WhenAll(counting, finding);
+        var (counts, root) = (await counting, await finding);
+
         for (var i = 0; i < parts.Length; i++)
         {
             var line = parts[i];
@@ -134,6 +158,7 @@ public sealed class GitService
                 ahead = int.Parse(ab[0][1..]);
                 behind = int.Parse(ab[1][1..]);
             }
+            else if (line.StartsWith("# stash ", StringComparison.Ordinal)) stashes = true;
             else if (line.StartsWith("? ", StringComparison.Ordinal))
                 files.Add(new FileChange(line[2..], null, ChangeKind.Untracked, CountLines(Path.Combine(root, line[2..])), 0));
             else if (line.Length > 2 && line[0] is '1' or '2' or 'u')
@@ -150,7 +175,8 @@ public sealed class GitService
             }
         }
         var remote = await RemoteAsync(path, branch);
-        return new RepoStatus(branch, head, upstream, ahead, behind, await DefaultBranchAsync(path, remote), remote is not null, files.OrderBy(f => f.Path, StringComparer.Ordinal).ToList(), remote);
+        return new RepoStatus(branch, head, upstream, ahead, behind, await DefaultBranchAsync(path, remote, head is null ? null : branch), remote is not null, files.OrderBy(f => f.Path, StringComparer.Ordinal).ToList(), remote,
+            stashes || !await CountsStashesAsync(path));
     }
 
     /// <summary>Where the branch is pushed, following git's own settings before falling back to "origin".</summary>
@@ -199,12 +225,13 @@ public sealed class GitService
     static async Task<string?> RecordedDefaultAsync(string path, string? remote) =>
         remote is not null && await TryAsync(path, ["symbolic-ref", $"refs/remotes/{remote}/HEAD"]) is { Ok: true } head ? head.Output.Trim()[$"refs/remotes/{remote}/".Length..] : null;
 
-    static async Task<string?> DefaultBranchAsync(string path, string? remote)
+    /// <summary>A branch that is known to exist saves looking for it.</summary>
+    static async Task<string?> DefaultBranchAsync(string path, string? remote, string? existing = null)
     {
         if (await RecordedDefaultAsync(path, remote) is { } recorded) return recorded;
-        foreach (var candidate in (string[])["main", "master"])
-            if ((await TryAsync(path, ["rev-parse", "--verify", "--quiet", $"refs/heads/{candidate}"])).Ok) return candidate;
-        return null;
+        if (existing == "main") return existing;
+        var found = Lines(await RunAsync(path, ["for-each-ref", "--format=%(refname)", "refs/heads/main", "refs/heads/master"])); // Also lists main/x.
+        return ((string[])["main", "master"]).FirstOrDefault(b => found.Contains($"refs/heads/{b}"));
     }
 
     public async Task<string> GetDiffAsync(string path, FileChange file) => Hunks(await GetPatchAsync(path, file));

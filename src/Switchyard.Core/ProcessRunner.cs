@@ -41,11 +41,16 @@ public static class ProcessRunner
     {
         var env = ShellEnvironment.Copy(baseEnv ?? await ShellEnvironment.GetAsync());
         if (extraEnv is not null) foreach (var (k, v) in extraEnv) env[k] = v;
-        var file = ShellEnvironment.FindExecutable(command, env)
-            ?? throw new FileNotFoundException($"'{command}' was not found. Install it, or check that it is on your PATH.");
-
-        using var process = new Process { StartInfo = StartInfo(file, args, cwd, env) };
-        process.Start();
+        string[] arguments = [.. args]; // Here, because they may come from something that only the caller's thread can read.
+        using var process = new Process();
+        // Finding and starting a program blocks for many milliseconds, and the caller is often the UI.
+        await Task.Run(() =>
+        {
+            var file = ShellEnvironment.FindExecutable(command, env)
+                ?? throw new FileNotFoundException($"'{command}' was not found. Install it, or check that it is on your PATH.");
+            process.StartInfo = StartInfo(file, arguments, cwd, env);
+            process.Start();
+        }, CancellationToken.None);
         var output = outputLimit is { } most ? ReadStartAsync(process, most) : process.StandardOutput.ReadToEndAsync(CancellationToken.None);
         var error = process.StandardError.ReadToEndAsync(CancellationToken.None);
         try
@@ -69,7 +74,7 @@ public static class ProcessRunner
         {
             Kill(process);
             ct.ThrowIfCancellationRequested();
-            throw new TimeoutException($"'{System.IO.Path.GetFileName(file)}' did not finish within {limit.TotalSeconds:0} seconds.");
+            throw new TimeoutException($"'{System.IO.Path.GetFileName(process.StartInfo.FileName)}' did not finish within {limit.TotalSeconds:0} seconds.");
         }
     }
 

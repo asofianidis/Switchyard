@@ -161,6 +161,24 @@ public class GitActionTests
     }
 
     [Fact]
+    public async Task The_panel_follows_stashes_made_elsewhere()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var path = host.Project.Path;
+        var panel = new RepositoryViewModel(host.Workspace, m => Assert.Fail(m), (_, _, _) => { });
+        await panel.ShowAsync(new ThreadViewModel(host.Workspace, host.Thread("acp")));
+        Assert.Empty(panel.Stashes);
+        await WriteAsync(path, "a.txt", "first\n");
+        await GitAsync(path, "stash");
+        await panel.RefreshAsync();
+        Assert.Single(panel.Stashes);
+        await GitAsync(path, "stash", "drop");
+        await panel.RefreshAsync();
+        Assert.Empty(panel.Stashes);
+    }
+
+    [Fact]
     public async Task Stashes_are_found_again_when_their_positions_shift()
     {
         await using var host = new TestHost();

@@ -277,12 +277,14 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
         _refreshing = path;
         try
         {
-            if (!await workspace.Git.IsRepositoryAsync(path)) { if (path == _path) { IsRepository = false; Status = null; BranchName = ""; HasChanges = false; ChangeCount = 0; } return; }
-            var status = await workspace.Git.GetStatusAsync(path);
+            if (await workspace.Git.FindStatusAsync(path) is not { } status) { if (path == _path) { IsRepository = false; Status = null; BranchName = ""; HasChanges = false; ChangeCount = 0; } return; }
             if (path != _path) return;
             IsRepository = true;
             Show(status);
             if (ShowsUncommitted && SelectedFile is not null) await LoadDiffAsync();
+            IReadOnlyList<Stash> stashes = status.MayHaveStashes ? await workspace.Git.GetStashesAsync(path) : [];
+            if (path != _path) return;
+            if (!stashes.SequenceEqual(Stashes)) Stashes = stashes;
             await LoadSourcesAsync(path, status);
             var compared = Target(status);
             if (status is { HasRemote: true, Branch: { } branch } && (forceGitHub || branch != _pullRequestBranch || DateTimeOffset.Now - _pullRequestAt > TimeSpan.FromSeconds(60)))
@@ -331,9 +333,6 @@ public sealed partial class RepositoryViewModel(Workspace workspace, Action<stri
 
     async Task LoadSourcesAsync(string path, RepoStatus status)
     {
-        var stashes = await workspace.Git.GetStashesAsync(path);
-        if (path != _path) return;
-        if (!stashes.SequenceEqual(Stashes)) Stashes = stashes;
         var key = (path, status.Head, Target(status));
         if (key == _sourcesFor) return;
         var sources = new List<ChangeSource> { ChangeSource.Uncommitted };
