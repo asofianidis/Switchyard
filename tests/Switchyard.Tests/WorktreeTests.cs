@@ -373,6 +373,49 @@ public class WorktreeTests
     }
 
     [Fact]
+    public async Task Cleaning_up_keeps_worktrees_of_threads_that_work_or_wait_for_the_user()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var (busy, waiting, settled, archived, changed, reopened) = (await StartAsync(host), await StartAsync(host), await StartAsync(host), await StartAsync(host), await StartAsync(host), await StartAsync(host));
+        // Called agents wait for the one that called them, and not for the user.
+        async Task<ThreadController> CallAsync(ThreadController by) { var called = await StartAsync(host); (called.Record.ParentId, called.Record.ByAgent) = (by.Record.Id, true); return called; }
+        var (calledByWaiting, calledBySettled) = (await CallAsync(waiting), await CallAsync(settled));
+        var empty = Path.Combine(host.Root, "by hand");
+        await GitAsync(host.Project.Path, "worktree", "add", "-b", "by-hand", empty);
+        await File.WriteAllTextAsync(Path.Combine(changed.WorkingDirectory, "new.txt"), "x");
+        foreach (var thread in (ThreadController[])[busy, settled, changed, reopened]) thread.SetSettled(true);
+        archived.SetArchived(true);
+        busy.Send(new Prompt("slow", []));
+        await WaitAsync(() => Said(busy).Contains("working"));
+
+        var model = new MainViewModel(host.Workspace);
+        model.ShowWorktreesOfCommand.Execute(model.Projects[0]);
+        await model.Worktrees.RefreshAsync();
+        model.Worktrees.CleanUpCommand.Execute(null);
+        Assert.Contains("the 5 worktrees", model.ConfirmText);
+        Assert.Contains("• by-hand", model.ConfirmText);
+        Assert.Contains("One more has uncommitted changes and stays", model.ConfirmText);
+        Assert.True(Directory.Exists(empty)); // Not before the user agrees.
+        reopened.SetSettled(false);
+        await model.ConfirmCommand.ExecuteAsync(null);
+
+        foreach (var thread in (ThreadController[])[busy, waiting, changed, reopened, calledByWaiting]) Assert.True(Directory.Exists(thread.WorkingDirectory));
+        foreach (var path in (string[])[settled.WorkingDirectory, archived.WorkingDirectory, calledBySettled.WorkingDirectory, empty]) Assert.False(Directory.Exists(path));
+        Assert.True(busy.IsBusy);
+        Assert.Equal(8, host.Workspace.Threads.Count());
+        Assert.Contains("in use again", model.Message);
+        Assert.Contains(reopened.WorkingDirectory, model.Message);
+        Assert.Equal(6, model.Worktrees.Items.Count);
+
+        model.DismissMessageCommand.Execute(null);
+        model.Worktrees.CleanUpCommand.Execute(null);
+        Assert.Null(model.ConfirmText);
+        Assert.Contains("nothing to clean up", model.Message);
+        await busy.StopAsync();
+    }
+
+    [Fact]
     public async Task A_thread_that_starts_during_the_removal_keeps_the_worktree()
     {
         await using var host = new TestHost();

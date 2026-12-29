@@ -579,6 +579,17 @@ public sealed class Workspace : IAsyncDisposable
         });
     }
 
+    /// <summary>
+    /// Whether a thread is working or waits for the user, as the inbox tells it: until it is settled or archived. One that
+    /// was called by an agent waits for that agent, so it is open for as long as the caller is.
+    /// </summary>
+    public bool IsOpen(ThreadController thread)
+    {
+        if (thread.IsBusy || thread.Status == ThreadStatus.NeedsInput || thread.Background.Count > 0) return true;
+        if (thread.Record.Archived) return false;
+        return thread.Record is { ByAgent: true, ParentId: { } id } && FindThread(id) is { } caller ? IsOpen(caller) : thread.Record.SettledAt is null;
+    }
+
     /// <summary>How many worktrees stay behind when a project is removed.</summary>
     public int CountWorktrees(Project project) => !Directory.Exists(WorktreeHome) ? 0
         : Directory.GetDirectories(WorktreeHome, $"*-{project.Id[..6]}").Sum(home => Directory.GetDirectories(home).Count(path => File.Exists(Path.Combine(path, ".git"))));

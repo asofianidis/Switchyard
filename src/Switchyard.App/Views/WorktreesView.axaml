@@ -5,6 +5,8 @@
       <StackPanel MaxWidth="900" Margin="32,36,32,40" Spacing="24">
         <DockPanel>
           <Button DockPanel.Dock="Right" Classes="small" Content="Refresh" Command="{Binding RefreshCommand}" IsEnabled="{Binding !Loading}" />
+          <Button x:Name="CleanUpWorktrees" DockPanel.Dock="Right" Classes="small" Content="Clean up…" Margin="0,0,6,0" Command="{Binding CleanUpCommand}" IsEnabled="{Binding CanCleanUp}" IsVisible="{Binding Items.Count}" ToolTip.Tip="Remove all worktrees where no thread is working or waiting for you" />
+          <TextBlock DockPanel.Dock="Right" Text="Removing…" Classes="faint" VerticalAlignment="Center" Margin="0,0,10,0" IsVisible="{Binding CleaningUp}" />
           <TextBlock DockPanel.Dock="Right" Text="Refreshing…" Classes="faint" VerticalAlignment="Center" Margin="0,0,10,0" IsVisible="{Binding Loading}" />
           <TextBlock Text="Worktrees" FontSize="22" FontWeight="SemiBold" LetterSpacing="-0.3" />
         </DockPanel>

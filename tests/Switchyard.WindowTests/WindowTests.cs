@@ -269,6 +269,12 @@ public class WindowTests
         await w.PumpAsync();
         w.Shot("worktrees-remove");
         w.Model.CancelConfirmCommand.Execute(null);
+        started.Controller.SetSettled(true);
+        await w.ClickAsync(w.Named<Button>("CleanUpWorktrees"));
+        Assert.Contains("add-search-box", w.Model.ConfirmText);
+        Assert.DoesNotContain("fix-rounding", w.Model.ConfirmText); // It has uncommitted changes.
+        w.Shot("worktrees-clean-up");
+        w.Model.CancelConfirmCommand.Execute(null);
         w.Model.Theme = AppTheme.Dark;
         try { await w.PumpAsync(); w.Shot("worktrees-dark"); }
         finally { w.Model.Theme = AppTheme.System; }

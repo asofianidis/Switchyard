@@ -844,20 +844,27 @@ public sealed partial class MainViewModel : ObservableObject
         if (removable) ConfirmOption = !Directory.Exists(record.WorktreePath) ? "Also remove its worktree from git's list. The folder is already gone." : "Also remove its worktree folder, including ignored files such as .env. It stays if it has uncommitted changes.";
     }
 
+    public async Task<bool> RemoveWorktreeAsync(string repository, string path)
+    {
+        if (await TryRemoveWorktreeAsync(repository, path) is { } why) { Report($"The worktree at {path} was kept. {why}"); return false; }
+        if (ShowWorktrees) _ = Worktrees.RefreshAsync();
+        return true;
+    }
+
+    /// <summary>Returns why the worktree was kept, or null once it is gone.</summary>
     /// <param name="check">Looks one last time, right before git removes it, and returns why it has to stay.</param>
-    public async Task<bool> RemoveWorktreeAsync(string repository, string path, Func<string?>? check = null)
+    async Task<string?> TryRemoveWorktreeAsync(string repository, string path, Func<string?>? check = null)
     {
         _leaving = path; // A thread that stays may be selected, and would get a new terminal there.
         try
         {
             await CloseTerminalAsync(path);
-            if (check?.Invoke() is { } why) throw new GitException(why);
+            if (check?.Invoke() is { } why) return why;
             await Workspace.Git.RemoveWorktreeAsync(repository, path);
+            return null;
         }
-        catch (GitException e) { Report($"The worktree at {path} was kept. {e.Message}"); return false; }
+        catch (GitException e) { return e.Message; }
         finally { _leaving = null; FollowTerminal(); }
-        if (ShowWorktrees) _ = Worktrees.RefreshAsync();
-        return true;
     }
 
     /// <summary>A worktree as its threads spell it, which can differ between them.</summary>
@@ -870,23 +877,33 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Removes a worktree that threads work in. They are stopped first, and deleted only once it is gone.</summary>
     public async Task RemoveWorktreeAsync(string repository, string path, IReadOnlyList<ThreadController> threads, bool deleteThreads)
     {
+        if (await TryRemoveWorktreeAsync(repository, path, threads, deleteThreads) is { } why) Report($"The worktree at {path} was kept. {why}");
+        else if (ShowWorktrees) _ = Worktrees.RefreshAsync();
+    }
+
+    /// <summary>The same, but returns why the worktree was kept, or null once it is gone.</summary>
+    /// <param name="keep">Returns why it has to stay. Asked before any thread is stopped, and again right before the removal.</param>
+    public async Task<string?> TryRemoveWorktreeAsync(string repository, string path, IReadOnlyList<ThreadController> threads, bool deleteThreads, Func<string?>? keep = null)
+    {
         var folders = FoldersOf(path, threads);
         string? Unsaved() => Repository.Browser.UnsavedIn(folders) is { Count: > 0 } files ? $"Your changes to {(files.Count == 1 ? files[0] : $"{files.Count} files")} are not saved." : null;
         // Other threads can start there, and these can go on, for as long as it takes to stop them all.
-        string? Check() => Unsaved()
+        string? Check() => Unsaved() ?? keep?.Invoke()
             ?? (Workspace.Threads.FirstOrDefault(t => t.Record.WorktreePath is { } at && folders.Contains(at) && !threads.Contains(t)) is { } started ? $"“{started.Record.Title}” started there in the meantime."
             : threads.FirstOrDefault(t => t.IsBusy) is { } working ? $"“{working.Record.Title}” is still working." : null);
 
         // The removal would be refused too, but only after the agents and terminals there were ended for nothing.
-        if (Unsaved() is { } unsaved) { Report($"The worktree at {path} was kept. {unsaved}"); return; }
+        if (Unsaved() is { } unsaved) return unsaved;
         try { await Workspace.Git.CheckRemovableAsync(path); }
-        catch (GitException e) { Report($"The worktree at {path} was kept. {e.Message}"); return; }
+        catch (GitException e) { return e.Message; }
+        if (keep?.Invoke() is { } needed) return needed;
         await Task.WhenAll(threads.Select(t => t.StopAsync()));
         for (var i = 0; i < 100 && threads.Any(t => t.IsBusy); i++) await Task.Delay(100); // One that was still starting stops a little later.
-        if (Check() is { } why) { Report($"The worktree at {path} was kept. {why}"); return; }
+        if (Check() is { } why) return why;
         await Task.WhenAll(threads.Select(t => t.CloseSessionAsync())); // An idle agent may still hold files open.
         foreach (var folder in folders.Where(f => f != path)) await CloseTerminalAsync(folder);
-        if (!await RemoveWorktreeAsync(repository, path, Check) || !deleteThreads) return;
+        if (await TryRemoveWorktreeAsync(repository, path, Check) is { } kept) return kept;
+        if (!deleteThreads) return null;
         var shown = ShowWorktrees;
         foreach (var thread in threads)
         {
@@ -894,6 +911,7 @@ public sealed partial class MainViewModel : ObservableObject
             if (Workspace.FindThread(thread.Record.Id) == thread) await Workspace.DeleteThreadAsync(thread); // It may have gone with the one that called it.
         }
         if (shown) ShowWorktrees = true; // Another thread was selected in place of a deleted one, which leaves the page.
+        return null;
     }
 
     public ObservableCollection<UnusedWorktree> UnusedWorktrees { get; } = [];
