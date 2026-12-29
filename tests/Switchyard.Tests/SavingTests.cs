@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Switchyard.App.ViewModels;
 using Switchyard.Core;
 using Switchyard.Core.Providers;
@@ -48,5 +49,58 @@ public class SavingTests
         _ = host.Workspace.Threads.Count();
         Assert.Equal("{ half", File.ReadAllText(file + ".unreadable"));
         Assert.Contains("broken.json.unreadable", new MainViewModel(host.Workspace).Message);
+    }
+
+    /// <summary>Says only what the test tells it to.</summary>
+    sealed class Puppet : IAgentDriver, IAgentSession
+    {
+        public Action<AgentEvent> Emit { get; private set; } = _ => { };
+        public volatile bool Told;
+        public DriverInfo Info { get; } = new("puppet", "Puppet", "", "");
+        public Task<ProviderStatus> ProbeAsync(CancellationToken ct = default) => Task.FromResult(new ProviderStatus(true));
+        public Task<IAgentSession> OpenAsync(SessionOptions options, Action<AgentEvent> emit, CancellationToken ct = default) { Emit = emit; return Task.FromResult<IAgentSession>(this); }
+        public Task SendAsync(Prompt prompt) { Told = true; return Task.CompletedTask; }
+        public Task InterruptAsync() => Task.CompletedTask;
+        public Task AnswerAsync(string requestId, InputAnswer answer) => Task.CompletedTask;
+        public ValueTask DisposeAsync() => default;
+    }
+
+    [Fact]
+    public async Task A_large_thread_is_saved_less_often_but_soon_when_it_matters()
+    {
+        await using var host = new TestHost();
+        var agent = new Puppet();
+        await using var workspace = new Workspace(new AppStore(Path.Combine(host.Root, "other")), new ProviderCatalog([agent])) { SaveRetry = TimeSpan.FromMilliseconds(100) };
+        var thread = workspace.CreateThread(workspace.AddProject(host.Project.Path).Id, "puppet", null, null, PermissionMode.Ask, false);
+        thread.Record.Entries.Add(new ThreadEntry { Id = "large", Kind = EntryKind.Assistant, Text = new string('x', 4_000_000) });
+        var path = Path.Combine(host.Root, "other", "threads", thread.Record.Id + ".json");
+        // Only the size is looked at, because Windows does not replace a file that is being read.
+        long Size() => new FileInfo(path) is { Exists: true } file ? file.Length : 0;
+
+        async Task<TimeSpan> SaveAsync(Action? moment)
+        {
+            var before = Size();
+            var clock = Stopwatch.StartNew();
+            agent.Emit(new TextDelta("m", new string('y', 10_000)));
+            moment?.Invoke();
+            await WaitAsync(() => Size() >= before + 10_000);
+            return clock.Elapsed;
+        }
+
+        thread.Send(new Prompt("go", []));
+        await WaitAsync(() => agent.Told);
+        agent.Emit(new TextDelta("m", new string('y', 20_000)));
+        await WaitAsync(() => Size() > 4_020_000); // From here on its size is known, and no save is planned.
+
+        Assert.True(await SaveAsync(null) > TimeSpan.FromSeconds(4));
+        foreach (var moment in new Action[]
+        {
+            () => thread.SetDraft("a draft", []),
+            () => thread.Send(new Prompt("next", [])),
+            () => agent.Emit(new SessionStarted("s1")),
+            () => agent.Emit(new InputRequested(new InputRequest("r", "May I?", null, null, [], []))),
+            () => agent.Emit(new TurnCompleted(TurnOutcome.Completed)),
+        })
+            Assert.True(await SaveAsync(moment) < TimeSpan.FromSeconds(4));
     }
 }
