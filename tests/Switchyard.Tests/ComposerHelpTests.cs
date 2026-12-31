@@ -84,6 +84,43 @@ public class ComposerHelpTests
         Assert.Empty(view.Controller.Snapshot().Entries);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Another_agent_brings_its_own_commands_before_the_first_message(bool known)
+    {
+        await using var host = new TestHost();
+        var view = new ThreadViewModel(host.Workspace, host.Thread("claude")) { Draft = "/" };
+        view.LoadChoices();
+        await view.SuggestAsync("/", 1);
+        if (known) await WaitAsync(() => view.Suggestions.Count > 0); // Otherwise the first agent is still being asked.
+        async Task Switch(string provider, string expected)
+        {
+            view.Provider = view.Providers.First(p => p.Id == provider);
+            await WaitAsync(() => string.Join(' ', view.Suggestions.Select(s => s.Text)) == expected, 20);
+        }
+        await Switch("codex", "/compact /review /tidy");
+        await Switch("claude", "/compact");
+        Assert.Empty(view.Controller.Snapshot().Entries);
+    }
+
+    [Fact]
+    public async Task Sending_right_after_a_switch_leaves_no_commands_on_offer()
+    {
+        await using var host = new TestHost();
+        host.Workspace.Settings.CommandCache[$"claude/{host.Project.Id}"] = [new("compact", null)];
+        host.Workspace.Settings.CommandCache[$"codex/{host.Project.Id}"] = [new("review", null)];
+        var view = new ThreadViewModel(host.Workspace, host.Thread("claude")) { Draft = "/rev" };
+        view.LoadChoices();
+        await view.SuggestAsync("/rev", 4);
+        Assert.Empty(view.Suggestions);
+        view.Provider = view.Providers.First(p => p.Id == "codex");
+        Assert.Equal("/review", Assert.Single(view.Suggestions).Text);
+        view.SendCommand.Execute(null);
+        Assert.Empty(view.Suggestions);
+        await WaitAsync(() => !view.Controller.IsBusy);
+    }
+
     [Fact]
     public async Task Codex_commands_become_its_own_requests()
     {
