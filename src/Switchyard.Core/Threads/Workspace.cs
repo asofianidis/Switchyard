@@ -594,6 +594,39 @@ public sealed class Workspace : IAsyncDisposable
     public int CountWorktrees(Project project) => !Directory.Exists(WorktreeHome) ? 0
         : Directory.GetDirectories(WorktreeHome, $"*-{project.Id[..6]}").Sum(home => Directory.GetDirectories(home).Count(path => File.Exists(Path.Combine(path, ".git"))));
 
+    /// <summary>The worktree that already has the branch of a pull request, also one made outside of Switchyard. Folders of projects do not count.</summary>
+    public async Task<ProjectWorktree?> FindPullRequestWorktreeAsync(Project project, PullRequest pr)
+    {
+        foreach (var worktree in await ListWorktreesAsync(project))
+        {
+            if (worktree is not { CanStart: true, Owner: null, Git: { IsMain: false, Branch: { } branch } }) continue;
+            // gh puts the owner in front when the fork's branch is called like the default one here.
+            if (branch != pr.HeadBranch && !(pr.IsFromFork && branch == $"{pr.HeadOwner ?? pr.Author}/{pr.HeadBranch}")) continue;
+            // Forks often use the same names, such as patch-1, so the name alone does not tell.
+            if (pr.HeadCommit is { } commit && await Git.HasCommitAsync(worktree.Path, commit)) return worktree;
+            var madeFor = IsOurs(worktree.Path) && Path.GetFileName(worktree.Path).Split('-') is ["pr", var number, _] ? number : null;
+            if (madeFor is not null ? madeFor == $"{pr.Number}" : !pr.IsFromFork && !await Git.IsFromForkAsync(worktree.Path, branch)) return worktree;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Gets the latest commits of a pull request into a worktree that has its branch, unless that could get in the way of
+    /// work there. Returns why it stayed behind, or null when it has them.
+    /// </summary>
+    public async Task<string?> UpdatePullRequestWorktreeAsync(ProjectWorktree worktree, PullRequest pr)
+    {
+        if (pr.HeadCommit is not { } commit || await Git.HasCommitAsync(worktree.Path, commit)) return null;
+        if (worktree.Threads.Any(t => t.IsBusy || t.Background.Count > 0)) return "An agent is working there.";
+        try
+        {
+            if ((await Git.GetStatusAsync(worktree.Path)).Files.Count > 0) return "It has uncommitted changes.";
+            await GitHub.CheckoutAsync(worktree.Path, pr.Number); // Only moves the branch forward, and fails when it has commits of its own.
+        }
+        catch (Exception e) when (e is GitException or GitHubException) { return e.Message.Trim(); }
+        return await Git.HasCommitAsync(worktree.Path, commit) ? null : "The latest commit could not be found.";
+    }
+
     /// <summary>Checks a pull request out into its own worktree, leaving the open folder alone.</summary>
     public async Task<string> CheckoutPullRequestAsync(Project project, PullRequest pr)
     {

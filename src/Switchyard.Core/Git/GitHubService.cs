@@ -18,6 +18,12 @@ public sealed partial record PullRequest(int Number, string Title, string Url, s
     public string? Mergeable { get; init; }
     public string? HeadCommit { get; init; }
 
+    /// <summary>Its branch is in a fork, so a branch of that name here can be another one.</summary>
+    public bool IsFromFork { get; init; }
+
+    /// <summary>Who owns the repository that its branch is in, which can be an organization. Null when that repository was deleted.</summary>
+    public string? HeadOwner { get; init; }
+
     /// <summary>What GitHub calls it across all repositories.</summary>
     public string? NodeId { get; init; }
     public IReadOnlyList<ReviewThread> Threads { get; init; } = [];
@@ -78,7 +84,7 @@ public sealed class GitHubException(string message) : Exception(message);
 /// <summary>GitHub through the user's signed-in `gh`, so Switchyard never holds a token.</summary>
 public sealed class GitHubService(Func<string, IReadOnlyList<string>, string?, Task<ProcessResult>>? run = null)
 {
-    const string Summary = "number,title,url,state,isDraft,headRefName,baseRefName,author,reviewDecision,mergeable,additions,deletions,statusCheckRollup,isCrossRepository,headRefOid,autoMergeRequest,mergedAt,updatedAt,id";
+    const string Summary = "number,title,url,state,isDraft,headRefName,baseRefName,author,reviewDecision,mergeable,additions,deletions,statusCheckRollup,isCrossRepository,headRepositoryOwner,headRefOid,autoMergeRequest,mergedAt,updatedAt,id";
     static readonly Dictionary<string, string> Quiet = new() { ["GH_PROMPT_DISABLED"] = "1", ["GH_NO_UPDATE_NOTIFIER"] = "1", ["NO_COLOR"] = "1", ["GIT_TERMINAL_PROMPT"] = "0" };
 
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _me = new(); // By host.
@@ -278,6 +284,8 @@ public sealed class GitHubService(Func<string, IReadOnlyList<string>, string?, T
         ReviewDecision = p.Str("reviewDecision"),
         Mergeable = p.Str("mergeable"),
         HeadCommit = p.Str("headRefOid"),
+        IsFromFork = p.Flag("isCrossRepository"),
+        HeadOwner = p.Obj("headRepositoryOwner").Str("login") is { Length: > 0 } owner ? owner : null,
         NodeId = p.Str("id"),
         MergedAt = p.Str("mergedAt") is { Length: > 0 } merged ? Date(merged) : null,
         UpdatedAt = Date(p.Str("updatedAt")),

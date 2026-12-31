@@ -744,8 +744,17 @@ public sealed partial class MainViewModel : ObservableObject
     async Task StartOnPullRequestAsync(ProjectViewModel project, PullRequest pr)
     {
         if (project == Loose) { Report("This needs a project. Add the repository as one first."); return; }
+        var title = $"#{pr.Number} {pr.Title}";
+        if (await Workspace.FindPullRequestWorktreeAsync(project.Project, pr) is { } worktree)
+        {
+            var behind = await Workspace.UpdatePullRequestWorktreeAsync(worktree, pr);
+            if (Workspace.FindThreadIn(project.Project, worktree.Path) is { } thread) OpenCalled(thread.Record.Id);
+            else StartIn(project, worktree, title);
+            if (behind is not null) Report($"The worktree at {worktree.Path} does not have the latest commits of #{pr.Number}. {behind}");
+            return;
+        }
         var directory = await Workspace.CheckoutPullRequestAsync(project.Project, pr);
-        Open(project, CreateThread(project, true, directory, $"#{pr.Number} {pr.Title}"));
+        Open(project, CreateThread(project, true, directory, title));
     }
 
     /// <summary>Git checks a branch out in one folder at a time, so this offers to go to the one that has it.</summary>
@@ -770,13 +779,13 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>A new thread in a worktree that is already there, or the unused one that waits in it.</summary>
-    public void StartIn(ProjectViewModel project, ProjectWorktree worktree)
+    public void StartIn(ProjectViewModel project, ProjectWorktree worktree, string? title = null)
     {
         // In the folder of a project, the thread is that project's, and what is checked out there is not its own.
         if (worktree.Owner is { } owner && Projects.FirstOrDefault(p => p.Project == owner) is { } owning) project = owning;
         var path = worktree.Owner is null ? worktree.Path : null;
         if (project.Threads.FirstOrDefault(t => t is { IsEmpty: true, IsBusy: false } && t.Controller.Record is var r && r.WorktreePath == path && r.UseWorktree == path is not null) is { } unused) { Select(unused); return; }
-        Open(project, CreateThread(project, path is not null, path));
+        Open(project, CreateThread(project, path is not null, path, title));
     }
 
     public ThreadViewModel? ViewOf(ThreadController thread) => AllThreads.FirstOrDefault(t => t.Controller == thread);

@@ -518,6 +518,19 @@ public sealed class GitService
         return await RunAsync(path, ["stash", "drop", current.Name]);
     });
 
+    /// <summary>Whether what is checked out has this commit. Not when git does not know the commit.</summary>
+    public async Task<bool> HasCommitAsync(string path, string commit) => (await TryAsync(path, ["merge-base", "--is-ancestor", commit, "HEAD"])).Ok;
+
+    /// <summary>
+    /// Whether the settings of a branch say that it came from a fork, as `gh pr checkout` leaves them: it follows a pull
+    /// request, or an address instead of a remote.
+    /// </summary>
+    public async Task<bool> IsFromForkAsync(string path, string branch)
+    {
+        async Task<string> Get(string name) => await TryAsync(path, ["config", "--get", $"branch.{branch}.{name}"]) is { Ok: true } found ? found.Output.Trim() : "";
+        return (await Get("merge")).StartsWith("refs/pull/", StringComparison.Ordinal) || (await Get("remote")).Contains(':');
+    }
+
     /// <summary>Whether another branch or a tag also holds everything on this branch.</summary>
     public async Task<bool> IsHeldElsewhereAsync(string path, Branch branch) =>
         Lines(await RunAsync(path, ["for-each-ref", "--format=%(refname)", "--contains", branch.Reference])).Any(r => r != branch.Reference);
