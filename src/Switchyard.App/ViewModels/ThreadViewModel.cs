@@ -388,6 +388,7 @@ public sealed partial class ThreadViewModel : ObservableObject
         LoadModels();
         _loading = false;
         Apply();
+        _ = SuggestAgainAsync(); // Each agent has its own commands.
     }
 
     /// <summary>Off while the app itself picks a model, as when a task goes to several.</summary>
@@ -620,8 +621,7 @@ public sealed partial class ThreadViewModel : ObservableObject
     {
         async Task LoadCommandsAsync()
         {
-            if (await _workspace.LoadCommandsAsync(Controller.Record.ProviderId, Controller.Record.ProjectId, Controller.WorkingDirectory) && _token is { IsCommand: true } now && Draft.StartsWith('/'))
-                await SuggestAsync(Draft, now.Start + 1 + now.Query.Length, loadCommands: false);
+            if (await _workspace.LoadCommandsAsync(Controller.Record.ProviderId, Controller.Record.ProjectId, Controller.WorkingDirectory)) await SuggestAgainAsync(loadCommands: false);
         }
 
         var token = _token = Completion.At(text, caret);
@@ -649,6 +649,10 @@ public sealed partial class ThreadViewModel : ObservableObject
         Suggestions = found;
         SuggestionIndex = found.Count > 0 ? 0 : -1;
     }
+
+    /// <summary>Renews the commands on offer, if one is being typed, because there may be others now.</summary>
+    Task SuggestAgainAsync(bool loadCommands = true) =>
+        _token is { IsCommand: true } now && Draft.StartsWith('/') ? SuggestAsync(Draft, now.Start + 1 + now.Query.Length, loadCommands) : Task.CompletedTask;
 
     public void ClearSuggestions() { _token = null; Suggestions = []; }
 
@@ -683,6 +687,7 @@ public sealed partial class ThreadViewModel : ObservableObject
     void Send()
     {
         Controller.Send(new Prompt(Draft.Trim(), Attachments.Select(a => a.Path).ToList()));
+        ClearSuggestions(); // The message box does not do it while something else has the focus.
         Draft = "";
         Attachments.Clear();
         Sent?.Invoke();
