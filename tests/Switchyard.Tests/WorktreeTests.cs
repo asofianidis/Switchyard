@@ -586,6 +586,135 @@ public class WorktreeTests
     }
 
     [Fact]
+    public async Task A_thread_on_a_pull_request_goes_to_the_worktree_that_has_its_branch()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var other = host.Thread("codex");
+        var checkouts = 0;
+        host.Workspace.GitHub = new GitHubService(async (path, args, _) =>
+        {
+            if (args is not ["pr", "checkout", ..]) return new ProcessResult(1, "", "not asked for");
+            checkouts++;
+            return await ProcessRunner.RunAsync("git", ["switch", "-c", "feat"], path);
+        });
+        var model = new MainViewModel(host.Workspace);
+        var pr = new PullRequest(7, "Feature", "https://github.com/o/r/pull/7", "OPEN", false, "feat", "main", "sam");
+        async Task<ThreadController> StartOnAsync()
+        {
+            await model.PullRequests.StartThreadCommand.ExecuteAsync(new ListedPullRequest(model.Projects[0], new PullRequestViewModel(pr)));
+            Assert.Null(model.PullRequests.Problem);
+            return model.Selected!.Controller;
+        }
+
+        var first = await StartOnAsync();
+        var folder = first.Record.WorktreePath;
+        Assert.NotNull(folder);
+        model.Select(model.Projects[0].Threads.Single(t => t.Controller == other));
+        Assert.Equal(first, await StartOnAsync());
+
+        model.ArchiveThreadCommand.Execute(model.Selected);
+        Assert.Equal((first, false), (await StartOnAsync(), first.Record.Archived));
+
+        // Without its thread, a new one starts in the same worktree.
+        model.DeleteThreadCommand.Execute(model.Selected);
+        await model.ConfirmCommand.ExecuteAsync(null);
+        var second = await StartOnAsync();
+        Assert.NotEqual(first, second);
+        Assert.Equal((folder, 1), (second.Record.WorktreePath, checkouts));
+        Assert.Equal("#7 Feature", second.Record.Title);
+    }
+
+    [Fact]
+    public async Task A_worktree_gets_the_latest_commits_of_its_pull_request_unless_there_is_work_in_it()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var (path, linked) = (host.Project.Path, Path.Combine(host.Root, "linked"));
+        await GitAsync(path, "worktree", "add", "-b", "feat", linked);
+        await GitAsync(path, "switch", "-c", "pushed");
+        await File.WriteAllTextAsync(Path.Combine(path, "new.txt"), "new\n");
+        await host.CommitAllAsync("pushed later");
+        host.Workspace.GitHub = new GitHubService((folder, args, _) => args is ["pr", "checkout", ..]
+            ? ProcessRunner.RunAsync("git", ["merge", "--ff-only", "pushed"], folder) : Task.FromResult(new ProcessResult(1, "", "not asked for")));
+        var model = new MainViewModel(host.Workspace);
+        var pr = new PullRequest(7, "Feature", "https://github.com/o/r/pull/7", "OPEN", false, "feat", "main", "sam") { HeadCommit = await GitAsync(path, "rev-parse", "HEAD") };
+        async Task StartOnAsync()
+        {
+            model.DismissMessageCommand.Execute(null);
+            await model.PullRequests.StartThreadCommand.ExecuteAsync(new ListedPullRequest(model.Projects[0], new PullRequestViewModel(pr)));
+            Assert.Null(model.PullRequests.Problem);
+            Assert.True(File.Exists(Path.Combine(model.Selected!.Controller.WorkingDirectory, "a.txt")));
+        }
+
+        var mine = Path.Combine(linked, "mine.txt");
+        await File.WriteAllTextAsync(mine, "mine\n");
+        await StartOnAsync();
+        Assert.Contains("uncommitted changes", model.Message);
+        Assert.False(File.Exists(Path.Combine(linked, "new.txt")));
+
+        File.Delete(mine);
+        await StartOnAsync();
+        Assert.Null(model.Message);
+        Assert.True(File.Exists(Path.Combine(linked, "new.txt")));
+
+        // With a commit of its own, it is left as it is.
+        await GitAsync(linked, "reset", "--hard", "HEAD~1");
+        await GitAsync(linked, "commit", "--allow-empty", "-m", "mine");
+        var own = await GitAsync(linked, "rev-parse", "HEAD");
+        await StartOnAsync();
+        Assert.Contains("does not have the latest commits of #7", model.Message);
+        Assert.Equal(own, await GitAsync(linked, "rev-parse", "HEAD"));
+    }
+
+    [Fact]
+    public async Task The_worktree_of_another_pull_request_is_not_taken_for_a_branch_of_the_same_name()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var path = host.Project.Path;
+        var branch = "patch-1";
+        host.Workspace.GitHub = new GitHubService((folder, _, _) => ProcessRunner.RunAsync("git", ["switch", "-c", branch], folder));
+        var fork = new PullRequest(8, "Fix", "https://github.com/o/r/pull/8", "OPEN", false, branch, "main", "sam") { IsFromFork = true, HeadOwner = "acme", HeadCommit = new string('a', 40) };
+        Task<ProjectWorktree?> FindAsync(PullRequest pr) => host.Workspace.FindPullRequestWorktreeAsync(host.Project, pr);
+        await host.Workspace.CheckoutPullRequestAsync(host.Project, fork);
+        Assert.NotNull(await FindAsync(fork));
+        Assert.Null(await FindAsync(fork with { Number = 9, IsFromFork = false }));
+
+        // The owner of the fork is in the name, not the author.
+        branch = "acme/main";
+        await host.Workspace.CheckoutPullRequestAsync(host.Project, fork with { Number = 10 });
+        Assert.Equal(branch, (await FindAsync(fork with { Number = 10, HeadBranch = "main" }))?.Git.Branch);
+
+        // Checked out from a fork by hand.
+        await GitAsync(path, "worktree", "add", "-b", "patch-2", Path.Combine(host.Root, "linked"));
+        var own = fork with { Number = 11, IsFromFork = false, HeadBranch = "patch-2" };
+        Assert.NotNull(await FindAsync(own));
+        await GitAsync(path, "config", "branch.patch-2.merge", "refs/pull/12/head");
+        Assert.Null(await FindAsync(own));
+        await GitAsync(path, "config", "branch.patch-2.merge", "refs/heads/patch-2");
+        await GitAsync(path, "config", "branch.patch-2.remote", "https://github.com/acme/r.git");
+        Assert.Null(await FindAsync(own));
+    }
+
+    [Fact]
+    public async Task A_branch_that_is_only_called_like_the_one_of_a_fork_is_not_taken_for_it()
+    {
+        await using var host = new TestHost();
+        await host.InitRepoAsync();
+        var linked = Path.Combine(host.Root, "linked");
+        await GitAsync(host.Project.Path, "worktree", "add", "-b", "patch-1", linked);
+        var pr = new PullRequest(8, "Fix", "https://github.com/o/r/pull/8", "OPEN", false, "patch-1", "main", "sam") { IsFromFork = true, HeadCommit = new string('a', 40) };
+        Task<ProjectWorktree?> FindAsync(PullRequest pr) => host.Workspace.FindPullRequestWorktreeAsync(host.Project, pr);
+        Assert.Null(await FindAsync(pr));
+        Assert.Equal("patch-1", (await FindAsync(pr with { HeadCommit = await GitAsync(linked, "rev-parse", "HEAD") }))?.Git.Branch);
+        Assert.Equal("patch-1", (await FindAsync(pr with { IsFromFork = false }))?.Git.Branch);
+        Assert.Null(await FindAsync(pr with { IsFromFork = false, HeadBranch = "main" })); // The project's own folder has it.
+        Directory.Delete(linked, true);
+        Assert.Null(await FindAsync(pr with { IsFromFork = false }));
+    }
+
+    [Fact]
     public async Task A_new_thread_does_not_start_in_a_worktree_that_waits_for_another()
     {
         await using var host = new TestHost();

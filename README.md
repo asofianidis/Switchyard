@@ -58,7 +58,7 @@ dotnet run --project src/Switchyard.App
 - **Commit and sync.** Commit, amend, push, pull and stash, switch or create branches, and copy a worktree's changes into the project folder.
 - **Written for you.** An agent can write the commit message, and commit and push in one step. It can also move uncommitted changes to a new `feature/`, `fix/` or `chore/` branch that it names after them, and write the title and description of a pull request. To have one model write all of these, the thread titles and the branch names of new worktrees, choose it in the settings, under General.
 - **Pull requests.** Open, check, review and merge them, now or once checks and reviews pass. Choose the reviewers, assignees and labels of a new one. Comment on single lines, answer and resolve review threads, and run failed checks again. Ask the agent to fix checks, address a review or resolve merge conflicts.
-- **All pull requests.** One page, opened from the bottom of the sidebar, lists the open pull requests of every project: yours, those that wait for your review, and the others. Open them on GitHub, or start a thread on one.
+- **All pull requests.** One page, opened from the bottom of the sidebar, lists the open pull requests of every project: yours, those that wait for your review, and the others. Open them on GitHub, or start a thread on one. If a worktree already has its branch, that opens the thread there, or starts one in it, and gets the latest commits unless there is unfinished work.
 - **All worktrees.** One page, opened from the bottom of the sidebar, lists the worktrees of a project: their branches, changes and threads. See [worktrees](#worktrees).
 - **Start from GitHub.** Begin a thread on an open pull request or an issue.
 
